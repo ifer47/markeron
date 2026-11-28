@@ -33,7 +33,8 @@ ctrlc = "3"
 xcap = "0.9"
 arboard = { version = "3", features = ["image-data"] }
 base64 = "0.22"
-image = { version = "0.25", default-features = false, features = ["png"] }
+percent-encoding = "2"
+image = { version = "0.25", default-features = false, features = ["png", "bmp"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Same GCD queue tao uses for setLevel / ignoresMouseEvents — keep toolbar restack ordered after those.

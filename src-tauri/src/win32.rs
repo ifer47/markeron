@@ -65,6 +65,40 @@ pub fn set_window_exclude_from_capture(hwnd: isize, exclude: bool) -> bool {
     unsafe { SetWindowDisplayAffinity(hwnd, affinity) != 0 }
 }
 
+/// Hide shell popups that would otherwise be frozen into a capture: the tray
+/// overflow flyout ("show hidden icons") and any visible tooltip window.
+///
+/// Both are explorer-owned and do not reliably close when the capture overlay
+/// takes focus, so a capture started from the tray would include them.
+pub fn hide_shell_popups() {
+    hide_window_class("TopLevelWindowForOverflowXamlIsland");
+    hide_window_class("Xaml_WindowedPopupClass");
+    hide_window_class("tooltips_class32");
+}
+
+fn hide_window_class(class: &str) {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowExW, ShowWindow, SW_HIDE};
+
+    let class: Vec<u16> = class.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let mut after: HWND = std::ptr::null_mut();
+        loop {
+            let hwnd = FindWindowExW(
+                std::ptr::null_mut(),
+                after,
+                class.as_ptr(),
+                std::ptr::null(),
+            );
+            if hwnd.is_null() {
+                break;
+            }
+            ShowWindow(hwnd, SW_HIDE);
+            after = hwnd;
+        }
+    }
+}
+
 /// Raise a window to the top of the topmost group without stealing keyboard focus.
 pub fn raise_window_topmost_no_activate(hwnd: isize) {
     unsafe {
@@ -308,6 +342,295 @@ pub fn get_cursor_monitor_rect_win32() -> Option<(i32, i32, u32, u32)> {
 
 pub fn get_monitor_rect_at_point_win32(x: i32, y: i32) -> Option<(i32, i32, u32, u32)> {
     monitor_rect_from_point(x, y)
+}
+
+/// Capture a monitor rect straight from the desktop DC into RGBA.
+///
+/// Uses the same `GetDC(NULL)` + `BitBlt` path as `copy_screen`, which avoids
+/// the slower `GetWindowDC(GetDesktopWindow())` path in xcap on Windows.
+pub fn capture_monitor_rgba(x: i32, y: i32, width: u32, height: u32) -> Option<image::RgbaImage> {
+    if width == 0 || height == 0 {
+        return None;
+    }
+
+    #[allow(clippy::upper_case_acronyms)]
+    #[repr(C)]
+    struct BITMAPINFOHEADER {
+        bi_size: u32,
+        bi_width: i32,
+        bi_height: i32,
+        bi_planes: u16,
+        bi_bit_count: u16,
+        bi_compression: u32,
+        bi_size_image: u32,
+        bi_x_pels_per_meter: i32,
+        bi_y_pels_per_meter: i32,
+        bi_clr_used: u32,
+        bi_clr_important: u32,
+    }
+    #[allow(clippy::upper_case_acronyms)]
+    #[repr(C)]
+    struct BITMAPINFO {
+        header: BITMAPINFOHEADER,
+        _colors: [u32; 1],
+    }
+
+    const SRCCOPY: u32 = 0x00CC0020;
+
+    extern "system" {
+        fn GetDC(hwnd: isize) -> isize;
+        fn CreateCompatibleDC(hdc: isize) -> isize;
+        fn CreateCompatibleBitmap(hdc: isize, w: i32, h: i32) -> isize;
+        fn SelectObject(hdc: isize, obj: isize) -> isize;
+        fn BitBlt(
+            dst: isize,
+            x: i32,
+            y: i32,
+            w: i32,
+            h: i32,
+            src: isize,
+            sx: i32,
+            sy: i32,
+            rop: u32,
+        ) -> i32;
+        fn GetDIBits(
+            hdc: isize,
+            hbm: isize,
+            start: u32,
+            lines: u32,
+            bits: *mut u8,
+            bmi: *mut BITMAPINFO,
+            usage: u32,
+        ) -> i32;
+        fn DeleteObject(h: isize) -> i32;
+        fn DeleteDC(hdc: isize) -> i32;
+        fn ReleaseDC(hwnd: isize, hdc: isize) -> i32;
+    }
+
+    unsafe {
+        let hdc_screen = GetDC(0);
+        if hdc_screen == 0 {
+            return None;
+        }
+        let hdc_mem = CreateCompatibleDC(hdc_screen);
+        if hdc_mem == 0 {
+            ReleaseDC(0, hdc_screen);
+            return None;
+        }
+        let hbm = CreateCompatibleBitmap(hdc_screen, width as i32, height as i32);
+        if hbm == 0 {
+            DeleteDC(hdc_mem);
+            ReleaseDC(0, hdc_screen);
+            return None;
+        }
+        let old_obj = SelectObject(hdc_mem, hbm);
+
+        let blt_ok = BitBlt(
+            hdc_mem,
+            0,
+            0,
+            width as i32,
+            height as i32,
+            hdc_screen,
+            x,
+            y,
+            SRCCOPY,
+        ) != 0;
+
+        let pixel_bytes = (width as usize) * (height as usize) * 4;
+        let header_size = std::mem::size_of::<BITMAPINFOHEADER>();
+        let mut buffer = vec![0u8; pixel_bytes];
+        let mut bmi: BITMAPINFO = std::mem::zeroed();
+        bmi.header.bi_size = header_size as u32;
+        bmi.header.bi_width = width as i32;
+        bmi.header.bi_height = -(height as i32);
+        bmi.header.bi_planes = 1;
+        bmi.header.bi_bit_count = 32;
+        bmi.header.bi_size_image = pixel_bytes as u32;
+
+        let scan_lines = if blt_ok {
+            GetDIBits(hdc_mem, hbm, 0, height, buffer.as_mut_ptr(), &mut bmi, 0)
+        } else {
+            0
+        };
+
+        SelectObject(hdc_mem, old_obj);
+        DeleteObject(hbm);
+        DeleteDC(hdc_mem);
+        ReleaseDC(0, hdc_screen);
+
+        if scan_lines == 0 {
+            return None;
+        }
+
+        for pixel in buffer.chunks_exact_mut(4) {
+            pixel.swap(0, 2);
+            pixel[3] = 255;
+        }
+        image::RgbaImage::from_raw(width, height, buffer)
+    }
+}
+
+/// Capture a downscaled preview straight from the screen into a BMP file.
+///
+/// GDI `StretchBlt` does the downscale in native code; this avoids the slow
+/// debug-build RGBA conversion + image resize path for the freeze preview.
+pub fn capture_preview_bmp(
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+    target_width: u32,
+    target_height: u32,
+    path: &std::path::Path,
+) -> Option<()> {
+    if width == 0 || height == 0 || target_width == 0 || target_height == 0 {
+        return None;
+    }
+
+    const SRCCOPY: u32 = 0x00CC0020;
+    const HALFTONE: i32 = 4;
+
+    #[allow(clippy::upper_case_acronyms)]
+    #[repr(C)]
+    struct BITMAPINFOHEADER {
+        bi_size: u32,
+        bi_width: i32,
+        bi_height: i32,
+        bi_planes: u16,
+        bi_bit_count: u16,
+        bi_compression: u32,
+        bi_size_image: u32,
+        bi_x_pels_per_meter: i32,
+        bi_y_pels_per_meter: i32,
+        bi_clr_used: u32,
+        bi_clr_important: u32,
+    }
+    #[allow(clippy::upper_case_acronyms)]
+    #[repr(C)]
+    struct BITMAPINFO {
+        header: BITMAPINFOHEADER,
+        _colors: [u32; 1],
+    }
+
+    extern "system" {
+        fn GetDC(hwnd: isize) -> isize;
+        fn CreateCompatibleDC(hdc: isize) -> isize;
+        fn CreateCompatibleBitmap(hdc: isize, w: i32, h: i32) -> isize;
+        fn SelectObject(hdc: isize, obj: isize) -> isize;
+        fn SetStretchBltMode(hdc: isize, mode: i32) -> i32;
+        fn StretchBlt(
+            dst: isize,
+            x: i32,
+            y: i32,
+            w: i32,
+            h: i32,
+            src: isize,
+            sx: i32,
+            sy: i32,
+            sw: i32,
+            sh: i32,
+            rop: u32,
+        ) -> i32;
+        fn GetDIBits(
+            hdc: isize,
+            hbm: isize,
+            start: u32,
+            lines: u32,
+            bits: *mut u8,
+            bmi: *mut BITMAPINFO,
+            usage: u32,
+        ) -> i32;
+        fn DeleteObject(h: isize) -> i32;
+        fn DeleteDC(hdc: isize) -> i32;
+        fn ReleaseDC(hwnd: isize, hdc: isize) -> i32;
+    }
+
+    unsafe {
+        let hdc_screen = GetDC(0);
+        if hdc_screen == 0 {
+            return None;
+        }
+        let hdc_mem = CreateCompatibleDC(hdc_screen);
+        if hdc_mem == 0 {
+            ReleaseDC(0, hdc_screen);
+            return None;
+        }
+        let hbm = CreateCompatibleBitmap(hdc_screen, target_width as i32, target_height as i32);
+        if hbm == 0 {
+            DeleteDC(hdc_mem);
+            ReleaseDC(0, hdc_screen);
+            return None;
+        }
+        let old_obj = SelectObject(hdc_mem, hbm);
+        SetStretchBltMode(hdc_mem, HALFTONE);
+        let blt_ok = StretchBlt(
+            hdc_mem,
+            0,
+            0,
+            target_width as i32,
+            target_height as i32,
+            hdc_screen,
+            x,
+            y,
+            width as i32,
+            height as i32,
+            SRCCOPY,
+        ) != 0;
+
+        let pixel_bytes = (target_width as usize) * (target_height as usize) * 4;
+        let header_size = std::mem::size_of::<BITMAPINFOHEADER>();
+        let mut pixels = vec![0u8; pixel_bytes];
+        let mut bmi: BITMAPINFO = std::mem::zeroed();
+        bmi.header.bi_size = header_size as u32;
+        bmi.header.bi_width = target_width as i32;
+        bmi.header.bi_height = -(target_height as i32);
+        bmi.header.bi_planes = 1;
+        bmi.header.bi_bit_count = 32;
+        bmi.header.bi_size_image = pixel_bytes as u32;
+        let scan_lines = if blt_ok {
+            GetDIBits(
+                hdc_mem,
+                hbm,
+                0,
+                target_height,
+                pixels.as_mut_ptr(),
+                &mut bmi,
+                0,
+            )
+        } else {
+            0
+        };
+
+        SelectObject(hdc_mem, old_obj);
+        DeleteObject(hbm);
+        DeleteDC(hdc_mem);
+        ReleaseDC(0, hdc_screen);
+
+        if scan_lines == 0 {
+            return None;
+        }
+
+        // 14-byte BITMAPFILEHEADER + 40-byte BITMAPINFOHEADER + BGRA pixels.
+        let mut out = Vec::with_capacity(14 + 40 + pixels.len());
+        out.extend_from_slice(b"BM");
+        out.extend_from_slice(&((14 + 40 + pixels.len()) as u32).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&(14u32 + 40).to_le_bytes());
+        out.extend_from_slice(&40u32.to_le_bytes());
+        out.extend_from_slice(&(target_width as i32).to_le_bytes());
+        out.extend_from_slice(&(-(target_height as i32)).to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&32u16.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&(pixels.len() as u32).to_le_bytes());
+        out.extend_from_slice(&[0u8; 16]);
+        out.extend_from_slice(&pixels);
+
+        std::fs::write(path, out).ok()?;
+        Some(())
+    }
 }
 
 #[cfg(test)]

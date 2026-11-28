@@ -12,6 +12,18 @@ pub struct Shortcuts {
     pub clear_drawing: String,
     #[serde(default = "default_toggle_penetration", rename = "togglePenetration")]
     pub toggle_penetration: String,
+    #[serde(default = "default_screenshot", rename = "screenshot")]
+    pub screenshot: String,
+    #[serde(default = "default_pin_from_clipboard", rename = "pinFromClipboard")]
+    pub pin_from_clipboard: String,
+}
+
+fn default_screenshot() -> String {
+    "Alt+S".into()
+}
+
+fn default_pin_from_clipboard() -> String {
+    "Alt+D".into()
 }
 
 fn default_toggle_penetration() -> String {
@@ -52,7 +64,7 @@ fn default_line_width() -> u32 {
 
 /// Bumped whenever the on-disk shape changes in a way that needs migration.
 /// Older files without the field deserialize as `0` and are upgraded on load.
-pub const CONFIG_VERSION: u32 = 1;
+pub const CONFIG_VERSION: u32 = 2;
 
 /// Snap a stored value to the nearest preset.
 ///
@@ -533,6 +545,17 @@ impl AppConfig {
         if self.config_version < CONFIG_VERSION {
             // v0 → v1: add versioning + toolbar positions. Nothing else to rewrite;
             // serde defaults preserve every existing preference.
+            //
+            // v1 → v2: the screenshot default moved from Ctrl/Command+Shift+A to
+            // Alt+S and pin-from-clipboard (Alt+D) joined the defaults. Only the
+            // old built-in binding is rewritten, so a custom screenshot shortcut
+            // is preserved.
+            if self.config_version < 2
+                && (self.shortcuts.screenshot == "Ctrl+Shift+A"
+                    || self.shortcuts.screenshot == "Command+Shift+A")
+            {
+                self.shortcuts.screenshot = "Alt+S".into();
+            }
             info!(
                 "Migrating config from version {} to {}",
                 self.config_version, CONFIG_VERSION
@@ -553,6 +576,8 @@ pub fn default_shortcuts() -> Shortcuts {
             toggle_drawing: "Command+Shift+D".into(),
             clear_drawing: "Command+Shift+C".into(),
             toggle_penetration: "Command+Shift+X".into(),
+            screenshot: "Alt+S".into(),
+            pin_from_clipboard: "Alt+D".into(),
         }
     }
     #[cfg(not(target_os = "macos"))]
@@ -561,6 +586,8 @@ pub fn default_shortcuts() -> Shortcuts {
             toggle_drawing: "Ctrl+Shift+D".into(),
             clear_drawing: "Ctrl+Shift+C".into(),
             toggle_penetration: "Ctrl+Shift+X".into(),
+            screenshot: "Alt+S".into(),
+            pin_from_clipboard: "Alt+D".into(),
         }
     }
 }
@@ -1501,6 +1528,8 @@ mod tests {
                 toggle_drawing: "Command+Shift+D".into(),
                 clear_drawing: "Command+Shift+C".into(),
                 toggle_penetration: "Command+Shift+P".into(),
+                screenshot: "Command+Shift+A".into(),
+                pin_from_clipboard: "Alt+D".into(),
             };
             assert_eq!(shortcuts.normalized().toggle_penetration, "Command+Shift+X");
         }
@@ -1510,6 +1539,8 @@ mod tests {
                 toggle_drawing: "Ctrl+Shift+D".into(),
                 clear_drawing: "Ctrl+Shift+C".into(),
                 toggle_penetration: "Ctrl+Shift+P".into(),
+                screenshot: "Ctrl+Shift+A".into(),
+                pin_from_clipboard: "Alt+D".into(),
             };
             assert_eq!(shortcuts.normalized().toggle_penetration, "Ctrl+Shift+X");
         }
@@ -1521,9 +1552,38 @@ mod tests {
         assert!(!shortcuts.toggle_drawing.is_empty());
         assert!(!shortcuts.clear_drawing.is_empty());
         assert!(!shortcuts.toggle_penetration.is_empty());
+        assert!(!shortcuts.screenshot.is_empty());
+        assert!(!shortcuts.pin_from_clipboard.is_empty());
         assert!(shortcuts.toggle_drawing.contains('+'));
         assert!(shortcuts.clear_drawing.contains('+'));
         assert!(shortcuts.toggle_penetration.contains('+'));
+        assert_eq!(shortcuts.screenshot, "Alt+S");
+        assert_eq!(shortcuts.pin_from_clipboard, "Alt+D");
+    }
+
+    #[test]
+    fn migration_moves_old_screenshot_default_to_alt_s() {
+        let legacy = r#"{
+            "configVersion": 1,
+            "shortcuts": {
+                "toggleDrawing": "Ctrl+Shift+D",
+                "clearDrawing": "Ctrl+Shift+C",
+                "togglePenetration": "Ctrl+Shift+X",
+                "screenshot": "Ctrl+Shift+A"
+            },
+            "general": {}
+        }"#;
+        let config = serde_json::from_str::<AppConfig>(legacy)
+            .unwrap()
+            .migrated();
+        assert_eq!(config.shortcuts.screenshot, "Alt+S");
+        assert_eq!(config.shortcuts.pin_from_clipboard, "Alt+D");
+
+        let custom = legacy.replace("Ctrl+Shift+A", "Ctrl+Alt+S");
+        let config = serde_json::from_str::<AppConfig>(&custom)
+            .unwrap()
+            .migrated();
+        assert_eq!(config.shortcuts.screenshot, "Ctrl+Alt+S");
     }
 
     #[test]

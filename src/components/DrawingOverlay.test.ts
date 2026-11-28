@@ -20,6 +20,8 @@ const native = {
       toggleDrawing: 'Control+Shift+D',
       clearDrawing: 'Control+Shift+C',
       togglePenetration: 'Control+Shift+P',
+      screenshot: 'Alt+S',
+      pinFromClipboard: 'Alt+D',
     },
     general: {
       preserveDrawings: false,

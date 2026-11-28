@@ -1,4 +1,5 @@
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 use tracing::{info, warn};
 
@@ -56,6 +57,8 @@ mod tests {
         assert!(parse_shortcut(&defaults.toggle_drawing).is_some());
         assert!(parse_shortcut(&defaults.clear_drawing).is_some());
         assert!(parse_shortcut(&defaults.toggle_penetration).is_some());
+        assert!(parse_shortcut(&defaults.screenshot).is_some());
+        assert!(parse_shortcut(&defaults.pin_from_clipboard).is_some());
     }
 }
 
@@ -138,6 +141,69 @@ pub fn register_shortcuts(app: &AppHandle) {
             info!(
                 "Registered toggle_penetration shortcut: {}",
                 config.shortcuts.toggle_penetration
+            );
+        }
+    }
+
+    if let Some(shortcut) = parse_shortcut(&config.shortcuts.screenshot) {
+        let app_handle = app.clone();
+        if let Err(e) =
+            app.global_shortcut()
+                .on_shortcut(shortcut, move |_app, _shortcut, event| {
+                    if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                        if let Err(err) = crate::capture::start_capture(&app_handle) {
+                            warn!("Screenshot shortcut failed: {}", err);
+                        }
+                    }
+                })
+        {
+            warn!("Failed to register screenshot shortcut: {}", e);
+        } else {
+            info!(
+                "Registered screenshot shortcut: {}",
+                config.shortcuts.screenshot
+            );
+        }
+    }
+
+    if let Some(shortcut) = parse_shortcut(&config.shortcuts.pin_from_clipboard) {
+        let app_handle = app.clone();
+        if let Err(e) =
+            app.global_shortcut()
+                .on_shortcut(shortcut, move |_app, _shortcut, event| {
+                    if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                        // During a capture Alt+D pins the current selection, the
+                        // same as the toolbar button; the overlay owns that action.
+                        if crate::capture::is_capture_active(&app_handle) {
+                            let _ = app_handle.emit_to(
+                                crate::capture::OVERLAY_LABEL,
+                                "capture-pin-request",
+                                (),
+                            );
+                            return;
+                        }
+                        if let Err(err) = crate::pin::pin_from_clipboard(&app_handle) {
+                            // No image on the clipboard: Alt+D is simply a no-op.
+                            if err == crate::pin::NO_CLIPBOARD_IMAGE {
+                                tracing::debug!("Pin from clipboard: no clipboard image");
+                                return;
+                            }
+                            warn!("Pin from clipboard failed: {}", err);
+                            let s = crate::i18n::strings();
+                            let _ = app_handle
+                                .dialog()
+                                .message(&err)
+                                .title(s.pin_failed)
+                                .blocking_show();
+                        }
+                    }
+                })
+        {
+            warn!("Failed to register pin_from_clipboard shortcut: {}", e);
+        } else {
+            info!(
+                "Registered pin_from_clipboard shortcut: {}",
+                config.shortcuts.pin_from_clipboard
             );
         }
     }

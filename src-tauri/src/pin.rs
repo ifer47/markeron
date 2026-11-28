@@ -1,0 +1,743 @@
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use image::RgbaImage;
+use serde::Serialize;
+use tauri::window::Color;
+use tauri::Emitter;
+use tauri::{
+    AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
+};
+use tauri_plugin_dialog::DialogExt;
+
+use crate::clipboard;
+
+struct PinImage {
+    /// BMP served to the pin webview (PNG is encoded lazily for copy/save).
+    bmp_path: String,
+    width: u32,
+    height: u32,
+    background: Color,
+    /// Transparent margin around the image, in CSS pixels.
+    pad: f64,
+    /// Capture session that produced this pin; used to end only that session.
+    generation: u64,
+}
+
+struct WarmPin {
+    label: String,
+    ready: bool,
+}
+
+#[derive(Default)]
+struct PinInner {
+    next_id: AtomicU64,
+    images: Mutex<HashMap<String, Arc<PinImage>>>,
+    /// Hidden pin webview created when a capture starts.
+    warm: Mutex<Option<WarmPin>>,
+}
+
+/// Pinned-image windows are independent of capture; closing a capture never
+/// touches them, and multiple pins can coexist.
+#[derive(Clone, Default)]
+pub struct PinManager {
+    inner: Arc<PinInner>,
+}
+
+impl PinManager {
+    fn next_label(&self) -> String {
+        let id = self.inner.next_id.fetch_add(1, Ordering::SeqCst) + 1;
+        format!("pin-{id}")
+    }
+
+    fn insert(&self, label: String, image: Arc<PinImage>) {
+        if let Ok(mut images) = self.inner.images.lock() {
+            images.insert(label, image);
+        }
+    }
+
+    fn get(&self, label: &str) -> Option<Arc<PinImage>> {
+        self.inner.images.lock().ok()?.get(label).cloned()
+    }
+
+    fn remove(&self, label: &str) {
+        if let Ok(mut images) = self.inner.images.lock() {
+            images.remove(label);
+        }
+    }
+
+    fn begin_warm(&self, label: &str) -> bool {
+        let Ok(mut warm) = self.inner.warm.lock() else {
+            return false;
+        };
+        if warm.is_some() {
+            return false;
+        }
+        *warm = Some(WarmPin {
+            label: label.to_string(),
+            ready: false,
+        });
+        true
+    }
+
+    fn mark_warm_ready(&self, label: &str) {
+        if let Ok(mut warm) = self.inner.warm.lock() {
+            if let Some(w) = warm.as_mut() {
+                if w.label == label {
+                    w.ready = true;
+                }
+            }
+        }
+    }
+
+    fn take_ready_warm(&self) -> Option<String> {
+        let mut warm = self.inner.warm.lock().ok()?;
+        let label = match warm.as_ref() {
+            Some(w) if w.ready => w.label.clone(),
+            _ => return None,
+        };
+        *warm = None;
+        Some(label)
+    }
+
+    fn warm_label(&self) -> Option<String> {
+        self.inner
+            .warm
+            .lock()
+            .ok()?
+            .as_ref()
+            .map(|w| w.label.clone())
+    }
+
+    fn is_warm(&self, label: &str) -> bool {
+        self.inner
+            .warm
+            .lock()
+            .ok()
+            .and_then(|w| w.as_ref().map(|w| w.label == label))
+            .unwrap_or(false)
+    }
+
+    fn clear_warm(&self, label: &str) {
+        if let Ok(mut warm) = self.inner.warm.lock() {
+            if warm.as_ref().is_some_and(|w| w.label == label) {
+                *warm = None;
+            }
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+#[derive(Clone)]
+pub struct PinPayload {
+    /// Absolute path of the BMP the frontend loads through the `markeron:` scheme.
+    path: String,
+    width: u32,
+    height: u32,
+    background: String,
+    /// Transparent margin around the image, in CSS pixels.
+    pad: f64,
+}
+
+pub struct PinRequest {
+    pub image: RgbaImage,
+    pub screen_x: i32,
+    pub screen_y: i32,
+    /// Average colour of the image, used as the pre-paint webview background.
+    pub background: Color,
+    pub generation: u64,
+}
+
+/// Transparent margin around a pin for the outer glow, in CSS pixels.
+const PIN_PAD_CSS: f64 = 12.0;
+
+fn pin_scale(app: &AppHandle, screen_x: i32, screen_y: i32, width: u32, height: u32) -> f64 {
+    let cx = screen_x + (width as i32) / 2;
+    let cy = screen_y + (height as i32) / 2;
+    app.monitor_from_point(cx as f64, cy as f64)
+        .ok()
+        .flatten()
+        .map(|monitor| monitor.scale_factor())
+        .unwrap_or(1.0)
+}
+
+fn pin_padding(scale: f64) -> (i32, f64) {
+    let scale = scale.max(1.0);
+    let pad_phys = (PIN_PAD_CSS * scale).round() as i32;
+    (pad_phys, pad_phys as f64 / scale)
+}
+
+/// Create a frameless always-on-top window at the exact physical screen rect.
+pub fn create_pin(app: &AppHandle, request: PinRequest) -> Result<String, String> {
+    let PinRequest {
+        image,
+        screen_x,
+        screen_y,
+        background,
+        generation,
+    } = request;
+    let width = image.width();
+    let height = image.height();
+    if width == 0 || height == 0 {
+        return Err("Pinned image is empty".into());
+    }
+
+    let scale = pin_scale(app, screen_x, screen_y, width, height);
+    let (pad_phys, pad_css) = pin_padding(scale);
+    let manager = app.state::<PinManager>();
+    let label = manager.next_label();
+    let bmp_path = write_pin_bmp(&image, &label)?;
+    let entry = Arc::new(PinImage {
+        bmp_path: bmp_path.clone(),
+        width,
+        height,
+        background,
+        pad: pad_css,
+        generation,
+    });
+    manager.insert(label.clone(), entry);
+
+    let window = match WebviewWindowBuilder::new(
+        app,
+        &label,
+        WebviewUrl::App(format!("index.html#pin/{label}").into()),
+    )
+    .title("MarkerOn Pin")
+    .decorations(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .shadow(false)
+    .resizable(false)
+    .focused(false)
+    .transparent(true)
+    .visible(false)
+    .build()
+    {
+        Ok(window) => window,
+        Err(err) => {
+            manager.remove(&label);
+            let _ = std::fs::remove_file(&bmp_path);
+            return Err(format!("Failed to create pin window: {err}"));
+        }
+    };
+
+    if let Err(err) = window.set_position(PhysicalPosition::new(
+        screen_x - pad_phys,
+        screen_y - pad_phys,
+    )) {
+        manager.remove(&label);
+        let _ = std::fs::remove_file(&bmp_path);
+        let _ = window.destroy();
+        return Err(format!("Failed to position pin window: {err}"));
+    }
+    if let Err(err) = window.set_size(PhysicalSize::new(
+        width + (2 * pad_phys) as u32,
+        height + (2 * pad_phys) as u32,
+    )) {
+        manager.remove(&label);
+        let _ = std::fs::remove_file(&bmp_path);
+        let _ = window.destroy();
+        return Err(format!("Failed to size pin window: {err}"));
+    }
+    // Keep pins out of later screenshots (including MarkerOn's own capture).
+    #[cfg(windows)]
+    if let Ok(hwnd) = window.hwnd() {
+        let _ = crate::win32::set_window_exclude_from_capture(hwnd.0 as isize, true);
+    }
+    #[cfg(target_os = "macos")]
+    crate::macos::exclude_window_ns_from_capture(&window);
+
+    let manager = app.state::<PinManager>().inner().clone();
+    let label_for_event = label.clone();
+    let path_for_event = bmp_path.clone();
+    window.on_window_event(move |event| {
+        if matches!(event, tauri::WindowEvent::Destroyed) {
+            manager.remove(&label_for_event);
+            let _ = std::fs::remove_file(&path_for_event);
+        }
+    });
+
+    // Stay hidden until the frontend has decoded the image; otherwise WebView2
+    // paints its default white background before the screenshot appears.
+    Ok(label)
+}
+
+pub const WARM_LABEL: &str = "pin-warm";
+
+/// Create a hidden pin webview when a capture starts, so Alt+D only has to load
+/// the image instead of creating a window while the overlay is focused.
+pub fn prewarm_capture_pin(app: &AppHandle) {
+    if !crate::capture::is_capture_active(app) {
+        return;
+    }
+    if app.get_webview_window(WARM_LABEL).is_some() {
+        return;
+    }
+    let manager = app.state::<PinManager>();
+    if !manager.begin_warm(WARM_LABEL) {
+        return;
+    }
+
+    let window = WebviewWindowBuilder::new(
+        app,
+        WARM_LABEL,
+        WebviewUrl::App("index.html#pin/warm".into()),
+    )
+    .title("MarkerOn Pin")
+    .decorations(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .shadow(false)
+    .resizable(false)
+    .focused(false)
+    .inner_size(240.0, 160.0)
+    .transparent(true)
+    .visible(false)
+    .build();
+
+    let window = match window {
+        Ok(window) => window,
+        Err(err) => {
+            tracing::warn!("Failed to prewarm pin window: {err}");
+            manager.clear_warm(WARM_LABEL);
+            return;
+        }
+    };
+
+    #[cfg(windows)]
+    if let Ok(hwnd) = window.hwnd() {
+        let _ = crate::win32::set_window_exclude_from_capture(hwnd.0 as isize, true);
+    }
+    #[cfg(target_os = "macos")]
+    crate::macos::exclude_window_ns_from_capture(&window);
+
+    let manager_for_event = app.state::<PinManager>().inner().clone();
+    window.on_window_event(move |event| {
+        if matches!(event, tauri::WindowEvent::Destroyed) {
+            manager_for_event.clear_warm(WARM_LABEL);
+            if let Some(image) = manager_for_event.get(WARM_LABEL) {
+                let _ = std::fs::remove_file(&image.bmp_path);
+                manager_for_event.remove(WARM_LABEL);
+            }
+        }
+    });
+
+    // The capture may have ended while the webview was being created.
+    if !manager.is_warm(WARM_LABEL) {
+        let _ = window.destroy();
+    }
+}
+
+/// Destroy the hidden warm pin window at the end of a capture (if unused).
+pub fn destroy_unused_warm(app: &AppHandle) {
+    let manager = app.state::<PinManager>();
+    let Some(label) = manager.warm_label() else {
+        return;
+    };
+    if let Some(window) = app.get_webview_window(&label) {
+        let _ = window.destroy();
+    }
+    manager.clear_warm(&label);
+}
+
+/// Hand the pin image to the prewarmed window. Returns `false` when no ready
+/// warm window exists, so the caller falls back to a cold pin.
+pub fn pin_into_warm(
+    app: &AppHandle,
+    image: &RgbaImage,
+    screen_x: i32,
+    screen_y: i32,
+    background: Color,
+    generation: u64,
+) -> Result<bool, String> {
+    let manager = app.state::<PinManager>();
+    let Some(label) = manager.take_ready_warm() else {
+        return Ok(false);
+    };
+    let Some(window) = app.get_webview_window(&label) else {
+        return Ok(false);
+    };
+    let width = image.width();
+    let height = image.height();
+    if width == 0 || height == 0 {
+        // Do not leave the hidden warm window orphaned with no image.
+        let _ = window.destroy();
+        return Err("Pinned image is empty".into());
+    }
+
+    let scale = pin_scale(app, screen_x, screen_y, width, height);
+    let (pad_phys, pad_css) = pin_padding(scale);
+    let bmp_path = match write_pin_bmp(image, &label) {
+        Ok(path) => path,
+        Err(err) => {
+            let _ = window.destroy();
+            return Err(err);
+        }
+    };
+    let payload = PinPayload {
+        path: bmp_path.clone(),
+        width,
+        height,
+        background: format!(
+            "#{:02x}{:02x}{:02x}",
+            background.0, background.1, background.2
+        ),
+        pad: pad_css,
+    };
+    manager.insert(
+        label.clone(),
+        Arc::new(PinImage {
+            bmp_path: bmp_path.clone(),
+            width,
+            height,
+            background,
+            pad: pad_css,
+            generation,
+        }),
+    );
+
+    let positioned = window
+        .set_position(PhysicalPosition::new(
+            screen_x - pad_phys,
+            screen_y - pad_phys,
+        ))
+        .and_then(|_| {
+            window.set_size(PhysicalSize::new(
+                width + (2 * pad_phys) as u32,
+                height + (2 * pad_phys) as u32,
+            ))
+        });
+    if let Err(err) = positioned {
+        tracing::warn!("Warm pin window setup failed: {err}");
+        manager.remove(&label);
+        let _ = std::fs::remove_file(&bmp_path);
+        let _ = window.destroy();
+        return Ok(false);
+    }
+
+    if let Err(err) = app.emit_to(&label, "pin-image", payload) {
+        tracing::warn!("Warm pin handoff failed: {err}");
+        manager.remove(&label);
+        let _ = std::fs::remove_file(&bmp_path);
+        let _ = window.destroy();
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn pin_warm_ready(app: AppHandle, window: WebviewWindow) {
+    if window.label() == WARM_LABEL {
+        app.state::<PinManager>().mark_warm_ready(WARM_LABEL);
+    }
+}
+
+fn pin_bmp_path(label: &str) -> Result<std::path::PathBuf, String> {
+    let dir = std::env::temp_dir().join("MarkerOn");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Failed to create pin temp dir: {e}"))?;
+    Ok(dir.join(format!("{label}.bmp")))
+}
+
+/// Write the pin image as a BMP for the webview.
+///
+/// BMP is uncompressed, so this stays fast for full-screen pins; encoding PNG
+/// up front used to dominate the "processing" state. PNG is encoded lazily
+/// only when the user copies or saves the pin.
+fn write_pin_bmp(image: &RgbaImage, label: &str) -> Result<String, String> {
+    use std::io::Write;
+
+    let width = image.width();
+    let height = image.height();
+    let pixel_bytes = (width as usize) * (height as usize) * 4;
+
+    // 32-bit BGRA, top-down (negative height). Writing the buffer in one pass
+    // is much faster than the row-by-row encoder for full-screen images.
+    let mut pixels = image.as_raw().clone();
+    for pixel in pixels.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+    }
+
+    let mut header = Vec::with_capacity(54);
+    header.extend_from_slice(b"BM");
+    header.extend_from_slice(&((54 + pixel_bytes) as u32).to_le_bytes());
+    header.extend_from_slice(&0u16.to_le_bytes());
+    header.extend_from_slice(&0u16.to_le_bytes());
+    header.extend_from_slice(&54u32.to_le_bytes());
+    header.extend_from_slice(&40u32.to_le_bytes());
+    header.extend_from_slice(&(width as i32).to_le_bytes());
+    header.extend_from_slice(&(-(height as i32)).to_le_bytes());
+    header.extend_from_slice(&1u16.to_le_bytes());
+    header.extend_from_slice(&32u16.to_le_bytes());
+    header.extend_from_slice(&0u32.to_le_bytes());
+    header.extend_from_slice(&(pixel_bytes as u32).to_le_bytes());
+    header.extend_from_slice(&[0u8; 16]);
+
+    let path = pin_bmp_path(label)?;
+    let file =
+        std::fs::File::create(&path).map_err(|e| format!("Failed to create pin image: {e}"))?;
+    let mut writer = std::io::BufWriter::new(file);
+    writer
+        .write_all(&header)
+        .map_err(|e| format!("Failed to write pin image: {e}"))?;
+    writer
+        .write_all(&pixels)
+        .map_err(|e| format!("Failed to write pin image: {e}"))?;
+    writer
+        .flush()
+        .map_err(|e| format!("Failed to flush pin image: {e}"))?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// Delete pin bitmaps left behind by a previous run.
+pub fn cleanup_stale_pin_files() {
+    let dir = std::env::temp_dir().join("MarkerOn");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_pin = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with("pin-") && name.ends_with(".bmp"));
+        if is_pin {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// Encode a pin as PNG only when the user copies or saves it.
+fn png_bytes(image: &PinImage) -> Result<Vec<u8>, String> {
+    let decoded = image::open(&image.bmp_path)
+        .map_err(|e| format!("Failed to read pinned image: {e}"))?
+        .to_rgba8();
+    crate::capture::encode_png(&decoded)
+}
+
+/// Pin the image currently on the clipboard near the cursor (Alt+D).
+pub fn pin_from_clipboard(app: &AppHandle) -> Result<String, String> {
+    let image = read_clipboard_image()?;
+    let (width, height) = image.dimensions();
+    let background = crate::capture::pin_background_color(&image);
+    let (screen_x, screen_y) = pin_position_at_cursor(app, width, height)?;
+    create_pin(
+        app,
+        PinRequest {
+            image,
+            screen_x,
+            screen_y,
+            background,
+            // Not tied to a capture session: a clipboard pin must never end one.
+            generation: 0,
+        },
+    )
+}
+
+pub const NO_CLIPBOARD_IMAGE: &str = "clipboard has no image";
+
+fn read_clipboard_image() -> Result<image::RgbaImage, String> {
+    use std::time::Duration;
+
+    let mut last_error = String::new();
+    for _ in 0..4 {
+        match arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get_image()) {
+            Ok(data) => {
+                let expected = data.width.saturating_mul(data.height).saturating_mul(4);
+                if data.bytes.len() < expected {
+                    return Err("Invalid clipboard image".into());
+                }
+                return image::RgbaImage::from_raw(
+                    data.width as u32,
+                    data.height as u32,
+                    data.bytes.into_owned(),
+                )
+                .ok_or_else(|| "Invalid clipboard image".to_string());
+            }
+            Err(err) => {
+                last_error = err.to_string();
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+    tracing::debug!("clipboard image unavailable: {last_error}");
+    Err(NO_CLIPBOARD_IMAGE.into())
+}
+
+fn pin_position_at_cursor(app: &AppHandle, width: u32, height: u32) -> Result<(i32, i32), String> {
+    let cursor = app
+        .cursor_position()
+        .map_err(|e| format!("Failed to read cursor position: {e}"))?;
+    let monitor = app
+        .monitor_from_point(cursor.x, cursor.y)
+        .map_err(|e| format!("Failed to read monitor: {e}"))?
+        .ok_or_else(|| "No monitor under cursor".to_string())?;
+    let area = monitor.work_area();
+    Ok(clamp_pin_position(
+        (cursor.x, cursor.y),
+        (width, height),
+        (area.position.x, area.position.y),
+        (area.size.width, area.size.height),
+    ))
+}
+
+/// Centre a pin on the cursor, then clamp it inside the monitor work area.
+fn clamp_pin_position(
+    cursor: (f64, f64),
+    image: (u32, u32),
+    origin: (i32, i32),
+    area: (u32, u32),
+) -> (i32, i32) {
+    let width = image.0 as i32;
+    let height = image.1 as i32;
+    let max_x = origin.0 + area.0 as i32 - width;
+    let max_y = origin.1 + area.1 as i32 - height;
+    let x = if max_x < origin.0 {
+        origin.0
+    } else {
+        (cursor.0.round() as i32 - width / 2).clamp(origin.0, max_x)
+    };
+    let y = if max_y < origin.1 {
+        origin.1
+    } else {
+        (cursor.1.round() as i32 - height / 2).clamp(origin.1, max_y)
+    };
+    (x, y)
+}
+
+/// Called by the pin webview after its `<img>` has loaded.
+#[tauri::command]
+pub fn show_pin_window(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    let label = window.label();
+    if !label.starts_with("pin-") {
+        return Err("Not a pin window".into());
+    }
+    let Some(image) = app.state::<PinManager>().get(label) else {
+        crate::capture::abort_capture_for_pin(&app);
+        return Err("Pinned image is missing".into());
+    };
+    // Hide the frozen overlay first. The pin window is already loaded and only
+    // one message behind, so there is no visible gap; doing it first guarantees
+    // the overlay cannot stay stuck in "processing" if showing the pin stalls.
+    crate::capture::finish_pin_capture(&app, image.generation);
+    // The window was created hidden so the webview never paints its default
+    // white background on screen. It is shown only after the image has decoded.
+    // `always_on_top` is already set on the builder; re-applying it here only
+    // adds another main-thread round trip.
+    window.show().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn window_image(app: &AppHandle, window: &WebviewWindow) -> Result<Arc<PinImage>, String> {
+    app.state::<PinManager>()
+        .get(window.label())
+        .ok_or_else(|| "Pinned image is missing".to_string())
+}
+
+#[tauri::command]
+pub fn get_pin_image(app: AppHandle, window: WebviewWindow) -> Result<PinPayload, String> {
+    let image = window_image(&app, &window)?;
+    Ok(PinPayload {
+        path: image.bmp_path.clone(),
+        width: image.width,
+        height: image.height,
+        background: format!(
+            "#{:02x}{:02x}{:02x}",
+            image.background.0, image.background.1, image.background.2
+        ),
+        pad: image.pad,
+    })
+}
+
+#[tauri::command]
+pub async fn pin_copy(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    let image = window_image(&app, &window)?;
+    let png = png_bytes(&image)?;
+    clipboard::copy_png_bytes(&png)
+}
+
+#[tauri::command]
+pub async fn pin_save(app: AppHandle, window: WebviewWindow) -> Result<bool, String> {
+    let image = window_image(&app, &window)?;
+    let s = crate::i18n::strings();
+    let Some(path) = app
+        .dialog()
+        .file()
+        .set_title(s.save_image)
+        .set_file_name("MarkerOn-pin.png")
+        .add_filter(s.png_image, &["png"])
+        .blocking_save_file()
+    else {
+        return Ok(false);
+    };
+    let path = path
+        .into_path()
+        .map_err(|e| format!("Invalid save path: {e}"))?;
+    let png = png_bytes(&image)?;
+    std::fs::write(&path, png).map_err(|e| format!("Failed to save image: {e}"))?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn pin_close(app: AppHandle, window: WebviewWindow) {
+    app.state::<PinManager>().remove(window.label());
+    let _ = window.destroy();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{clamp_pin_position, write_pin_bmp};
+
+    #[test]
+    fn pin_bmp_round_trips_through_the_image_decoder() {
+        let image = image::RgbaImage::from_pixel(3, 2, image::Rgba([12, 34, 56, 255]));
+        let mut image = image;
+        image.put_pixel(0, 0, image::Rgba([200, 100, 50, 255]));
+
+        let path = write_pin_bmp(&image, "pin-test-roundtrip").unwrap();
+        let decoded = image::open(&path).unwrap().to_rgba8();
+
+        assert_eq!(decoded.dimensions(), (3, 2));
+        assert_eq!(decoded.get_pixel(0, 0), image.get_pixel(0, 0));
+        assert_eq!(decoded.get_pixel(2, 1), image.get_pixel(2, 1));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn pin_is_centred_on_the_cursor() {
+        assert_eq!(
+            clamp_pin_position((500.0, 400.0), (100, 60), (0, 0), (1920, 1080)),
+            (450, 370)
+        );
+    }
+
+    #[test]
+    fn pin_is_clamped_to_the_work_area() {
+        assert_eq!(
+            clamp_pin_position((1910.0, 1070.0), (100, 60), (0, 0), (1920, 1040)),
+            (1820, 980)
+        );
+        assert_eq!(
+            clamp_pin_position((5.0, 5.0), (100, 60), (0, 0), (1920, 1040)),
+            (0, 0)
+        );
+    }
+
+    #[test]
+    fn oversized_pin_starts_at_the_work_area_origin() {
+        assert_eq!(
+            clamp_pin_position((900.0, 500.0), (3000, 2000), (0, 0), (1920, 1040)),
+            (0, 0)
+        );
+    }
+
+    #[test]
+    fn negative_monitor_origin_is_respected() {
+        assert_eq!(
+            clamp_pin_position((-100.0, 50.0), (80, 40), (-1920, 0), (1920, 1040)),
+            (-140, 30)
+        );
+    }
+}

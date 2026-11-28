@@ -18,6 +18,7 @@ const NS_FLOATING_WINDOW_LEVEL: isize = 3;
 /// `NSWindowSharingNone` — omit this window from screen capture / screencapture
 /// (legacy window-list APIs; pairs with sync `orderOut` for in-app copy).
 const NS_WINDOW_SHARING_NONE: isize = 0;
+const NS_WINDOW_SHARING_READ_ONLY: isize = 1;
 
 type Sel = *const c_void;
 
@@ -145,13 +146,51 @@ pub fn hide_toolbar_ns_window_for_capture(toolbar: &WebviewWindow) {
     });
 }
 
+/// Mark any window so capture APIs that respect sharing type omit it.
+pub fn exclude_window_ns_from_capture(window: &WebviewWindow) {
+    let window = window.clone();
+    run_on_appkit_main(move || {
+        if let Ok(ns) = window.ns_window() {
+            set_window_sharing_type(ns, NS_WINDOW_SHARING_NONE);
+        }
+    });
+}
+
+/// Restore normal sharing after a capture session.
+pub fn include_window_ns_in_capture(window: &WebviewWindow) {
+    let window = window.clone();
+    run_on_appkit_main(move || {
+        if let Ok(ns) = window.ns_window() {
+            set_window_sharing_type(ns, NS_WINDOW_SHARING_READ_ONLY);
+        }
+    });
+}
+
+fn set_window_sharing_type(ns_window: *mut c_void, sharing_type: isize) {
+    if ns_window.is_null() {
+        return;
+    }
+    unsafe {
+        let sel = sel_registerName(c"setSharingType:".as_ptr());
+        msg_send_iset(ns_window, sel, sharing_type);
+    }
+}
+
 /// Mark the toolbar so capture APIs that respect sharing type omit it.
 pub fn exclude_toolbar_ns_window_from_capture(toolbar: &WebviewWindow) {
-    let toolbar = toolbar.clone();
+    exclude_window_ns_from_capture(toolbar);
+}
+
+/// The screenshot window is a borderless Accessory-app window; make it key so
+/// Esc/Enter and mouse events work without a prior activating click.
+pub fn activate_capture_window(window: &WebviewWindow) {
+    let window = window.clone();
     run_on_appkit_main(move || {
-        if let Ok(ns) = toolbar.ns_window() {
-            exclude_toolbar_from_capture_now(ns);
-        }
+        let Ok(ns) = window.ns_window() else {
+            return;
+        };
+        set_accepts_mouse_moved_now(ns, true);
+        make_key_window_now(ns);
     });
 }
 

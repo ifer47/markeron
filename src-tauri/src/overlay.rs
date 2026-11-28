@@ -813,6 +813,9 @@ pub fn deactivate_drawing(app: &AppHandle, state: &AppState) {
 }
 
 pub fn activate_drawing(app: &AppHandle, state: &AppState) {
+    if crate::capture::is_capture_active(app) {
+        return;
+    }
     begin_activation_guard(state);
     set_mode(state, OverlayMode::Drawing);
 
@@ -940,6 +943,9 @@ pub fn set_overlay_ignore_cursor_events(app: &AppHandle, state: &AppState, ignor
 }
 
 pub fn enter_penetration_mode(app: &AppHandle, state: &AppState) {
+    if crate::capture::is_capture_active(app) {
+        return;
+    }
     if current_mode(state) != OverlayMode::Drawing {
         return;
     }
@@ -980,6 +986,9 @@ pub fn exit_penetration_mode(app: &AppHandle, state: &AppState) {
 }
 
 pub fn toggle_penetration_mode(app: &AppHandle, state: &AppState) {
+    if crate::capture::is_capture_active(app) {
+        return;
+    }
     match current_mode(state) {
         OverlayMode::Drawing => enter_penetration_mode(app, state),
         OverlayMode::Penetration => exit_penetration_mode(app, state),
@@ -989,6 +998,9 @@ pub fn toggle_penetration_mode(app: &AppHandle, state: &AppState) {
 }
 
 pub fn toggle_drawing(app: &AppHandle) {
+    if crate::capture::is_capture_active(app) {
+        return;
+    }
     let state = app.state::<AppState>();
     match current_mode(&state) {
         // Preserved ink resumes editing; the toggle never hides the layer — Esc (or the

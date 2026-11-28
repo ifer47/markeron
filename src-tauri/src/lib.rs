@@ -1,6 +1,7 @@
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 compile_error!("MarkerOn only supports Windows and macOS.");
 
+mod capture;
 mod clipboard;
 mod commands;
 mod config;
@@ -13,6 +14,7 @@ mod macos;
 mod macos_cursor;
 mod monitor;
 mod overlay;
+mod pin;
 mod portable;
 mod shortcuts;
 #[cfg(target_os = "windows")]
@@ -39,14 +41,66 @@ pub use overlay::{
     setup_overlay_size, toggle_drawing, toggle_penetration_mode,
 };
 
+/// Serve frozen-screen previews and pinned images from MarkerOn's temp directory.
+///
+/// The asset protocol's scope rules were unreliable here, so this tiny custom
+/// protocol is limited to `%TEMP%/MarkerOn` and only serves files we wrote.
+fn serve_temp_bmp(
+    _ctx: tauri::UriSchemeContext<'_, tauri::Wry>,
+    request: tauri::http::Request<Vec<u8>>,
+) -> tauri::http::Response<Vec<u8>> {
+    use tauri::http::{Response, StatusCode};
+
+    let raw = percent_encoding::percent_decode_str(request.uri().path().trim_start_matches('/'))
+        .decode_utf8_lossy()
+        .to_string();
+    let path = std::path::PathBuf::from(&raw);
+    let dir = std::env::temp_dir().join("MarkerOn");
+    let allowed_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| {
+            (name.starts_with("capture-preview-") || name.starts_with("pin-"))
+                && name.ends_with(".bmp")
+        });
+    let has_parent = path
+        .components()
+        .any(|part| matches!(part, std::path::Component::ParentDir));
+
+    let not_found = || {
+        Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .body(Vec::new())
+            .unwrap()
+    };
+    if !path.starts_with(&dir) || has_parent || !allowed_name {
+        return Response::builder()
+            .status(StatusCode::FORBIDDEN)
+            .body(Vec::new())
+            .unwrap();
+    }
+    match std::fs::read(&path) {
+        Ok(bytes) => Response::builder()
+            .status(StatusCode::OK)
+            .header("Content-Type", "image/bmp")
+            .header("Cache-Control", "no-store")
+            .body(bytes)
+            .unwrap(),
+        Err(_) => not_found(),
+    }
+}
+
 pub fn rebuild_tray_menu(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let s = i18n::strings();
     if let Some(tray) = app.tray_by_id("main") {
+        let screenshot_item = MenuItemBuilder::with_id("screenshot", s.screenshot).build(app)?;
         let settings_item = MenuItemBuilder::with_id("settings", s.settings).build(app)?;
         let help_item = MenuItemBuilder::with_id("help", s.help).build(app)?;
         let about_item = MenuItemBuilder::with_id("about", s.about).build(app)?;
         let quit_item = MenuItemBuilder::with_id("quit", s.quit).build(app)?;
         let menu = MenuBuilder::new(app)
+            .item(&screenshot_item)
+            .separator()
             .item(&settings_item)
             .item(&help_item)
             .item(&about_item)
@@ -182,6 +236,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .register_uri_scheme_protocol("markeron", serve_temp_bmp)
         .manage(AppState {
             config: Mutex::new(AppConfig::default()),
             overlay_mode: Mutex::new(overlay::OverlayMode::Hidden),
@@ -189,6 +244,8 @@ pub fn run() {
             whiteboard_mode: Mutex::new(false),
             diagnostic_events: Mutex::new(diagnostics::DiagnosticBuffer::default()),
         })
+        .manage(capture::CaptureState::default())
+        .manage(pin::PinManager::default())
         .invoke_handler(tauri::generate_handler![
             commands::get_config,
             commands::get_overlay_pointer_position,
@@ -221,6 +278,20 @@ pub fn run() {
             diagnostics::reveal_diagnostics_file,
             clipboard::copy_screen,
             clipboard::copy_whiteboard,
+            capture::capture_is_active,
+            capture::get_capture_default_rect,
+            capture::get_capture_preview,
+            capture::show_capture_window,
+            capture::hide_capture_window,
+            capture::capture_copy,
+            capture::capture_pin,
+            capture::capture_cancel,
+            pin::get_pin_image,
+            pin::pin_warm_ready,
+            pin::show_pin_window,
+            pin::pin_copy,
+            pin::pin_save,
+            pin::pin_close,
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -252,9 +323,15 @@ pub fn run() {
 
             install_main_tray(&handle)?;
             rebuild_tray_menu(&handle).ok();
+            crate::pin::cleanup_stale_pin_files();
 
             if let Some(tray) = app.tray_by_id("main") {
                 tray.on_menu_event(move |app, event| match event.id().as_ref() {
+                    "screenshot" => {
+                        if let Err(err) = capture::start_capture_from_tray(app) {
+                            warn!("Screenshot failed: {err}");
+                        }
+                    }
                     "settings" => open_settings(app),
                     "help" => open_settings_tab(app, Some("help")),
                     "about" => open_settings_tab(app, Some("about")),
@@ -323,8 +400,12 @@ pub fn run() {
             }
             tauri::WindowEvent::Focused(false) if window.label() == "overlay" => {
                 let app = window.app_handle();
-                let state = app.state::<AppState>();
-                overlay::on_overlay_focus_lost(app, &state);
+                // During screenshot capture the overlay may briefly lose focus to
+                // its own pin/dialog; do not treat that as an annotation exit.
+                if !capture::is_capture_active(app) {
+                    let state = app.state::<AppState>();
+                    overlay::on_overlay_focus_lost(app, &state);
+                }
             }
             // WebView2 can lose the transparent clear color after long idle /
             // GPU recycle and repaint opaque black once it regains focus.

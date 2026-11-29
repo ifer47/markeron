@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  chordExcursionCount,
   collapseStrokeToLine,
   maxChordDeviation,
   representativePressure,
@@ -8,6 +9,8 @@ import {
   STROKE_LINE_LOCK_MIN_CHORD_PX,
   STROKE_LINE_LOCK_MIN_DEVIATION_PX,
   STROKE_LINE_LOCK_STILL_PX,
+  STROKE_LINE_LOCK_WOBBLE_MIN_PX,
+  STROKE_LINE_LOCK_WOBBLE_RATIO,
   strokeLineLockStillDistSq,
 } from './strokeLineLock'
 import type { LineLockPoint } from './strokeLineLock'
@@ -29,11 +32,13 @@ function arcPoints(chord: number, sagitta: number, sampleCount = 60): LineLockPo
 }
 
 describe('strokeLineLock', () => {
-  it('uses a 500ms hold, a 10px still threshold, and a 5% deviation limit', () => {
+  it('uses a 500ms hold, a 10px still threshold, an 11% deviation limit and a 5% wobble band', () => {
     expect(STROKE_LINE_LOCK_HOLD_MS).toBe(500)
     expect(STROKE_LINE_LOCK_STILL_PX).toBe(10)
     expect(strokeLineLockStillDistSq()).toBe(100)
-    expect(STROKE_LINE_LOCK_MAX_DEVIATION_RATIO).toBe(0.05)
+    expect(STROKE_LINE_LOCK_MAX_DEVIATION_RATIO).toBe(0.11)
+    expect(STROKE_LINE_LOCK_WOBBLE_RATIO).toBe(0.05)
+    expect(STROKE_LINE_LOCK_WOBBLE_MIN_PX).toBe(3)
     expect(STROKE_LINE_LOCK_MIN_DEVIATION_PX).toBe(3)
   })
 
@@ -148,6 +153,16 @@ describe('strokeLineLock', () => {
     expect(collapseStrokeToLine(points)).toBeNull()
   })
 
+  it('keeps an S-curve freehand even inside the bend limit', () => {
+    // Each side bulges 6% of the chord — inside the 11% limit — but the stroke
+    // leaves its wobble band twice, so it must not collapse to a line.
+    const points = Array.from({ length: 101 }, (_, i) => ({
+      x: i,
+      y: Math.sin((i / 100) * Math.PI * 2) * 6,
+    }))
+    expect(collapseStrokeToLine(points)).toBeNull()
+  })
+
   it('measures how far the stroke strays from its chord', () => {
     expect(
       maxChordDeviation([
@@ -164,14 +179,39 @@ describe('strokeLineLock', () => {
     ).toBeCloseTo(8, 6)
   })
 
+  it('counts how often the stroke leaves its wobble band', () => {
+    // A smooth arc leaves the wobble band once; a zig-zag leaves it repeatedly.
+    expect(chordExcursionCount(arcPoints(100, 10), 2)).toBe(1)
+    const zigzag = Array.from({ length: 41 }, (_, i) => ({ x: i * 5, y: i % 2 === 0 ? 0 : 20 }))
+    expect(chordExcursionCount(zigzag, 10)).toBeGreaterThan(1)
+    const wobble = Array.from({ length: 61 }, (_, i) => ({ x: i * 4, y: Math.sin(i / 2) * 1.5 }))
+    expect(chordExcursionCount(wobble, 5)).toBe(0)
+  })
+
+  it('does not read dense sampling jitter as excursions', () => {
+    // 0.5px sampling with ±1px alternating noise is what a tablet can deliver:
+    // the smoothed profile must stay a single run.
+    const jittered = arcPoints(100, 10, 200).map((p, i) => ({ ...p, y: p.y + (i % 2 ? 1 : -1) }))
+    expect(chordExcursionCount(jittered, 5)).toBe(1)
+  })
+
+  it('still counts a densely sampled zig-zag as many excursions', () => {
+    const points = Array.from({ length: 401 }, (_, i) => ({
+      x: i * 0.5,
+      y: Math.abs(((i * 0.5) % 20) - 10) * 2,
+    }))
+    expect(chordExcursionCount(points, 10)).toBeGreaterThan(1)
+  })
+
   // Arc length barely grows for a shallow bend, so the old ratio test flattened
   // exactly the curves people draw most. These are the regression cases.
   it('keeps a visible shallow curve freehand (100 × 30)', () => {
     expect(collapseStrokeToLine(arcPoints(100, 30))).toBeNull()
   })
 
-  it('keeps a 100 × 10 arc freehand', () => {
-    expect(collapseStrokeToLine(arcPoints(100, 10))).toBeNull()
+  it('keeps a 100 × 12 arc freehand', () => {
+    // 12% of the chord is past the ~11% limit; a 100 × 10 arc now snaps.
+    expect(collapseStrokeToLine(arcPoints(100, 12))).toBeNull()
   })
 
   it('keeps a short arc freehand once it strays past the absolute floor', () => {
@@ -180,8 +220,24 @@ describe('strokeLineLock', () => {
   })
 
   it('still straightens a stroke flatter than the deviation limit', () => {
-    // 100px chord with a 4px sagitta ≈ 4%, under the 5% limit: reads as a line.
+    // 100px chord with a 4px sagitta = 4%, under the 11% limit: reads as a line.
     expect(collapseStrokeToLine(arcPoints(100, 4))).not.toBeNull()
+  })
+
+  it('straightens a gentle arc that still reads as a line (100 × 7)', () => {
+    // 7% of the chord sits well inside the 11% limit.
+    expect(collapseStrokeToLine(arcPoints(100, 7))).not.toBeNull()
+  })
+
+  it('straightens a 100 × 10 arc now that ~50° of bend is allowed', () => {
+    // 10% of the chord is inside the limit; 100 × 12 sits just outside it.
+    expect(collapseStrokeToLine(arcPoints(100, 10))).not.toBeNull()
+  })
+
+  it('straightens a shallow arc drawn with tablet jitter', () => {
+    // Dense samples with ±1px alternating noise must not read as a wave.
+    const points = arcPoints(100, 6, 200).map((p, i) => ({ ...p, y: p.y + (i % 2 ? 1 : -1) }))
+    expect(collapseStrokeToLine(points)).not.toBeNull()
   })
 
   it('still straightens a hand-drawn line that wobbles a pixel or two', () => {

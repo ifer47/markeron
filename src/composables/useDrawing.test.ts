@@ -392,6 +392,28 @@ describe('useDrawing', () => {
       expect(hit!.action.points.length).toBeGreaterThan(2)
       vi.useRealTimers()
     })
+
+    it('locks a gentle ~50° arc into a line when the pen rests', () => {
+      vi.useFakeTimers()
+      drawing.currentTool.value = 'pen'
+      // A 100 × 10 arc is ~50° of bend, inside the deviation the lock allows.
+      const radius = (100 * 100) / (8 * 10) + 10 / 2
+      const halfAngle = Math.asin(100 / (2 * radius))
+      const centerY = 10 - radius
+      drawing.startDraw({ x: 0, y: 0 })
+      for (let i = 1; i <= 40; i++) {
+        const angle = Math.PI / 2 + halfAngle - (2 * halfAngle * i) / 40
+        drawing.draw({ x: 50 + radius * Math.cos(angle), y: centerY + radius * Math.sin(angle) })
+      }
+      vi.advanceTimersByTime(500)
+      expect(drawing.isStrokeLineLocked()).toBe(true)
+      drawing.endDraw()
+
+      const hit = drawing.findActionAt({ x: 50, y: 0 })
+      expect(hit).toBeTruthy()
+      expect(hit!.action.points).toHaveLength(2)
+      vi.useRealTimers()
+    })
   })
 
   describe('undo / redo', () => {

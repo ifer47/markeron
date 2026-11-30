@@ -6,12 +6,18 @@ import {
   boundsAfterCenterScale,
   boundsAfterCornerDrag,
   getActionReshapeBounds,
+  getGroupReshapeHandles,
   getPointsBounds,
   getReshapeHandles,
+  hitTestGroupReshapeHandle,
   hitTestReshapeHandle,
   isReshapeableTool,
+  rotateActionAround,
+  scaleActionAround,
   scalePointsToBounds,
   selectionFrameBounds,
+  uniformScaleFromDrag,
+  unionReshapeBounds,
 } from './drawingReshape'
 
 function shape(tool: DrawAction['tool'], x0: number, y0: number, x1: number, y1: number): DrawAction {
@@ -674,5 +680,121 @@ describe('drawingReshape', () => {
     )
     expect(rect.points[0]).toEqual(p0)
     expect(rect.points[1]).toEqual(p1)
+  })
+
+  it('multi-selection frame unions the selected bounds and exposes group handles', () => {
+    const union = unionReshapeBounds([{ x0: 10, y0: 20, x1: 50, y1: 40 }, null, { x0: 0, y0: 5, x1: 70, y1: 60 }])
+    expect(union).toEqual({ x0: 0, y0: 5, x1: 70, y1: 60 })
+
+    const handles = getGroupReshapeHandles(union!)
+    expect(handles.map((h) => h.id)).toEqual(['tl', 'tr', 'br', 'bl', 'rotate'])
+    expect(handles[4]).toMatchObject({ x: 35, y: 5 - 28 })
+    expect(hitTestGroupReshapeHandle(union!, { x: 35, y: 5 - 28 })?.id).toBe('rotate')
+    expect(hitTestGroupReshapeHandle(union!, { x: 35, y: 30 })).toBeNull()
+  })
+
+  it('rotateActionAround turns a rect around the group pivot', () => {
+    const rect = shape('rect', 0, 0, 20, 10)
+    rotateActionAround(rect, 0, 0, Math.PI / 2)
+
+    expect(rect.rotation).toBeCloseTo(Math.PI / 2, 10)
+    // Local box centre (10, 5) lands on (-5, 10), so the whole box shifts by (-15, 5).
+    expect(rect.points[0]).toMatchObject({ x: -15, y: 5 })
+    expect(rect.points[1]).toMatchObject({ x: 5, y: 15 })
+  })
+
+  it('rotateActionAround moves rotated text by its frame pivot, not its anchor', () => {
+    const text: DrawAction = {
+      tool: 'text',
+      color: '#f00',
+      lineWidth: 3,
+      opacity: 1,
+      points: [{ x: 10, y: 50 }],
+      text: 'A',
+      fontSize: 20,
+      textWidth: 10,
+    }
+    rotateActionAround(text, 0, 0, Math.PI / 2)
+
+    expect(text.rotation).toBeCloseTo(Math.PI / 2, 10)
+    expect(text.textWidth).toBe(10)
+    // Ink frame pivot (17, 50) → (-50, 17); the anchor keeps its offset from it.
+    expect(text.points[0]).toMatchObject({ x: -57, y: 17 })
+  })
+
+  it('rotateActionAround rotates point-based strokes and their erasers', () => {
+    const pen: DrawAction = {
+      tool: 'pen',
+      color: '#f00',
+      lineWidth: 3,
+      opacity: 1,
+      points: [
+        { x: 10, y: 0 },
+        { x: 20, y: 0 },
+      ],
+      attachedErasers: [
+        {
+          tool: 'eraser',
+          color: '#000',
+          lineWidth: 8,
+          opacity: 1,
+          points: [{ x: 15, y: 0 }],
+        },
+      ],
+    }
+    rotateActionAround(pen, 0, 0, Math.PI / 2)
+
+    expect(pen.rotation).toBeUndefined()
+    expect(pen.points[0].x).toBeCloseTo(0, 10)
+    expect(pen.points[0].y).toBeCloseTo(10, 10)
+    expect(pen.points[1].x).toBeCloseTo(0, 10)
+    expect(pen.points[1].y).toBeCloseTo(20, 10)
+    expect(pen.attachedErasers![0].points[0].x).toBeCloseTo(0, 10)
+    expect(pen.attachedErasers![0].points[0].y).toBeCloseTo(15, 10)
+  })
+
+  it('scaleActionAround scales geometry, text metrics, and erasers uniformly', () => {
+    const rect = shape('rect', 10, 10, 30, 20)
+    scaleActionAround(rect, 0, 0, 2)
+    expect(rect.points[0]).toMatchObject({ x: 20, y: 20 })
+    expect(rect.points[1]).toMatchObject({ x: 60, y: 40 })
+
+    const text: DrawAction = {
+      tool: 'text',
+      color: '#f00',
+      lineWidth: 3,
+      opacity: 1,
+      points: [{ x: 10, y: 50 }],
+      text: 'A',
+      fontSize: 20,
+      textWidth: 100,
+    }
+    scaleActionAround(text, 0, 0, 2)
+    expect(text.fontSize).toBe(40)
+    expect(text.textWidth).toBe(200)
+    expect(text.points[0]).toMatchObject({ x: 20, y: 100 })
+
+    const pen: DrawAction = {
+      tool: 'pen',
+      color: '#f00',
+      lineWidth: 3,
+      opacity: 1,
+      points: [{ x: 10, y: 10 }],
+      attachedErasers: [{ tool: 'eraser', color: '#000', lineWidth: 8, opacity: 1, points: [{ x: 5, y: 5 }] }],
+    }
+    scaleActionAround(pen, 0, 0, 3)
+    expect(pen.points[0]).toMatchObject({ x: 30, y: 30 })
+    expect(pen.attachedErasers![0].points[0]).toMatchObject({ x: 15, y: 15 })
+  })
+
+  it('uniformScaleFromDrag follows the dominant axis while keeping the ratio', () => {
+    const anchor = { x: 0, y: 0 }
+    const corner = { x: 100, y: 50 }
+
+    expect(uniformScaleFromDrag(anchor, corner, { x: 200, y: 50 })).toBeCloseTo(2, 10)
+    // Vertical drag is 3× while horizontal stays 1× — the larger demand wins.
+    expect(uniformScaleFromDrag(anchor, corner, { x: 100, y: 150 })).toBeCloseTo(3, 10)
+    // Never collapses to zero.
+    expect(uniformScaleFromDrag(anchor, corner, { x: 0, y: 0 }, 0.05)).toBe(0.05)
   })
 })

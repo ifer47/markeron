@@ -22,12 +22,21 @@ import {
   applyReshapeHandle,
   aspectRatioOfBounds,
   getActionReshapeBounds,
+  getGroupReshapeHandles,
   getReshapeHandles,
-  selectionFrameBounds,
+  hitTestGroupReshapeHandle,
   hitTestReshapeHandle,
   isInkReshapeTool,
   isReshapeableTool,
+  oppositeCorner,
+  rotateActionAround,
+  scaleActionAround,
+  selectionFrameBounds,
+  snapRotationDelta,
+  uniformScaleFromDrag,
+  unionReshapeBounds,
   RESHAPE_HANDLE_HALF,
+  RESHAPE_MIN_SIZE,
   RESHAPE_ROTATE_HANDLE_OFFSET,
   type ReshapeBounds,
   type ReshapeHandle,
@@ -508,6 +517,8 @@ export function useDrawing(
         type: 'nudge'
         items: { action: DrawAction; from: DragSnapshot; to: DragSnapshot }[]
       }
+    /** Pure selection change (e.g. clicking blank to deselect); content is untouched. */
+    | { type: 'selection'; before: DrawAction[]; after: DrawAction[] }
     | {
         type: 'erase'
         targets: { action: DrawAction; before: DrawAction['attachedErasers']; after: DrawAction['attachedErasers'] }[]
@@ -555,6 +566,18 @@ export function useDrawing(
     if (snap.stretchX != null) action.stretchX = snap.stretchX
     else delete action.stretchX
     pathCache.delete(action)
+  }
+
+  /** True when the action's transform differs from a gesture-start snapshot. */
+  function dragSnapshotChanged(action: DrawAction, before: DragSnapshot): boolean {
+    return (
+      before.points.length !== action.points.length ||
+      before.points.some((pt, i) => pt.x !== action.points[i].x || pt.y !== action.points[i].y) ||
+      (before.rotation ?? 0) !== (action.rotation ?? 0) ||
+      (before.fontSize ?? null) !== (action.fontSize ?? null) ||
+      (before.textWidth ?? null) !== (action.textWidth ?? null) ||
+      (before.stretchX ?? null) !== (action.stretchX ?? null)
+    )
   }
 
   function takeLineWidthSnapshot(action: DrawAction): LineWidthSnapshot {
@@ -772,6 +795,8 @@ export function useDrawing(
   const previewAction = shallowRef<DrawAction | null>(null)
   /** Selected elements (shallow refs into history). Cleared when leaving select tool. */
   const selectedActions = shallowRef<DrawAction[]>([])
+  /** Member of a multi-selection under the pointer — gets a light one-off frame. */
+  let hoveredSelectionAction: DrawAction | null = null
   const marqueeRect = shallowRef<SelectionRect | null>(null)
 
   let cacheCanvas: HTMLCanvasElement | null = null
@@ -810,6 +835,24 @@ export function useDrawing(
   /** Actions currently being dragged (supports multi-select move). */
   let draggingActions: DrawAction[] = []
   let draggingSet = new Set<DrawAction>()
+  /** Multi-action reshape: group rotate / uniform scale around the selection box. */
+  interface GroupReshapeOrigin {
+    points: Point[]
+    attachedErasers: Point[][] | null
+    rotation?: number
+    fontSize?: number
+    textWidth?: number
+    stretchX?: number
+  }
+  interface GroupReshapeState {
+    actions: DrawAction[]
+    handleId: ReshapeHandleId
+    before: DragSnapshot[]
+    origins: GroupReshapeOrigin[]
+  }
+  let groupReshaping: GroupReshapeState | null = null
+  let groupReshapeOriginBounds: ReshapeBounds | null = null
+  let groupReshapeRotateStartAngle = 0
   /** Single-action reshape (Select tool handle drag). */
   let reshapingAction: DrawAction | null = null
   let reshapeHandleId: ReshapeHandleId | null = null
@@ -1111,6 +1154,129 @@ export function useDrawing(
     updateShapeHitCache(action)
   }
 
+  /** Tight world bounds of one action's selection frame (rotation included). */
+  function actionSelectionBounds(action: DrawAction): ReshapeBounds | null {
+    const local = getActionReshapeBounds(action)
+    if (!local) {
+      const bbox = resolveActionBbox(action)
+      return bbox ? { x0: bbox.x1, y0: bbox.y1, x1: bbox.x2, y1: bbox.y2 } : null
+    }
+    const rot = getShapeRotation(action)
+    if (!rot) return local
+    const cx = (local.x0 + local.x1) / 2
+    const cy = (local.y0 + local.y1) / 2
+    const corners = [
+      rotatePointAround({ x: local.x0, y: local.y0 }, cx, cy, rot),
+      rotatePointAround({ x: local.x1, y: local.y0 }, cx, cy, rot),
+      rotatePointAround({ x: local.x1, y: local.y1 }, cx, cy, rot),
+      rotatePointAround({ x: local.x0, y: local.y1 }, cx, cy, rot),
+    ]
+    let x0 = corners[0].x
+    let y0 = corners[0].y
+    let x1 = corners[0].x
+    let y1 = corners[0].y
+    for (let i = 1; i < corners.length; i++) {
+      const p = corners[i]
+      if (p.x < x0) x0 = p.x
+      if (p.y < y0) y0 = p.y
+      if (p.x > x1) x1 = p.x
+      if (p.y > y1) y1 = p.y
+    }
+    return { x0, y0, x1, y1 }
+  }
+
+  /** Union of the selected actions' world bounds — the multi-select frame. */
+  function getSelectionGroupBounds(): ReshapeBounds | null {
+    const boxes: Array<ReshapeBounds | null> = []
+    for (const action of selectedActions.value) {
+      boxes.push(actionSelectionBounds(action))
+    }
+    return unionReshapeBounds(boxes)
+  }
+
+  /** True when a multi-selection is active and the point lies inside its group frame. */
+  function isPointInsideSelectionGroup(p: Point): boolean {
+    if (selectedActions.value.length < 2) return false
+    // Cheap reject with cached world AABBs (a padded superset of the tight frame).
+    // Computing the exact frame walks every ink point; hovering far outside it must not.
+    let hitX0 = Infinity
+    let hitY0 = Infinity
+    let hitX1 = -Infinity
+    let hitY1 = -Infinity
+    for (const action of selectedActions.value) {
+      const bbox = resolveActionBbox(action)
+      if (!bbox) continue
+      if (bbox.x1 < hitX0) hitX0 = bbox.x1
+      if (bbox.y1 < hitY0) hitY0 = bbox.y1
+      if (bbox.x2 > hitX1) hitX1 = bbox.x2
+      if (bbox.y2 > hitY1) hitY1 = bbox.y2
+    }
+    if (p.x < hitX0 || p.x > hitX1 || p.y < hitY0 || p.y > hitY1) return false
+    const bounds = getSelectionGroupBounds()
+    if (!bounds) return false
+    return p.x >= bounds.x0 && p.x <= bounds.x1 && p.y >= bounds.y0 && p.y <= bounds.y1
+  }
+
+  /** Dashed (or hovered) frame for one action, following its own rotation. */
+  function strokeActionSelectionFrame(ctx: CanvasRenderingContext2D, action: DrawAction, ox: number, oy: number) {
+    // Corner handles sit on geometric bounds. The dashed frame must share that
+    // box so its stroke runs through the handle centers. The padded hit bbox is
+    // for picking only and would leave the frame outside the four handles.
+    const localBounds = selectionFrameBounds(action)
+    if (localBounds) {
+      const rot = getShapeRotation(action)
+      const cx = (localBounds.x0 + localBounds.x1) / 2
+      const cy = (localBounds.y0 + localBounds.y1) / 2
+      ctx.save()
+      ctx.translate(cx + ox, cy + oy)
+      if (rot !== 0) ctx.rotate(rot)
+      ctx.translate(-cx, -cy)
+      ctx.strokeRect(localBounds.x0, localBounds.y0, localBounds.x1 - localBounds.x0, localBounds.y1 - localBounds.y0)
+      ctx.restore()
+      return
+    }
+    const bbox = resolveActionBbox(action)
+    if (!bbox) return
+    ctx.strokeRect(bbox.x1 + ox, bbox.y1 + oy, bbox.x2 - bbox.x1, bbox.y2 - bbox.y1)
+  }
+
+  function drawReshapeHandleSet(
+    ctx: CanvasRenderingContext2D,
+    handles: ReshapeHandle[],
+    ox: number,
+    oy: number,
+    stemFrom: Point | null,
+  ) {
+    const half = RESHAPE_HANDLE_HALF
+    ctx.setLineDash([])
+    ctx.lineWidth = 1
+    const rotateHandle = handles.find((h) => h.id === 'rotate')
+    if (stemFrom && rotateHandle) {
+      ctx.beginPath()
+      ctx.strokeStyle = 'rgba(0, 122, 255, 0.75)'
+      ctx.moveTo(stemFrom.x + ox, stemFrom.y + oy)
+      ctx.lineTo(rotateHandle.x + ox, rotateHandle.y + oy)
+      ctx.stroke()
+    }
+    for (const h of handles) {
+      const hx = h.x + ox
+      const hy = h.y + oy
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.95)'
+      ctx.strokeStyle = 'rgba(0, 122, 255, 0.95)'
+      if (h.id === 'rotate' || h.id === 'bend') {
+        // Circular bend handle distinguishes "drag the curve" from endpoint squares.
+        const r = h.id === 'rotate' ? half + 1.5 : half + 0.5
+        ctx.beginPath()
+        ctx.arc(hx, hy, r, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.stroke()
+      } else {
+        ctx.fillRect(hx - half, hy - half, half * 2, half * 2)
+        ctx.strokeRect(hx - half, hy - half, half * 2, half * 2)
+      }
+    }
+  }
+
   function drawSelectionOverlay(ctx: CanvasRenderingContext2D) {
     const selected = selectedActions.value
     const marquee = marqueeRect.value
@@ -1118,76 +1284,62 @@ export function useDrawing(
 
     const dx = draggingSet.size > 0 && !reshapingAction ? dragOffsetX : 0
     const dy = draggingSet.size > 0 && !reshapingAction ? dragOffsetY : 0
+    const multi = selected.length > 1
 
     ctx.save()
     ctx.lineWidth = 1.5
     ctx.setLineDash([6, 4])
     ctx.strokeStyle = 'rgba(0, 122, 255, 0.95)'
 
-    for (const action of selected) {
-      const ox = draggingSet.has(action) && !reshapingAction ? dx : 0
-      const oy = draggingSet.has(action) && !reshapingAction ? dy : 0
-      // Corner handles sit on geometric bounds. The dashed frame must share that
-      // box so its stroke runs through the handle centers. The padded hit bbox is
-      // for picking only and would leave the frame outside the four handles.
-      const localBounds = selectionFrameBounds(action)
-      if (localBounds) {
-        const rot = getShapeRotation(action)
-        const cx = (localBounds.x0 + localBounds.x1) / 2
-        const cy = (localBounds.y0 + localBounds.y1) / 2
-        ctx.save()
-        ctx.translate(cx + ox, cy + oy)
-        if (rot !== 0) ctx.rotate(rot)
-        ctx.translate(-cx, -cy)
-        ctx.strokeRect(localBounds.x0, localBounds.y0, localBounds.x1 - localBounds.x0, localBounds.y1 - localBounds.y0)
-        ctx.restore()
-      } else {
-        const bbox = resolveActionBbox(action)
-        if (!bbox) continue
-        ctx.strokeRect(bbox.x1 + ox, bbox.y1 + oy, bbox.x2 - bbox.x1, bbox.y2 - bbox.y1)
+    // A multi-selection is represented by its group frame only. Drawing every
+    // member's frame as well turns into noise and competes with the group handles.
+    if (!multi) {
+      for (const action of selected) {
+        const ox = draggingSet.has(action) && !reshapingAction ? dx : 0
+        const oy = draggingSet.has(action) && !reshapingAction ? dy : 0
+        strokeActionSelectionFrame(ctx, action, ox, oy)
       }
     }
 
-    // Reshape handles: single selected reshapeable shape only.
-    if (selected.length === 1 && isReshapeableTool(selected[0].tool)) {
+    if (multi) {
+      const ox = draggingSet.size > 0 && !reshapingAction ? dx : 0
+      const oy = draggingSet.size > 0 && !reshapingAction ? dy : 0
+      // Scattered selections: reveal the member under the pointer with a light,
+      // non-persistent frame so the group box cannot imply the wrong items.
+      if (
+        !groupReshaping &&
+        hoveredSelectionAction &&
+        selected.includes(hoveredSelectionAction) &&
+        history.indexOf(hoveredSelectionAction) !== -1
+      ) {
+        ctx.save()
+        ctx.setLineDash([4, 3])
+        ctx.lineWidth = 1
+        ctx.strokeStyle = 'rgba(0, 122, 255, 0.55)'
+        strokeActionSelectionFrame(ctx, hoveredSelectionAction, ox, oy)
+        ctx.restore()
+      }
+      // Multi-selection frame: scale / rotate the whole group from one box.
+      const bounds = getSelectionGroupBounds()
+      if (bounds) {
+        ctx.strokeRect(bounds.x0 + ox, bounds.y0 + oy, bounds.x1 - bounds.x0, bounds.y1 - bounds.y0)
+        const topMid = { x: (bounds.x0 + bounds.x1) / 2, y: bounds.y0 }
+        drawReshapeHandleSet(ctx, getGroupReshapeHandles(bounds), ox, oy, topMid)
+      }
+    } else if (selected.length === 1 && isReshapeableTool(selected[0].tool)) {
       const action = selected[0]
       const ox = draggingSet.has(action) && !reshapingAction ? dx : 0
       const oy = draggingSet.has(action) && !reshapingAction ? dy : 0
-      const half = RESHAPE_HANDLE_HALF
       const handles = getReshapeHandles(action)
-      ctx.setLineDash([])
-      ctx.lineWidth = 1
-      // Stem from top-mid to rotate handle
-      const rotateHandle = handles.find((h) => h.id === 'rotate')
       const bounds = getActionReshapeBounds(action)
-      if (rotateHandle && bounds) {
+      let stemFrom: Point | null = null
+      if (bounds) {
         const rot = getShapeRotation(action)
         const cx = (bounds.x0 + bounds.x1) / 2
         const cy = (bounds.y0 + bounds.y1) / 2
-        const topMid = rotatePointAround({ x: cx, y: bounds.y0 }, cx, cy, rot)
-        ctx.beginPath()
-        ctx.strokeStyle = 'rgba(0, 122, 255, 0.75)'
-        ctx.moveTo(topMid.x + ox, topMid.y + oy)
-        ctx.lineTo(rotateHandle.x + ox, rotateHandle.y + oy)
-        ctx.stroke()
+        stemFrom = rotatePointAround({ x: cx, y: bounds.y0 }, cx, cy, rot)
       }
-      for (const h of handles) {
-        const hx = h.x + ox
-        const hy = h.y + oy
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.95)'
-        ctx.strokeStyle = 'rgba(0, 122, 255, 0.95)'
-        if (h.id === 'rotate' || h.id === 'bend') {
-          // Circular bend handle distinguishes "drag the curve" from endpoint squares.
-          const r = h.id === 'rotate' ? half + 1.5 : half + 0.5
-          ctx.beginPath()
-          ctx.arc(hx, hy, r, 0, Math.PI * 2)
-          ctx.fill()
-          ctx.stroke()
-        } else {
-          ctx.fillRect(hx - half, hy - half, half * 2, half * 2)
-          ctx.strokeRect(hx - half, hy - half, half * 2, half * 2)
-        }
-      }
+      drawReshapeHandleSet(ctx, handles, ox, oy, stemFrom)
     }
 
     if (marquee) {
@@ -1213,7 +1365,16 @@ export function useDrawing(
     return hitTestReshapeHandle(action, p)
   }
 
+  /** Handle on the multi-selection frame (corners scale, top handle rotates). */
+  function findGroupReshapeHandleAt(p: Point): ReshapeHandle | null {
+    if (selectedActions.value.length < 2) return null
+    const bounds = getSelectionGroupBounds()
+    if (!bounds) return null
+    return hitTestGroupReshapeHandle(bounds, p)
+  }
+
   function clearSelection() {
+    hoveredSelectionAction = null
     if (selectedActions.value.length === 0 && marqueeRect.value == null) return
     selectedActions.value = []
     marqueeRect.value = null
@@ -1229,7 +1390,31 @@ export function useDrawing(
       seen.add(a)
       unique.push(a)
     }
+    hoveredSelectionAction = null
     selectedActions.value = unique
+    previewDirty = true
+    scheduleRender()
+  }
+
+  /**
+   * Record a pure selection change (typically clicking blank to deselect) so Ctrl+Z
+   * can restore the previous selection without touching the drawing.
+   */
+  function pushSelectionUndo(before: DrawAction[]) {
+    const after = [...selectedActions.value]
+    if (before.length === after.length && before.every((action, i) => action === after[i])) return
+    undoStack.push({ type: 'selection', before: [...before], after })
+    redoStack.length = 0
+    markHistoryStacksChanged()
+  }
+
+  /**
+   * Track the action under the pointer so a multi-selection can reveal one member's
+   * frame without painting every member all the time.
+   */
+  function setSelectionHover(action: DrawAction | null) {
+    if (hoveredSelectionAction === action) return
+    hoveredSelectionAction = action
     previewDirty = true
     scheduleRender()
   }
@@ -1321,6 +1506,7 @@ export function useDrawing(
   function pruneSelection(removed: Iterable<DrawAction>) {
     const drop = removed instanceof Set ? removed : new Set(removed)
     if (drop.size === 0) return
+    if (hoveredSelectionAction && drop.has(hoveredSelectionAction)) hoveredSelectionAction = null
     const next = selectedActions.value.filter((a) => !drop.has(a))
     if (next.length !== selectedActions.value.length) {
       selectedActions.value = next
@@ -1331,6 +1517,7 @@ export function useDrawing(
   function removeSelected() {
     const selected = selectedActions.value
     if (selected.length === 0) return
+    hoveredSelectionAction = null
 
     const removed: { action: DrawAction; index: number }[] = []
     for (const action of selected) {
@@ -1604,13 +1791,15 @@ export function useDrawing(
 
     if (preview) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      // A group reshape previews every member; single reshape / drag previews one.
+      const previewActions = groupReshaping ? groupReshaping.actions : [preview]
       if (dragOffsetX !== 0 || dragOffsetY !== 0) {
         ctx.save()
         ctx.translate(dragOffsetX, dragOffsetY)
-        drawActionOn(ctx, preview)
+        for (const action of previewActions) drawActionOn(ctx, action)
         ctx.restore()
       } else {
-        drawActionOn(ctx, preview)
+        for (const action of previewActions) drawActionOn(ctx, action)
       }
     }
 
@@ -2435,6 +2624,11 @@ export function useDrawing(
 
   /** Abandon an in-progress drag / reshape without committing (e.g. Delete mid-gesture). */
   function cancelDrag() {
+    if (groupReshaping) {
+      restoreGroupReshapeOrigins()
+      for (const action of groupReshaping.actions) refreshActionGeometry(action)
+    }
+    clearGroupReshapeState()
     if (reshapingAction && reshapeBeforeSnap) {
       restoreDragSnapshot(reshapingAction, reshapeBeforeSnap)
       refreshActionGeometry(reshapingAction)
@@ -2513,6 +2707,10 @@ export function useDrawing(
   }
 
   function updateReshape(p: Point, constrain = false, fromCenter = false) {
+    if (groupReshaping) {
+      updateGroupReshape(p, constrain, fromCenter)
+      return
+    }
     if (!reshapingAction || !reshapeHandleId) return
     restoreReshapeOriginGeometry(reshapingAction)
     applyReshapeHandle(reshapingAction, reshapeHandleId, p, {
@@ -2537,6 +2735,10 @@ export function useDrawing(
   }
 
   function endReshape() {
+    if (groupReshaping) {
+      endGroupReshape()
+      return
+    }
     const action = reshapingAction
     const before = reshapeBeforeSnap
     const handleId = reshapeHandleId
@@ -2566,13 +2768,7 @@ export function useDrawing(
       }
     }
 
-    const changed =
-      before.points.length !== action.points.length ||
-      before.points.some((pt, i) => pt.x !== action.points[i].x || pt.y !== action.points[i].y) ||
-      (before.rotation ?? 0) !== (action.rotation ?? 0) ||
-      (before.fontSize ?? null) !== (action.fontSize ?? null) ||
-      (before.textWidth ?? null) !== (action.textWidth ?? null) ||
-      (before.stretchX ?? null) !== (action.stretchX ?? null)
+    const changed = dragSnapshotChanged(action, before)
 
     // Geometric shapes: attachments no longer match after a real corner rewrite.
     // Only clear when geometry actually changed — a zero-move handle click must not drop erasers.
@@ -2615,6 +2811,253 @@ export function useDrawing(
 
   function cancelReshape() {
     cancelDrag()
+  }
+
+  function clearGroupReshapeState() {
+    groupReshaping = null
+    groupReshapeOriginBounds = null
+    groupReshapeRotateStartAngle = 0
+  }
+
+  /** Rewind every group member to its gesture-start geometry before applying a new delta. */
+  function restoreGroupReshapeOrigins() {
+    if (!groupReshaping) return
+    const { actions, origins } = groupReshaping
+    for (let i = 0; i < actions.length; i++) {
+      const action = actions[i]
+      const origin = origins[i]
+      if (!origin) continue
+      for (let j = 0; j < action.points.length && j < origin.points.length; j++) {
+        const src = origin.points[j]
+        const dst = action.points[j]
+        dst.x = src.x
+        dst.y = src.y
+        if (src.pressure != null) dst.pressure = src.pressure
+        else delete dst.pressure
+        if (src.t != null) dst.t = src.t
+        else delete dst.t
+      }
+      if (action.attachedErasers && origin.attachedErasers) {
+        for (let j = 0; j < action.attachedErasers.length; j++) {
+          const srcPts = origin.attachedErasers[j]
+          const ae = action.attachedErasers[j]
+          if (!srcPts || !ae) continue
+          for (let k = 0; k < ae.points.length && k < srcPts.length; k++) {
+            ae.points[k].x = srcPts[k].x
+            ae.points[k].y = srcPts[k].y
+          }
+        }
+      }
+      if (action.tool === 'rect' || action.tool === 'ellipse' || action.tool === 'text' || action.tool === 'stamp') {
+        if (origin.rotation == null || Math.abs(origin.rotation) < 1e-10) delete action.rotation
+        else action.rotation = origin.rotation
+      }
+      if (origin.fontSize != null) action.fontSize = origin.fontSize
+      else delete action.fontSize
+      if (origin.textWidth != null) action.textWidth = origin.textWidth
+      else delete action.textWidth
+      if (origin.stretchX != null) action.stretchX = origin.stretchX
+      else delete action.stretchX
+      pathCache.delete(action)
+      if (action.attachedErasers) {
+        for (const ae of action.attachedErasers) pathCache.delete(ae)
+      }
+    }
+  }
+
+  /** Start a group scale / rotate gesture from the multi-selection frame. */
+  function beginGroupReshape(handleId: ReshapeHandleId, pointer?: Point) {
+    const actions = selectedActions.value.filter((action) => history.indexOf(action) !== -1)
+    if (actions.length < 2) return
+    const bounds = getSelectionGroupBounds()
+    if (!bounds) return
+
+    // The pointer is on a group handle, not on a member — drop the hover hint so it
+    // cannot flash back while the group is being scaled / rotated.
+    hoveredSelectionAction = null
+    const before = actions.map((action) => takeDragSnapshot(action, history.indexOf(action)))
+    // Deep-clone eraser attachments so live rotation does not mutate the undo snapshot.
+    for (const action of actions) {
+      if (action.attachedErasers?.length) {
+        action.attachedErasers = action.attachedErasers.map((ae) => cloneActionWithOffset(ae, 0, 0))
+      }
+    }
+    groupReshaping = {
+      actions,
+      handleId,
+      before,
+      origins: actions.map((action) => ({
+        points: action.points.map(clonePoint),
+        attachedErasers: action.attachedErasers?.map((ae) => ae.points.map(clonePoint)) ?? null,
+        rotation: action.rotation,
+        fontSize: action.fontSize,
+        textWidth: action.textWidth,
+        stretchX: action.stretchX,
+      })),
+    }
+    groupReshapeOriginBounds = { ...bounds }
+    const cx = (bounds.x0 + bounds.x1) / 2
+    const cy = (bounds.y0 + bounds.y1) / 2
+    if (handleId === 'rotate') {
+      const px = pointer?.x ?? cx
+      const py = pointer?.y ?? bounds.y0 - RESHAPE_ROTATE_HANDLE_OFFSET
+      groupReshapeRotateStartAngle = Math.atan2(py - cy, px - cx)
+    } else {
+      groupReshapeRotateStartAngle = 0
+    }
+
+    draggingActions = actions
+    draggingSet = new Set(actions)
+    previewAction.value = actions[0]
+    useDragCanvas = false
+    dragOffsetX = 0
+    dragOffsetY = 0
+    invalidateCache()
+    previewDirty = true
+    scheduleRender()
+  }
+
+  function updateGroupReshape(p: Point, constrain = false, fromCenter = false) {
+    const state = groupReshaping
+    const bounds = groupReshapeOriginBounds
+    if (!state || !bounds) return
+    restoreGroupReshapeOrigins()
+    const cx = (bounds.x0 + bounds.x1) / 2
+    const cy = (bounds.y0 + bounds.y1) / 2
+    if (state.handleId === 'rotate') {
+      const currentAngle = Math.atan2(p.y - cy, p.x - cx)
+      const delta = snapRotationDelta(0, currentAngle - groupReshapeRotateStartAngle, constrain, angleSnapStep.value)
+      if (delta !== 0) {
+        for (const action of state.actions) rotateActionAround(action, cx, cy, delta)
+      }
+    } else {
+      const corner = getGroupReshapeHandles(bounds).find((h) => h.id === state.handleId)
+      if (!corner) return
+      const anchor = fromCenter ? { x: cx, y: cy } : oppositeCorner(bounds, state.handleId)
+      // Lines / flat groups have a zero-height box; ignore that axis for the min-size guard.
+      const w = bounds.x1 - bounds.x0
+      const h = bounds.y1 - bounds.y0
+      const span = Math.min(w > 0 ? w : Infinity, h > 0 ? h : Infinity)
+      const minScale = Number.isFinite(span) ? RESHAPE_MIN_SIZE / span : 0.01
+      const scale = uniformScaleFromDrag(anchor, corner, p, minScale)
+      if (scale !== 1) {
+        for (const action of state.actions) scaleActionAround(action, anchor.x, anchor.y, scale)
+      }
+    }
+    for (const action of state.actions) {
+      pathCache.delete(action)
+      if (action.attachedErasers) {
+        for (const ae of action.attachedErasers) pathCache.delete(ae)
+      }
+      refreshActionGeometry(action)
+    }
+    previewDirty = true
+    scheduleRender()
+  }
+
+  function endGroupReshape() {
+    const state = groupReshaping
+    if (!state) return
+
+    const valid: { action: DrawAction; before: DragSnapshot }[] = []
+    for (let i = 0; i < state.actions.length; i++) {
+      const action = state.actions[i]
+      const before = state.before[i]
+      if (!action || !before || history.indexOf(action) === -1) continue
+      valid.push({ action, before })
+    }
+
+    let changedAny = false
+    for (const { action, before } of valid) {
+      if (!dragSnapshotChanged(action, before)) continue
+      changedAny = true
+      // Shape geometry changed: eraser attachments no longer match (ink keeps its own).
+      if (!isInkReshapeTool(action.tool) && action.attachedErasers?.length) {
+        action.attachedErasers = undefined
+      }
+    }
+
+    // Raise the edited group to the top, preserving relative stacking order.
+    const ordered = valid.map((item) => item.action).sort((a, b) => history.indexOf(a) - history.indexOf(b))
+    if (ordered.length > 0) {
+      for (let i = ordered.length - 1; i >= 0; i--) {
+        const idx = history.indexOf(ordered[i])
+        if (idx !== -1) history.splice(idx, 1)
+      }
+      history.push(...ordered)
+      historyIndexDirty = true
+      for (const action of ordered) {
+        refreshActionInHitGrid(action, true)
+      }
+    }
+
+    // The whole group is raised, so the undo entry must cover every raised action —
+    // including any that happened to keep identical geometry — to restore z-order.
+    // Snapshot `to` after the raise so redo restores the post-edit stacking order.
+    const items = changedAny
+      ? valid.map(({ action, before }) => ({
+          action,
+          from: before,
+          to: takeDragSnapshot(action, history.indexOf(action)),
+        }))
+      : []
+
+    if (items.length > 0) {
+      undoStack.push({ type: 'dragBatch', items })
+      redoStack.length = 0
+      markHistoryStacksChanged()
+    }
+
+    clearGroupReshapeState()
+    draggingActions = []
+    draggingSet = new Set()
+    previewAction.value = null
+    useDragCanvas = false
+    dragOffsetX = 0
+    dragOffsetY = 0
+    invalidateCache()
+    previewDirty = true
+    flushRender()
+  }
+
+  /**
+   * Re-select the elements an undo/redo entry touched. Selection itself is not a
+   * document change, but after undoing a transform / style edit the affected objects
+   * should be active again so the user can keep adjusting them.
+   */
+  function selectEntryActions(entry: UndoEntry, direction: 'undo' | 'redo') {
+    // Selection is a Select-tool concept; never resurrect frames while another tool
+    // is active (Ctrl+Z is global and can be pressed from any tool).
+    if (currentTool.value !== 'select') return
+    if (entry.type === 'selection') {
+      setSelection(direction === 'undo' ? entry.before : entry.after)
+      return
+    }
+    let actions: DrawAction[] | null = null
+    switch (entry.type) {
+      case 'drag':
+        actions = [entry.action]
+        break
+      case 'dragBatch':
+      case 'nudge':
+      case 'style':
+      case 'color':
+      case 'lineWidth':
+        actions = entry.items.map((item) => item.action)
+        break
+      case 'remove':
+        actions = [entry.action]
+        break
+      case 'removeBatch':
+        actions = entry.removed.map((item) => item.action)
+        break
+      default:
+        return
+    }
+    // Removed actions cannot be selected; leave any unrelated selection untouched.
+    const available = actions.filter((action) => history.indexOf(action) !== -1)
+    if (available.length === 0) return
+    setSelection(available)
   }
 
   function undo() {
@@ -2714,6 +3157,7 @@ export function useDrawing(
       hitGridDirty = true
     }
 
+    selectEntryActions(entry, 'undo')
     redoStack.push(entry)
     invalidateCache()
     previewDirty = true
@@ -2820,6 +3264,7 @@ export function useDrawing(
       marqueeRect.value = null
     }
 
+    selectEntryActions(entry, 'redo')
     undoStack.push(entry)
     invalidateCache()
     previewDirty = true
@@ -2851,6 +3296,7 @@ export function useDrawing(
     redoStack.length = 0
     clearHitGridState()
     hitGridDirty = false
+    hoveredSelectionAction = null
     selectedActions.value = []
     marqueeRect.value = null
 
@@ -2906,9 +3352,11 @@ export function useDrawing(
     objectEraserIndexSnapshot = null
     objectEraserLastProcessedPt = 0
     selectedActions.value = []
+    hoveredSelectionAction = null
     marqueeRect.value = null
     draggingActions = []
     draggingSet = new Set()
+    clearGroupReshapeState()
     clearReshapeState()
     invalidateCache()
     currentAction.value = null
@@ -3060,6 +3508,8 @@ export function useDrawing(
     marqueeRect,
     clearSelection,
     setSelection,
+    setSelectionHover,
+    pushSelectionUndo,
     selectAll,
     areAllActionsSelected,
     toggleSelectAll,
@@ -3084,7 +3534,10 @@ export function useDrawing(
     endDrag,
     cancelDrag,
     findReshapeHandleAt,
+    findGroupReshapeHandleAt,
+    isPointInsideSelectionGroup,
     beginReshape,
+    beginGroupReshape,
     updateReshape,
     endReshape,
     cancelReshape,

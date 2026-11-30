@@ -1220,6 +1220,79 @@ describe('useDrawing', () => {
       expect(drawing.selectedActions.value).toEqual([])
     })
 
+    it('a blank deselect is undoable on its own', () => {
+      addRect(10, 10, 40, 40)
+      const a = drawing.findActionAt({ x: 10, y: 10 })!.action
+      drawing.setSelection([a])
+      const before = [...drawing.selectedActions.value]
+      drawing.setSelection([])
+      drawing.pushSelectionUndo(before)
+      expect(drawing.selectedActions.value).toEqual([])
+
+      // Selection history only applies in the Select tool.
+      drawing.currentTool.value = 'select'
+      // First undo restores the selection without touching the drawing.
+      drawing.undo()
+      expect(drawing.selectedActions.value).toEqual([a])
+      expect(drawing.findActionAt({ x: 10, y: 10 })?.action).toBe(a)
+
+      // Redo clears the selection again.
+      drawing.redo()
+      expect(drawing.selectedActions.value).toEqual([])
+
+      // Redo put the selection entry back; one more undo restores it, the next
+      // reaches the older drawing entry behind it.
+      drawing.undo()
+      expect(drawing.selectedActions.value).toEqual([a])
+      drawing.undo()
+      expect(drawing.findActionAt({ x: 10, y: 10 })).toBeNull()
+    })
+
+    it('undo does not resurrect selection outside the Select tool', () => {
+      addRect(10, 10, 40, 40)
+      const a = drawing.findActionAt({ x: 10, y: 10 })!.action
+      drawing.currentTool.value = 'select'
+
+      const beforeSelect = [...drawing.selectedActions.value]
+      drawing.setSelection([a])
+      drawing.pushSelectionUndo(beforeSelect)
+      const beforeDeselect = [...drawing.selectedActions.value]
+      drawing.setSelection([])
+      drawing.pushSelectionUndo(beforeDeselect)
+
+      drawing.currentTool.value = 'pen'
+      drawing.undo()
+      expect(drawing.selectedActions.value).toEqual([])
+    })
+
+    it('selection history steps back through select then deselect', () => {
+      addRect(10, 10, 40, 40)
+      addRect(80, 80, 120, 120)
+      const a = drawing.findActionAt({ x: 10, y: 10 })!.action
+      const b = drawing.findActionAt({ x: 80, y: 80 })!.action
+
+      // Marquee-select both, then click blank.
+      const beforeSelect = [...drawing.selectedActions.value]
+      drawing.setSelection([a, b])
+      drawing.pushSelectionUndo(beforeSelect)
+      const beforeDeselect = [...drawing.selectedActions.value]
+      drawing.setSelection([])
+      drawing.pushSelectionUndo(beforeDeselect)
+
+      drawing.currentTool.value = 'select'
+      // First undo restores the multi-selection, the next one clears it again.
+      drawing.undo()
+      expect(drawing.selectedActions.value).toEqual([a, b])
+      drawing.undo()
+      expect(drawing.selectedActions.value).toEqual([])
+
+      // Redo walks the same history forward.
+      drawing.redo()
+      expect(drawing.selectedActions.value).toEqual([a, b])
+      drawing.redo()
+      expect(drawing.selectedActions.value).toEqual([])
+    })
+
     it('findSelectedActionAt hits selected bbox, not only the stroke', () => {
       addRect(10, 10, 100, 100)
       const a = drawing.findActionAt({ x: 10, y: 10 })!.action
@@ -1522,6 +1595,147 @@ describe('useDrawing', () => {
 
       drawing.undo()
       expect(rect.rotation ?? 0).toBe(0)
+    })
+
+    it('group rotate turns every selected shape around the group centre and undoes', () => {
+      addRect(0, 0, 40, 40)
+      addRect(100, 0, 140, 40)
+      const a = drawing.findActionAt({ x: 0, y: 0 })!.action
+      const b = drawing.findActionAt({ x: 100, y: 0 })!.action
+
+      drawing.setSelection([a])
+      expect(drawing.findGroupReshapeHandleAt({ x: 20, y: -8 })).toBeNull()
+
+      drawing.setSelection([a, b])
+      // Tight union box: x 0…140, y 0…40 → centre (70, 20).
+      const rotate = drawing.findGroupReshapeHandleAt({ x: 70, y: -28 })
+      expect(rotate?.id).toBe('rotate')
+      expect(drawing.findGroupReshapeHandleAt({ x: 0, y: 0 })?.id).toBe('tl')
+
+      drawing.beginGroupReshape('rotate', { x: 70, y: -28 })
+      // Start angle points up; moving right of the centre is a +90° turn.
+      drawing.updateReshape({ x: 140, y: 20 }, false)
+      drawing.endReshape()
+
+      expect(a.rotation).toBeCloseTo(Math.PI / 2, 5)
+      expect(b.rotation).toBeCloseTo(Math.PI / 2, 5)
+      expect(a.points[0]).toMatchObject({ x: 50, y: -50 })
+      expect(a.points[1]).toMatchObject({ x: 90, y: -10 })
+      expect(b.points[0]).toMatchObject({ x: 50, y: 50 })
+      expect(b.points[1]).toMatchObject({ x: 90, y: 90 })
+
+      drawing.undo()
+      expect(a.rotation ?? 0).toBeCloseTo(0, 5)
+      expect(b.rotation ?? 0).toBeCloseTo(0, 5)
+      expect(a.points[0]).toMatchObject({ x: 0, y: 0 })
+      expect(b.points[1]).toMatchObject({ x: 140, y: 40 })
+
+      drawing.redo()
+      expect(a.rotation).toBeCloseTo(Math.PI / 2, 5)
+      expect(a.points[0]).toMatchObject({ x: 50, y: -50 })
+      expect(b.points[1]).toMatchObject({ x: 90, y: 90 })
+    })
+
+    it('undo after a blank deselect re-selects the transformed group', () => {
+      addRect(0, 0, 40, 40)
+      addRect(100, 0, 140, 40)
+      const a = drawing.findActionAt({ x: 0, y: 0 })!.action
+      const b = drawing.findActionAt({ x: 100, y: 0 })!.action
+      drawing.setSelection([a, b])
+      drawing.beginGroupReshape('rotate', { x: 70, y: -28 })
+      drawing.updateReshape({ x: 140, y: 20 }, false)
+      drawing.endReshape()
+
+      // Clicking empty space clears the selection without creating an undo entry.
+      drawing.setSelection([])
+      expect(drawing.selectedActions.value).toEqual([])
+
+      drawing.currentTool.value = 'select'
+      drawing.undo()
+      expect(drawing.selectedActions.value).toEqual([a, b])
+      expect(a.rotation ?? 0).toBeCloseTo(0, 5)
+
+      drawing.redo()
+      expect(drawing.selectedActions.value).toEqual([a, b])
+      expect(a.rotation).toBeCloseTo(Math.PI / 2, 5)
+    })
+
+    it('group scale resizes every selected shape from the opposite corner and undoes', () => {
+      addRect(0, 0, 40, 40)
+      addRect(100, 0, 140, 40)
+      const a = drawing.findActionAt({ x: 0, y: 0 })!.action
+      const b = drawing.findActionAt({ x: 100, y: 0 })!.action
+      drawing.setSelection([a, b])
+
+      expect(drawing.findGroupReshapeHandleAt({ x: 0, y: 0 })?.id).toBe('tl')
+      drawing.beginGroupReshape('tl', { x: 0, y: 0 })
+      // Anchor stays at the opposite corner (140, 40); this pointer halves both axes.
+      drawing.updateReshape({ x: 70, y: 20 }, false)
+      drawing.endReshape()
+
+      expect(a.points[0]).toMatchObject({ x: 70, y: 20 })
+      expect(a.points[1]).toMatchObject({ x: 90, y: 40 })
+      expect(b.points[0]).toMatchObject({ x: 120, y: 20 })
+      expect(b.points[1]).toMatchObject({ x: 140, y: 40 })
+
+      drawing.undo()
+      expect(a.points[0]).toMatchObject({ x: 0, y: 0 })
+      expect(a.points[1]).toMatchObject({ x: 40, y: 40 })
+      expect(b.points[0]).toMatchObject({ x: 100, y: 0 })
+      expect(b.points[1]).toMatchObject({ x: 140, y: 40 })
+    })
+
+    it('multi-selection frame is draggable across the gaps between members', () => {
+      addRect(0, 0, 40, 40)
+      addRect(100, 0, 140, 40)
+      const a = drawing.findActionAt({ x: 0, y: 0 })!.action
+      const b = drawing.findActionAt({ x: 100, y: 0 })!.action
+      drawing.setSelection([a, b])
+
+      // The gap between both rects belongs to the group frame.
+      expect(drawing.isPointInsideSelectionGroup({ x: 70, y: 20 })).toBe(true)
+      expect(drawing.isPointInsideSelectionGroup({ x: 20, y: 20 })).toBe(true)
+      expect(drawing.isPointInsideSelectionGroup({ x: 160, y: 20 })).toBe(false)
+
+      drawing.setSelection([a])
+      expect(drawing.isPointInsideSelectionGroup({ x: 20, y: 20 })).toBe(false)
+    })
+
+    it('multi-selection draws one group frame and reveals only the hovered member', () => {
+      addRect(0, 0, 40, 40)
+      addRect(100, 0, 140, 40)
+      addRect(200, 0, 240, 40)
+      const a = drawing.findActionAt({ x: 0, y: 0 })!.action
+      const b = drawing.findActionAt({ x: 100, y: 0 })!.action
+      const c = drawing.findActionAt({ x: 200, y: 0 })!.action
+      drawing.setSelection([a, b])
+
+      const ctx = previewCanvas.getContext('2d') as unknown as {
+        strokeRect: { mock: { calls: unknown[][] }; mockClear: () => void }
+        fillRect: { mock: { calls: unknown[][] }; mockClear: () => void }
+        arc: { mock: { calls: unknown[][] }; mockClear: () => void }
+      }
+      const countFrames = () => {
+        ctx.strokeRect.mockClear()
+        ctx.fillRect.mockClear()
+        ctx.arc.mockClear()
+        drawing.redrawAll()
+        return { strokes: ctx.strokeRect.mock.calls.length, corners: ctx.fillRect.mock.calls.length }
+      }
+
+      // One dashed group frame + four corner handle outlines; no per-item frames.
+      expect(countFrames()).toEqual({ strokes: 5, corners: 4 })
+
+      // Hovering a selected member adds its own frame; nothing else changes.
+      drawing.setSelectionHover(a)
+      expect(countFrames()).toEqual({ strokes: 6, corners: 4 })
+
+      // Hovering an unselected action adds nothing.
+      drawing.setSelectionHover(c)
+      expect(countFrames()).toEqual({ strokes: 5, corners: 4 })
+
+      drawing.setSelectionHover(null)
+      expect(countFrames()).toEqual({ strokes: 5, corners: 4 })
     })
 
     it('reshape pen bbox scales points and keeps attached erasers undoably', () => {

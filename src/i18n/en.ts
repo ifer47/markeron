@@ -297,7 +297,7 @@ export default {
         'Hold the pen or highlighter still for ~0.5s to straighten; only near-straight strokes snap — gentle arcs flatten, while waves, loops and elbows keep their hand-drawn shape; drag the midpoint to bend.',
       dragElement: 'Off / hover / hold modifier is set in General; disabled with the eraser.',
       selectBatch:
-        'Shift adds to the selection; drag corners to scale, the top handle to rotate; Shift snaps ratio or angle, Alt scales from center.',
+        'Shift adds to the selection; drag corners to scale, the top handle to rotate — also for a multi-selection; drag anywhere inside the group box to move it; Shift snaps ratio or angle, Alt scales from center.',
       editText: 'In T mode, double-click empty space to add text.',
       confirmText: 'Double right-click works too.',
     },

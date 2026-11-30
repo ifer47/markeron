@@ -392,6 +392,8 @@ const {
   selectedActions,
   clearSelection,
   setSelection,
+  setSelectionHover,
+  pushSelectionUndo,
   toggleSelectAll,
   toggleInSelection,
   isActionSelected,
@@ -412,7 +414,10 @@ const {
   endDrag,
   cancelDrag,
   findReshapeHandleAt,
+  findGroupReshapeHandleAt,
+  isPointInsideSelectionGroup,
   beginReshape,
+  beginGroupReshape,
   updateReshape,
   endReshape,
   destroy,
@@ -671,6 +676,9 @@ function exitWhiteboardMode() {
 }
 
 const hoveredActionInfo = shallowRef<{ action: DrawAction; index: number } | null>(null)
+// Multi-selection: reveal only the member under the pointer, instead of every member.
+// Watch the object (not just the action): every hover pass mirrors what is painted.
+watch(hoveredActionInfo, (info) => setSelectionHover(info?.action ?? null))
 /** Select tool: pointer is inside a selected action's bbox (drag-from-frame). */
 const pointerOverSelectionBbox = ref(false)
 /** Select tool: pointer over a reshape handle (endpoint / corner). */
@@ -688,6 +696,8 @@ let hoverRafId: number | null = null
 let isDragging = false
 let isMarqueeSelecting = false
 let marqueeAdditive = false
+/** Selection before a plain blank-area marquee, so a no-move click can be undone. */
+let selectionBeforeMarquee: DrawAction[] = []
 let marqueeStartX = 0
 let marqueeStartY = 0
 let dragStartX = 0
@@ -707,6 +717,7 @@ const customCursorPositionReady = ref(true)
 
 watch(currentTool, (tool, prev) => {
   if (prev === 'select' && tool !== 'select') {
+    setSelectionHover(null)
     // RMB hold-erase temporarily swaps to eraser: gestures already cancelled in
     // onRmbPointerDown; keep selectedActions for when select is restored.
     if (rmbEraseGesture.active) return
@@ -718,6 +729,7 @@ watch(currentTool, (tool, prev) => {
 
 function cancelMarqueeSelection() {
   if (isMarqueeSelecting) isMarqueeSelecting = false
+  selectionBeforeMarquee = []
   setMarqueeRect(null)
 }
 
@@ -1197,12 +1209,18 @@ function finishMarqueeSelection(clientX: number, clientY: number) {
   const dx = clientX - marqueeStartX
   const dy = clientY - marqueeStartY
   const moved = dx * dx + dy * dy > CONTEXT_MENU_DRAG_THRESHOLD_PX * CONTEXT_MENU_DRAG_THRESHOLD_PX
+  const selectionBefore = selectionBeforeMarquee
+  selectionBeforeMarquee = []
 
   isMarqueeSelecting = false
   setMarqueeRect(null)
 
   if (!moved) {
-    if (!marqueeAdditive) setSelection([])
+    if (!marqueeAdditive) {
+      setSelection([])
+      // A plain blank click is a pure deselection — make it undoable on its own.
+      pushSelectionUndo(selectionBefore)
+    }
     return
   }
 
@@ -1213,8 +1231,12 @@ function finishMarqueeSelection(clientX: number, clientY: number) {
       if (!merged.includes(action)) merged.push(action)
     }
     setSelection(merged)
+    // Shift + marquee adds to the selection — also an undoable selection step.
+    pushSelectionUndo(selectionBefore)
   } else {
     setSelection(hits)
+    // A marquee replaces the selection (possibly with nothing).
+    pushSelectionUndo(selectionBefore)
   }
 }
 
@@ -1413,6 +1435,19 @@ async function onPointerDown(e: PointerEvent) {
     const pos = { x: e.clientX, y: e.clientY }
     // Always hit-test at down position — hoveredActionInfo can be a frame stale after await.
     // Handle hit wins over Shift multi-select so Shift+drag-handle can constrain from the start.
+    const groupHandle = findGroupReshapeHandleAt(pos)
+    if (groupHandle) {
+      isReshaping.value = true
+      isDragging = true
+      dragStartX = e.clientX
+      dragStartY = e.clientY
+      isMoving.value = true
+      reshapeHandleCursor.value = groupHandle.cursor
+      beginGroupReshape(groupHandle.id, pos)
+      updateReshape({ x: e.clientX, y: e.clientY }, e.shiftKey, e.altKey)
+      return
+    }
+
     const reshapeHandle = findReshapeHandleAt(pos)
     if (reshapeHandle && selectedActions.value.length === 1) {
       const action = selectedActions.value[0]
@@ -1432,15 +1467,21 @@ async function onPointerDown(e: PointerEvent) {
 
     if (e.shiftKey) {
       if (strokeHit) {
+        const selectionBefore = [...selectedActions.value]
         toggleInSelection(strokeHit.action)
+        pushSelectionUndo(selectionBefore)
         return
       }
       // Deselect by clicking anywhere in a selected action's bbox (not only the stroke).
       if (selectedBboxHit) {
+        const selectionBefore = [...selectedActions.value]
         toggleInSelection(selectedBboxHit)
+        pushSelectionUndo(selectionBefore)
         return
       }
       // Shift + empty: additive marquee
+      setSelectionHover(null)
+      selectionBeforeMarquee = [...selectedActions.value]
       isMarqueeSelecting = true
       marqueeAdditive = true
       marqueeStartX = e.clientX
@@ -1450,12 +1491,25 @@ async function onPointerDown(e: PointerEvent) {
     }
 
     if (strokeHit && !isActionSelected(strokeHit.action)) {
+      const selectionBefore = [...selectedActions.value]
       setSelection([strokeHit.action])
+      pushSelectionUndo(selectionBefore)
       isDragging = true
       dragStartX = e.clientX
       dragStartY = e.clientY
       isMoving.value = true
       beginDragMany([strokeHit.action])
+      return
+    }
+
+    // Multi-selection: the whole group frame is draggable, including the gaps
+    // between members. Unselected strokes above still win so they can be picked.
+    if (isPointInsideSelectionGroup(pos)) {
+      isDragging = true
+      dragStartX = e.clientX
+      dragStartY = e.clientY
+      isMoving.value = true
+      beginDragMany(selectedActions.value)
       return
     }
 
@@ -1474,6 +1528,7 @@ async function onPointerDown(e: PointerEvent) {
     marqueeAdditive = false
     marqueeStartX = e.clientX
     marqueeStartY = e.clientY
+    selectionBeforeMarquee = [...selectedActions.value]
     setSelection([])
     setMarqueeRect({ x1: e.clientX, y1: e.clientY, x2: e.clientX, y2: e.clientY })
     return
@@ -1581,7 +1636,10 @@ function onPointerMove(e: PointerEvent) {
           ) {
             hoveredActionInfo.value = findActionAt(mousePos.value)
             if (currentTool.value === 'select') {
-              const handle = findReshapeHandleAt(mousePos.value)
+              const handle =
+                selectedActions.value.length > 1
+                  ? findGroupReshapeHandleAt(mousePos.value)
+                  : findReshapeHandleAt(mousePos.value)
               if (handle) {
                 pointerOverReshapeHandle.value = true
                 reshapeHandleCursor.value = handle.cursor
@@ -1589,7 +1647,8 @@ function onPointerMove(e: PointerEvent) {
               } else {
                 pointerOverReshapeHandle.value = false
                 reshapeHandleCursor.value = 'default'
-                pointerOverSelectionBbox.value = !!findSelectedActionAt(mousePos.value)
+                pointerOverSelectionBbox.value =
+                  !!findSelectedActionAt(mousePos.value) || isPointInsideSelectionGroup(mousePos.value)
               }
             } else {
               pointerOverReshapeHandle.value = false
@@ -1908,7 +1967,9 @@ const onKeyDown = createKeyDownHandler(
       selectedActions.value.length > 0 || isMarqueeSelecting || (isDragging && currentTool.value === 'select'),
     clearSelection: () => {
       cancelSelectGestures()
+      const before = [...selectedActions.value]
       clearSelection()
+      pushSelectionUndo(before)
       clearSelectionHover()
     },
     togglePenetrationMode,
@@ -2581,7 +2642,9 @@ function selectAllAnnotations(reason: 'keyboard' | 'toolbar'): number {
   // A live stroke, marquee, drag, or reshape owns the selection until pointer-up.
   if (isDrawing.value || isMarqueeSelecting || isDragging) return 0
   // Double-press toggles: a second double-press clears the all-selected state.
+  const selectionBefore = [...selectedActions.value]
   const result = toggleSelectAll()
+  pushSelectionUndo(selectionBefore)
   if (result.cleared) {
     clearSelectionHover()
     logActionEvent('selection cleared', { reason, shortcut: 'v v' })
@@ -2634,6 +2697,7 @@ function pasteFromClipboard(reason: 'keyboard' | 'toolbar') {
 
 function onPointerLeave(e: PointerEvent) {
   if (isDrawing.value || isDragging || isMarqueeSelecting) return
+  setSelectionHover(null)
   onPointerUp(e)
 }
 

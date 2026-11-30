@@ -332,13 +332,7 @@ export function getReshapeHandles(action: DrawAction): ReshapeHandle[] {
   return mapHandlesToWorld(handles, b, rot)
 }
 
-export function hitTestReshapeHandle(
-  action: DrawAction,
-  p: Point,
-  radius = RESHAPE_HANDLE_HIT_RADIUS,
-): ReshapeHandle | null {
-  const handles = getReshapeHandles(action)
-  if (handles.length === 0) return null
+function nearestReshapeHandle(handles: ReshapeHandle[], p: Point, radius: number): ReshapeHandle | null {
   const r2 = radius * radius
   let best: ReshapeHandle | null = null
   let bestDist = Infinity
@@ -350,6 +344,44 @@ export function hitTestReshapeHandle(
     }
   }
   return best
+}
+
+export function hitTestReshapeHandle(
+  action: DrawAction,
+  p: Point,
+  radius = RESHAPE_HANDLE_HIT_RADIUS,
+): ReshapeHandle | null {
+  return nearestReshapeHandle(getReshapeHandles(action), p, radius)
+}
+
+/** Axis-aligned union of several selection boxes. Null when none has bounds. */
+export function unionReshapeBounds(boxes: Array<ReshapeBounds | null | undefined>): ReshapeBounds | null {
+  let out: ReshapeBounds | null = null
+  for (const b of boxes) {
+    if (!b) continue
+    if (!out) {
+      out = { x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1 }
+      continue
+    }
+    if (b.x0 < out.x0) out.x0 = b.x0
+    if (b.y0 < out.y0) out.y0 = b.y0
+    if (b.x1 > out.x1) out.x1 = b.x1
+    if (b.y1 > out.y1) out.y1 = b.y1
+  }
+  return out
+}
+
+/** Multi-selection frame: four corners on the union box plus the top rotate handle. */
+export function getGroupReshapeHandles(b: ReshapeBounds): ReshapeHandle[] {
+  return [...cornerHandles(b.x0, b.y0, b.x1, b.y1), rotateHandleForBounds(b)]
+}
+
+export function hitTestGroupReshapeHandle(
+  b: ReshapeBounds,
+  p: Point,
+  radius = RESHAPE_HANDLE_HIT_RADIUS,
+): ReshapeHandle | null {
+  return nearestReshapeHandle(getGroupReshapeHandles(b), p, radius)
 }
 
 function resolveCornerFreePoint(
@@ -364,7 +396,7 @@ function resolveCornerFreePoint(
   return aspectLockedFreePoint(fixed, p, aspect)
 }
 
-function snapRotationDelta(
+export function snapRotationDelta(
   originRotation: number,
   delta: number,
   constrain: boolean | undefined,
@@ -572,4 +604,102 @@ export function applyReshapeHandle(
   pts[0].y = to.y0
   pts[1].x = to.x1
   pts[1].y = to.y1
+}
+
+/**
+ * Rotation pivot for shapes that keep their angle in `rotation` rather than in points.
+ * Text rotates about its glyph frame, stamps about the anchor, rect/ellipse about the
+ * local box centre. Point-based tools (line / arrow / ink) return null.
+ */
+export function getActionRotationPivot(action: DrawAction): Point | null {
+  if (action.points.length === 0) return null
+  if (action.tool === 'text') {
+    const box = textInkBox(action)
+    return { x: (box.x1 + box.x2) / 2, y: (box.y1 + box.y2) / 2 }
+  }
+  if (action.tool === 'stamp') {
+    return { x: action.points[0].x, y: action.points[0].y }
+  }
+  if (action.tool === 'rect' || action.tool === 'ellipse') {
+    const a = action.points[0]
+    const b = action.points[Math.min(1, action.points.length - 1)]
+    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
+  }
+  return null
+}
+
+/**
+ * Rotate one action around a world point by `delta` radians.
+ * Shapes that store `rotation` move their own pivot and add to the angle; point-based
+ * tools rotate their sampled points (and any attached erasers) instead.
+ */
+export function rotateActionAround(action: DrawAction, cx: number, cy: number, delta: number): void {
+  if (!delta || action.points.length === 0) return
+  const pivot = getActionRotationPivot(action)
+  if (pivot) {
+    const next = rotatePointAround(pivot, cx, cy, delta)
+    const dx = next.x - pivot.x
+    const dy = next.y - pivot.y
+    for (const pt of action.points) {
+      pt.x += dx
+      pt.y += dy
+    }
+    const rotation = (action.rotation ?? 0) + delta
+    if (Math.abs(rotation) < 1e-10) delete action.rotation
+    else action.rotation = rotation
+    return
+  }
+  rotatePointsInPlace(action.points, cx, cy, delta)
+  if (action.attachedErasers?.length) {
+    for (const ae of action.attachedErasers) {
+      if (ae.points.length > 0) rotatePointsInPlace(ae.points, cx, cy, delta)
+    }
+  }
+}
+
+/**
+ * Uniformly scale one action about a world point. Text / stamps scale their font size
+ * (and frame width) so the glyphs keep filling the box; stroke width stays as authored.
+ */
+export function scaleActionAround(action: DrawAction, cx: number, cy: number, scale: number): void {
+  if (!(scale > 0) || scale === 1 || action.points.length === 0) return
+  const apply = (pts: Point[]) => {
+    for (const pt of pts) {
+      pt.x = cx + (pt.x - cx) * scale
+      pt.y = cy + (pt.y - cy) * scale
+    }
+  }
+  apply(action.points)
+  if (action.attachedErasers?.length) {
+    for (const ae of action.attachedErasers) {
+      if (ae.points.length > 0) apply(ae.points)
+    }
+  }
+  if (action.tool === 'text') {
+    action.fontSize = Math.max(1, (action.fontSize ?? 24) * scale)
+    action.textWidth = Math.max(1, (action.textWidth ?? 200) * scale)
+  } else if (action.tool === 'stamp') {
+    action.fontSize = Math.max(1, (action.fontSize ?? 24) * scale)
+  }
+}
+
+/**
+ * Uniform scale factor for a group corner drag. The dominant axis tracks the pointer;
+ * the smaller axis follows so the group keeps its aspect ratio.
+ */
+export function uniformScaleFromDrag(anchor: Point, corner: Point, p: Point, minScale = 0.01): number {
+  const w = Math.abs(corner.x - anchor.x)
+  const h = Math.abs(corner.y - anchor.y)
+  let scale = 0
+  let hasAxis = false
+  if (w > 1e-6) {
+    scale = Math.max(scale, Math.abs(p.x - anchor.x) / w)
+    hasAxis = true
+  }
+  if (h > 1e-6) {
+    scale = Math.max(scale, Math.abs(p.y - anchor.y) / h)
+    hasAxis = true
+  }
+  if (!hasAxis) return 1
+  return Math.max(minScale, scale)
 }

@@ -490,16 +490,12 @@ fn set_overlay_excluded_from_capture(overlay: &tauri::WebviewWindow, exclude: bo
 fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
     let state = app.state::<CaptureState>();
 
-    // A second shortcut while capture is open restarts the session instead of
-    // stacking surfaces.
+    // The hotkey callback runs to completion before the next press is delivered,
+    // so a second screenshot shortcut (or tray click) sees the session the first
+    // press opened and dismisses it, the same as Esc.
     if state.is_active() {
-        if let Some(session) = state.take() {
-            state.defer_chrome_from(&session);
-        }
-        // Do not restore pins here: flashing them visible then immediately
-        // re-suppressing races with `is_visible` and can orphan hidden pins.
-        // `suppress_pins_for_capture` carries the pending list forward.
-        end_capture_ui(app, false);
+        cancel_capture(app, &state);
+        return Ok(());
     }
     state.clear();
 
@@ -1225,8 +1221,7 @@ fn hide_capture_overlay_for(app: &AppHandle, ending_generation: u64, restore_pin
     }
     let pending_chrome = app.try_state::<CaptureState>().and_then(|state| {
         state.set_active(false);
-        // Keep deferred chrome across an in-capture Alt+S restart so the next
-        // session can still restore the pre-capture toolbar/settings.
+        // Bring back toolbar and settings that a pin or copy had deferred.
         if restore_pins {
             state.take_pending_chrome()
         } else {
@@ -1376,17 +1371,21 @@ pub fn show_capture_window(app: AppHandle, generation: u64) -> Result<(), String
     Ok(())
 }
 
-#[tauri::command]
-pub fn capture_cancel(app: AppHandle, state: tauri::State<'_, CaptureState>) {
-    // Restore pins for this session, then bump so a late pin handoff cannot
-    // recreate UI after Esc.
+/// Dismiss the open capture session: hide the overlay, restore pins and chrome,
+/// and bump the generation so a late pin or show cannot revive it.
+fn cancel_capture(app: &AppHandle, state: &CaptureState) {
     let ending_generation = state.generation();
     let session = state.take();
-    hide_capture_overlay_for(&app, ending_generation, true);
+    hide_capture_overlay_for(app, ending_generation, true);
     state.next_generation();
     if let Some(session) = session {
-        restore_chrome(&app, &session);
+        restore_chrome(app, &session);
     }
+}
+
+#[tauri::command]
+pub fn capture_cancel(app: AppHandle, state: tauri::State<'_, CaptureState>) {
+    cancel_capture(&app, &state);
 }
 
 #[tauri::command]

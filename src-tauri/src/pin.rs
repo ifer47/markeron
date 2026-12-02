@@ -255,7 +255,10 @@ impl PinManager {
     }
 }
 
-fn iter_existing_pin_labels(app: &AppHandle, manager: &PinManager) -> std::collections::HashSet<String> {
+fn iter_existing_pin_labels(
+    app: &AppHandle,
+    manager: &PinManager,
+) -> std::collections::HashSet<String> {
     let mut labels: std::collections::HashSet<String> = app
         .webview_windows()
         .into_keys()
@@ -745,9 +748,7 @@ pub fn present_staged_pin(app: &AppHandle, staged: StagedPin) -> Result<String, 
                 tracing::warn!(
                     "Warm pin handoff emit failed ({err}); keeping window for backend show"
                 );
-                let _ = window.eval(
-                    "window.dispatchEvent(new CustomEvent('marketon-pin-retry'))",
-                );
+                let _ = window.eval("window.dispatchEvent(new CustomEvent('marketon-pin-retry'))");
             }
             return Ok(label);
         }
@@ -906,9 +907,12 @@ pub fn cleanup_stale_pin_files() {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        let is_pin = path.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
-            name.starts_with("pin-") && (name.ends_with(".png") || name.ends_with(".bmp"))
-        });
+        let is_pin = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| {
+                name.starts_with("pin-") && (name.ends_with(".png") || name.ends_with(".bmp"))
+            });
         if is_pin {
             let _ = std::fs::remove_file(path);
         }
@@ -1133,9 +1137,7 @@ mod tests {
         assert!(manager.begin_warm(&first));
         manager.mark_warm_ready(&first);
         assert_eq!(
-            manager
-                .take_ready_warm_within(Duration::ZERO)
-                .as_deref(),
+            manager.take_ready_warm_within(Duration::ZERO).as_deref(),
             Some(first.as_str())
         );
         assert!(manager.warm_label().is_none());
@@ -1153,9 +1155,8 @@ mod tests {
         let manager = PinManager::default();
         assert!(manager.begin_warm("pin-wait"));
         let waiter = manager.clone();
-        let handle = thread::spawn(move || {
-            waiter.take_ready_warm_within(Duration::from_millis(500))
-        });
+        let handle =
+            thread::spawn(move || waiter.take_ready_warm_within(Duration::from_millis(500)));
         thread::sleep(Duration::from_millis(30));
         manager.mark_warm_ready("pin-wait");
         assert_eq!(handle.join().unwrap().as_deref(), Some("pin-wait"));
@@ -1224,7 +1225,10 @@ mod tests {
         let expected = image.clone();
 
         let path = write_pin_bmp_owned(image, "pin-test-roundtrip").unwrap();
-        assert!(path.ends_with(".png"), "pin display file must be PNG: {path}");
+        assert!(
+            path.ends_with(".png"),
+            "pin display file must be PNG: {path}"
+        );
         let decoded = image::open(&path).unwrap().to_rgba8();
         let bytes = std::fs::read(&path).unwrap();
 

@@ -290,7 +290,7 @@ export default {
       toggleAnnotation: '显示或隐藏标注层，可在「快捷键」中修改。',
       clearAll: '清空当前所有标注，可用撤销恢复。',
       togglePenetration: '标注层不拦截鼠标，可直接操作下层窗口。',
-      screenshot: '冻结屏幕后框选区域，可复制或把截图贴在桌面上。',
+      screenshot: '冻结屏幕后框选区域，可复制或把截图贴在桌面上。再按一次取消。',
       pin: '把剪贴板里的图片贴到桌面上（需先复制一张图片）。',
       togglePenetrationLocal: '标注中临时切换，退出标注后恢复。',
       settingsPanel: '在鼠标位置展开工具栏；工具栏固定时无效。',

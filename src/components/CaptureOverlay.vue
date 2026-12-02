@@ -58,6 +58,11 @@ const hasSelection = computed(() => {
   return !!rect && rect.width >= 2 && rect.height >= 2
 })
 
+/** Empty-state chrome is only for a cleared selection. Startup keeps
+ * `selection` null until the work-area rect arrives; painting it then flashes
+ * the hint and hides it again once that rect is applied. */
+const showEmptyState = computed(() => ready.value && !selection.value)
+
 const displaySize = computed(() => {
   const rect = selection.value
   if (!rect) return { width: 0, height: 0 }
@@ -606,8 +611,8 @@ onUnmounted(() => {
       @error="onPreviewError"
     />
 
-    <div v-if="!selection" class="capture-dim" />
-    <div v-if="!selection" class="capture-hint-wrap">
+    <div v-if="showEmptyState" class="capture-dim" />
+    <div v-if="showEmptyState" class="capture-hint-wrap">
       <div class="capture-hint">
         <span class="capture-hint-dot" />
         {{ t('capture.hint') }}

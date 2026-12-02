@@ -296,7 +296,8 @@ export default {
       toggleAnnotation: 'Show or hide the overlay; change the shortcut under Shortcuts.',
       clearAll: 'Clear every annotation; undo restores them.',
       togglePenetration: 'The overlay stops intercepting the mouse so the window underneath stays usable.',
-      screenshot: 'Freeze the screen, select a region, then copy it or pin it above other windows.',
+      screenshot:
+        'Freeze the screen, select a region, then copy it or pin it above other windows. Press the shortcut again to cancel.',
       pin: 'Pin the image currently on the clipboard to the desktop (copy an image first).',
       togglePenetrationLocal: 'Toggles click-through for this annotation session only.',
       settingsPanel: 'Open the toolbar at the pointer; no effect while the toolbar is pinned.',

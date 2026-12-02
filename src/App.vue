@@ -79,13 +79,18 @@ onMounted(async () => {
   if (mode.value === 'overlay') {
     // DOM event does not depend on Tauri's callback map — the Rust watchdog
     // dispatches it when `listen('capture-started')` never fires after HMR.
-    const onDomCaptureStarted = () => setCaptureActive(true)
+    // Always re-check the backend so a stale eval after Esc cannot resurrect UI.
+    const onDomCaptureStarted = () => {
+      void syncCaptureActiveFromBackend()
+    }
     window.addEventListener('markeron-capture-started', onDomCaptureStarted)
     unlisteners.push(() => window.removeEventListener('markeron-capture-started', onDomCaptureStarted))
 
     try {
       unlisteners.push(
-        await listen('capture-started', () => setCaptureActive(true)),
+        await listen('capture-started', () => {
+          void syncCaptureActiveFromBackend()
+        }),
         await listen('capture-ended', () => setCaptureActive(false)),
       )
     } catch (error) {
@@ -140,6 +145,10 @@ onUnmounted(() => {
   <component :is="SettingsView" v-if="mode === 'settings' && SettingsView" />
   <ToolbarWindow v-else-if="mode === 'toolbar'" />
   <PinWindow v-else-if="mode === 'pin'" />
-  <CaptureOverlay v-else-if="mode === 'overlay' && captureActive" />
-  <DrawingOverlay v-else-if="mode === 'overlay'" />
+  <!-- Keep DrawingOverlay mounted during capture so ink / preserve-drawings state
+       survives Alt+S. CaptureOverlay sits on top while the session is active. -->
+  <template v-else-if="mode === 'overlay'">
+    <DrawingOverlay v-show="!captureActive" />
+    <CaptureOverlay v-if="captureActive" />
+  </template>
 </template>

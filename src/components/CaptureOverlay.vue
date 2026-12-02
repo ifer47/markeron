@@ -342,7 +342,7 @@ async function syncPreview() {
   }
 }
 
-async function startCaptureUi() {
+async function startCaptureUi(generation: number) {
   const epoch = ++captureUiEpoch
   ready.value = false
   // The window may have been resized while hidden for this monitor.
@@ -377,7 +377,7 @@ async function startCaptureUi() {
   initialFullScreen.value = true
   ready.value = true
   try {
-    await invoke('show_capture_window')
+    await invoke('show_capture_window', { generation })
     if (epoch === captureUiEpoch) {
       void syncPreview()
     }
@@ -391,16 +391,24 @@ async function startCaptureUi() {
   }
 }
 
+function requestPinFromShortcut() {
+  if (!ready.value) return
+  void runAction('pin')
+}
+
 async function init() {
   updateViewport()
   window.addEventListener('resize', updateViewport)
   window.addEventListener('keydown', onKeyDown)
-  unlistenCapture = await listen('capture-started', () => {
-    void startCaptureUi()
+  unlistenCapture = await listen<number>('capture-started', (event) => {
+    void startCaptureUi(event.payload)
   })
   // Same DOM path the Rust watchdog uses when Tauri listen callbacks die after HMR.
-  const onDomCaptureStarted = () => {
-    void startCaptureUi()
+  const onDomCaptureStarted = (event: Event) => {
+    const detail = (event as CustomEvent<number>).detail
+    const generation = typeof detail === 'number' ? detail : Number(detail)
+    if (!Number.isFinite(generation)) return
+    void startCaptureUi(generation)
   }
   window.addEventListener('markeron-capture-started', onDomCaptureStarted)
   unlistenDomCapture = () => {
@@ -412,12 +420,23 @@ async function init() {
   // The global Alt+D is swallowed by the OS while it is registered, so the
   // backend forwards the press to the overlay as a pin request.
   unlistenPinRequest = await listen('capture-pin-request', () => {
-    if (!ready.value) return
-    void runAction('pin')
+    requestPinFromShortcut()
   })
-  // The event may have fired before this component mounted (the overlay webview
-  // switches components on capture-started); show the pending session now.
-  void startCaptureUi()
+  const onDomCapturePin = () => requestPinFromShortcut()
+  window.addEventListener('markeron-capture-pin', onDomCapturePin)
+  const stopDomPin = () => window.removeEventListener('markeron-capture-pin', onDomCapturePin)
+  const previousUnlistenPin = unlistenPinRequest
+  unlistenPinRequest = () => {
+    stopDomPin()
+    previousUnlistenPin?.()
+  }
+  // The event may have fired before this component mounted; show the pending session now.
+  try {
+    const generation = await invoke<number>('get_capture_generation')
+    void startCaptureUi(generation)
+  } catch {
+    /* host not ready */
+  }
 }
 
 onMounted(() => {

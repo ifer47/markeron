@@ -293,6 +293,7 @@ pub fn run() {
             clipboard::copy_screen,
             clipboard::copy_whiteboard,
             capture::capture_is_active,
+            capture::get_capture_generation,
             capture::get_capture_default_rect,
             capture::get_capture_preview,
             capture::show_capture_window,

@@ -188,6 +188,14 @@ pub fn register_shortcuts(app: &AppHandle) {
                                 "capture-pin-request",
                                 (),
                             );
+                            // DOM fallback when Tauri listen callbacks were dropped (HMR).
+                            if let Some(overlay) =
+                                app_handle.get_webview_window(crate::capture::OVERLAY_LABEL)
+                            {
+                                let _ = overlay.eval(
+                                    "window.dispatchEvent(new CustomEvent('markeron-capture-pin'))",
+                                );
+                            }
                             return;
                         }
                         if let Err(err) = crate::pin::pin_from_clipboard(&app_handle) {

@@ -16,7 +16,7 @@ use tauri_plugin_dialog::DialogExt;
 use crate::clipboard;
 
 struct PinImage {
-    /// BMP served to the pin webview (PNG is encoded lazily for copy/save).
+    /// On-disk image for the pin webview / copy-save (PNG).
     bmp_path: String,
     width: u32,
     height: u32,
@@ -378,7 +378,10 @@ pub fn defer_pin_show_if_capture_active(app: &AppHandle, label: &str) -> bool {
 #[serde(rename_all = "camelCase")]
 #[derive(Clone)]
 pub struct PinPayload {
-    /// Absolute path of the BMP the frontend loads through the `markeron:` scheme.
+    /// Tauri window label (`pin-N`). Warm handoff uses this to seal the window
+    /// so a later Alt+D cannot overwrite an earlier pin's image.
+    label: String,
+    /// Absolute path of the BMP the frontend loads through the `marketon:` scheme.
     path: String,
     width: u32,
     height: u32,
@@ -726,6 +729,7 @@ pub fn present_staged_pin(app: &AppHandle, staged: StagedPin) -> Result<String, 
                 return Err(format!("Warm pin window setup failed: {err}"));
             }
             let payload = PinPayload {
+                label: label.clone(),
                 path: bmp_path,
                 width,
                 height,
@@ -853,55 +857,48 @@ pub fn pin_warm_ready(app: AppHandle, window: WebviewWindow) {
     app.state::<PinManager>().mark_warm_ready(window.label());
 }
 
-fn pin_bmp_path(label: &str) -> Result<std::path::PathBuf, String> {
+fn pin_image_path(label: &str) -> Result<std::path::PathBuf, String> {
     let dir = std::env::temp_dir().join("MarkerOn");
     std::fs::create_dir_all(&dir).map_err(|e| format!("Failed to create pin temp dir: {e}"))?;
-    Ok(dir.join(format!("{label}.bmp")))
+    // PNG: WebView2 reliably decodes it. 32/24-bit BMP has been a repeated
+    // "broken image" source in pin webviews even when copy/save (Rust decode)
+    // still worked.
+    Ok(dir.join(format!("{label}.png")))
 }
 
-/// Consume the cropped RGBA buffer, swap to BGRA in place, and write once.
-/// Avoids the extra full-frame clone that used to sit on the Alt+D path.
+/// Write the pin image for the webview (and as the copy/save source).
 ///
-/// BMP is uncompressed, so this stays fast for full-screen pins; encoding PNG
-/// up front used to dominate the "processing" state. PNG is encoded lazily
-/// only when the user copies or saves the pin.
+/// Fast PNG — WebView2 paints this reliably; BMP via `marketon:` has regressed
+/// to a broken-image icon across multiple encoder variants on this branch.
 fn write_pin_bmp_owned(image: RgbaImage, label: &str) -> Result<String, String> {
+    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+    use image::ImageEncoder;
     use std::io::Write;
 
-    let width = image.width();
-    let height = image.height();
-    let pixel_bytes = (width as usize) * (height as usize) * 4;
-    let mut pixels = image.into_raw();
-    for pixel in pixels.chunks_exact_mut(4) {
-        pixel.swap(0, 2);
-    }
-
-    let mut header = Vec::with_capacity(54);
-    header.extend_from_slice(b"BM");
-    header.extend_from_slice(&((54 + pixel_bytes) as u32).to_le_bytes());
-    header.extend_from_slice(&0u16.to_le_bytes());
-    header.extend_from_slice(&0u16.to_le_bytes());
-    header.extend_from_slice(&54u32.to_le_bytes());
-    header.extend_from_slice(&40u32.to_le_bytes());
-    header.extend_from_slice(&(width as i32).to_le_bytes());
-    header.extend_from_slice(&(-(height as i32)).to_le_bytes());
-    header.extend_from_slice(&1u16.to_le_bytes());
-    header.extend_from_slice(&32u16.to_le_bytes());
-    header.extend_from_slice(&0u32.to_le_bytes());
-    header.extend_from_slice(&(pixel_bytes as u32).to_le_bytes());
-    header.extend_from_slice(&[0u8; 16]);
-
-    let path = pin_bmp_path(label)?;
-    let mut file =
+    let path = pin_image_path(label)?;
+    let file =
         std::fs::File::create(&path).map_err(|e| format!("Failed to create pin image: {e}"))?;
-    file.write_all(&header)
-        .map_err(|e| format!("Failed to write pin image: {e}"))?;
-    file.write_all(&pixels)
-        .map_err(|e| format!("Failed to write pin image: {e}"))?;
+    let mut writer = std::io::BufWriter::new(file);
+    PngEncoder::new_with_quality(&mut writer, CompressionType::Fast, FilterType::NoFilter)
+        .write_image(
+            image.as_raw(),
+            image.width(),
+            image.height(),
+            image::ExtendedColorType::Rgba8,
+        )
+        .map_err(|e| format!("Failed to encode pin image: {e}"))?;
+    writer
+        .flush()
+        .map_err(|e| format!("Failed to flush pin image: {e}"))?;
+    let file = writer
+        .into_inner()
+        .map_err(|e| format!("Failed to flush pin image: {e}"))?;
+    file.sync_all()
+        .map_err(|e| format!("Failed to flush pin image: {e}"))?;
     Ok(path.to_string_lossy().into_owned())
 }
 
-/// Delete pin bitmaps left behind by a previous run.
+/// Delete pin images left behind by a previous run.
 pub fn cleanup_stale_pin_files() {
     let dir = std::env::temp_dir().join("MarkerOn");
     let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -909,18 +906,21 @@ pub fn cleanup_stale_pin_files() {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        let is_pin = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.starts_with("pin-") && name.ends_with(".bmp"));
+        let is_pin = path.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
+            name.starts_with("pin-") && (name.ends_with(".png") || name.ends_with(".bmp"))
+        });
         if is_pin {
             let _ = std::fs::remove_file(path);
         }
     }
 }
 
-/// Encode a pin as PNG only when the user copies or saves it.
+/// Bytes for copy/save / data-URL display.
 fn png_bytes(image: &PinImage) -> Result<Vec<u8>, String> {
+    if image.bmp_path.ends_with(".png") {
+        return std::fs::read(&image.bmp_path)
+            .map_err(|e| format!("Failed to read pinned image: {e}"));
+    }
     let decoded = image::open(&image.bmp_path)
         .map_err(|e| format!("Failed to read pinned image: {e}"))?
         .to_rgba8();
@@ -1057,6 +1057,7 @@ fn window_image(app: &AppHandle, window: &WebviewWindow) -> Result<Arc<PinImage>
 pub fn get_pin_image(app: AppHandle, window: WebviewWindow) -> Result<PinPayload, String> {
     let image = window_image(&app, &window)?;
     Ok(PinPayload {
+        label: window.label().to_string(),
         path: image.bmp_path.clone(),
         width: image.width,
         height: image.height,
@@ -1066,6 +1067,20 @@ pub fn get_pin_image(app: AppHandle, window: WebviewWindow) -> Result<PinPayload
         ),
         pad: image.pad,
     })
+}
+
+/// PNG data URL for the pin `<img>`. Bypasses `marketon:` — custom-protocol BMP
+/// loads have repeatedly shown the broken-image icon in pin webviews.
+#[tauri::command]
+pub fn get_pin_data_url(app: AppHandle, window: WebviewWindow) -> Result<String, String> {
+    use base64::Engine;
+
+    let image = window_image(&app, &window)?;
+    let png = png_bytes(&image)?;
+    Ok(format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(png)
+    ))
 }
 
 #[tauri::command]
@@ -1203,14 +1218,17 @@ mod tests {
     }
 
     #[test]
-    fn pin_bmp_round_trips_through_the_image_decoder() {
+    fn pin_png_round_trips_through_the_image_decoder() {
         let mut image = RgbaImage::from_pixel(3, 2, Rgba([12, 34, 56, 255]));
         image.put_pixel(0, 0, Rgba([200, 100, 50, 255]));
         let expected = image.clone();
 
         let path = write_pin_bmp_owned(image, "pin-test-roundtrip").unwrap();
+        assert!(path.ends_with(".png"), "pin display file must be PNG: {path}");
         let decoded = image::open(&path).unwrap().to_rgba8();
+        let bytes = std::fs::read(&path).unwrap();
 
+        assert_eq!(&bytes[0..8], b"\x89PNG\r\n\x1a\n");
         assert_eq!(decoded.dimensions(), (3, 2));
         assert_eq!(decoded.get_pixel(0, 0), expected.get_pixel(0, 0));
         assert_eq!(decoded.get_pixel(2, 1), expected.get_pixel(2, 1));

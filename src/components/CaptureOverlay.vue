@@ -48,6 +48,8 @@ const error = ref('')
 const initialFullScreen = ref(false)
 const defaultRect = ref<Rect | null>(null)
 const previewUrl = ref('')
+/** CaptureResult published (ink baked) — Alt+D can proceed before preview encodes. */
+const bufferReady = ref(false)
 
 const hasSelection = computed(() => {
   const rect = selection.value
@@ -260,11 +262,10 @@ function onPointerCancel(event: PointerEvent) {
   finishDrag(event)
 }
 
-/** Bake-ink sessions must not pin/copy until the freeze preview exists — otherwise
- * Alt+D can crop a CaptureResult that published before ink landed, while the user
- * still sees live drawing pixels from the hold layer. */
+/** Bake-ink: pin as soon as the composited CaptureResult exists. Preview BMP is
+ * display-only and must not gate Alt+D. */
 function freezeReadyForOutput() {
-  return !props.expectFreeze || !!previewUrl.value
+  return !props.expectFreeze || bufferReady.value || !!previewUrl.value
 }
 
 let pendingOutput: 'copy' | 'pin' | null = null
@@ -380,6 +381,11 @@ function showPreview(path: string) {
   flushPendingOutput()
 }
 
+function markBufferReady() {
+  bufferReady.value = true
+  flushPendingOutput()
+}
+
 function notifyFrameReady() {
   emit('frameReady')
 }
@@ -418,6 +424,7 @@ async function startCaptureUi(generation: number) {
   lastPointer.value = null
   initialFullScreen.value = false
   previewUrl.value = ''
+  bufferReady.value = false
   busy.value = false
   error.value = ''
   if (pinReleaseTimer) {
@@ -493,6 +500,17 @@ async function init() {
   unlistenPreview = await listen<string>('capture-preview-ready', (event) => {
     showPreview(event.payload)
   })
+  const stopBufferReady = await listen('capture-buffer-ready', () => {
+    markBufferReady()
+  })
+  const onDomBufferReady = () => markBufferReady()
+  window.addEventListener('marketon-capture-buffer-ready', onDomBufferReady)
+  const previousUnlistenPreview = unlistenPreview
+  unlistenPreview = () => {
+    window.removeEventListener('marketon-capture-buffer-ready', onDomBufferReady)
+    stopBufferReady()
+    previousUnlistenPreview?.()
+  }
   // The global Alt+D is swallowed by the OS while it is registered, so the
   // backend forwards the press to the overlay as a pin request.
   unlistenPinRequest = await listen('capture-pin-request', () => {

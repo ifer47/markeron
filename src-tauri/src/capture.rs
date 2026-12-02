@@ -18,9 +18,9 @@ const TRAY_SETTLE_MS: u64 = 120;
 /// FE PNG export + IPC can exceed a couple frames on large canvases. Wall-clock
 /// cost is overlapped with BitBlt (`desktop_join`), so this can stay generous
 /// without blocking the freeze (and therefore Alt+D) longer than needed.
-const INK_WAIT_MS: u64 = 600;
+const INK_WAIT_MS: u64 = 450;
 /// Extra window after BitBlt joins in case submit lands just after the first wait.
-const INK_GRACE_MS: u64 = 200;
+const INK_GRACE_MS: u64 = 150;
 const CAPTURE_WAIT_TIMEOUT: Duration = Duration::from_secs(10);
 
 type MonitorRect = (i32, i32, u32, u32);
@@ -67,7 +67,9 @@ struct PendingChrome {
 /// Filled by a background thread so the overlay can appear before the full
 /// monitor bitmap is ready.
 struct CaptureResult {
-    image: RgbaImage,
+    /// Shared so we can publish for Alt+D immediately and still encode the
+    /// freeze preview without waiting on another full-frame copy.
+    image: Arc<RgbaImage>,
     /// Temporary BMP shown by the overlay for the frozen screen preview.
     preview_path: Option<String>,
 }
@@ -96,6 +98,14 @@ impl CaptureImage {
         let guard = self.data.lock().ok()?;
         let result = guard.as_ref()?.as_ref().ok()?;
         result.preview_path.clone()
+    }
+
+    fn set_preview_path(&self, path: String) {
+        if let Ok(mut guard) = self.data.lock() {
+            if let Some(Ok(result)) = guard.as_mut() {
+                result.preview_path = Some(path);
+            }
+        }
     }
 
     fn wait(&self) -> Result<MutexGuard<'_, Option<Result<CaptureResult, String>>>, String> {
@@ -135,11 +145,18 @@ struct CaptureSession {
     bake_ink: bool,
 }
 
-/// Ink PNG submitted by the drawing overlay for the current capture generation.
+/// Drawing pixels submitted by the overlay for the current capture generation.
 struct PendingInk {
     generation: u64,
     /// `None` means the frontend reported "no pixels" (empty canvas).
-    image: Option<RgbaImage>,
+    layer: Option<InkLayer>,
+}
+
+/// Cropped (or full) ink layer placed at a physical-pixel offset on the desktop.
+struct InkLayer {
+    image: RgbaImage,
+    offset_x: u32,
+    offset_y: u32,
 }
 
 /// Session state is shared with the overlay-window event handlers.
@@ -266,15 +283,15 @@ impl CaptureState {
         self.ink_overlay.1.notify_all();
     }
 
-    fn submit_ink_overlay(&self, generation: u64, image: Option<RgbaImage>) {
+    fn submit_ink_overlay(&self, generation: u64, layer: Option<InkLayer>) {
         if let Ok(mut slot) = self.ink_overlay.0.lock() {
-            *slot = Some(PendingInk { generation, image });
+            *slot = Some(PendingInk { generation, layer });
         }
         self.ink_overlay.1.notify_all();
     }
 
     /// Wait until the drawing overlay submits ink for `generation`, or timeout.
-    fn wait_ink_overlay(&self, generation: u64, timeout: Duration) -> Option<RgbaImage> {
+    fn wait_ink_overlay(&self, generation: u64, timeout: Duration) -> Option<InkLayer> {
         let Ok(mut slot) = self.ink_overlay.0.lock() else {
             return None;
         };
@@ -282,7 +299,7 @@ impl CaptureState {
         loop {
             match slot.as_ref() {
                 Some(pending) if pending.generation == generation => {
-                    return slot.take().and_then(|p| p.image);
+                    return slot.take().and_then(|p| p.layer);
                 }
                 Some(pending) if pending.generation > generation => return None,
                 _ => {}
@@ -303,7 +320,7 @@ impl CaptureState {
         }
         match slot.as_ref() {
             Some(pending) if pending.generation == generation => {
-                slot.take().and_then(|p| p.image)
+                slot.take().and_then(|p| p.layer)
             }
             _ => None,
         }
@@ -725,7 +742,31 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
                         return;
                     }
                     if let Some(ink) = ink {
-                        composite_ink_onto_desktop(&mut image, &ink);
+                        composite_ink_layer_onto_desktop(&mut image, &ink);
+                    }
+                    if !capture_session_still_live(&app_for_capture, capture_generation) {
+                        return;
+                    }
+                    // Publish before encoding the CSS preview so Alt+D can crop
+                    // as soon as ink is baked — preview encoding is display-only.
+                    let image = Arc::new(image);
+                    capture_image.publish(Ok(CaptureResult {
+                        image: image.clone(),
+                        preview_path: preview_path.clone(),
+                    }));
+                    if capture_session_still_live(&app_for_capture, capture_generation) {
+                        if let Some(overlay) =
+                            app_for_capture.get_webview_window(OVERLAY_LABEL)
+                        {
+                            let _ = overlay.eval(&format!(
+                                "window.dispatchEvent(new CustomEvent('marketon-capture-buffer-ready', {{ detail: {{ generation: {capture_generation} }} }}))"
+                            ));
+                        }
+                        let _ = app_for_capture.emit_to(
+                            OVERLAY_LABEL,
+                            "capture-buffer-ready",
+                            capture_generation,
+                        );
                     }
                     if preview_path.is_none() {
                         match write_preview_bmp(&image, preview_scale) {
@@ -734,26 +775,19 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
                                     &app_for_capture,
                                     capture_generation,
                                 ) {
+                                    capture_image.set_preview_path(path.clone());
                                     let _ = app_for_capture.emit_to(
                                         OVERLAY_LABEL,
                                         "capture-preview-ready",
-                                        path.clone(),
+                                        path,
                                     );
                                 }
-                                preview_path = Some(path);
                             }
                             Err(err) => {
                                 tracing::warn!("capture preview write failed: {err}");
                             }
                         }
                     }
-                    if !capture_session_still_live(&app_for_capture, capture_generation) {
-                        return;
-                    }
-                    capture_image.publish(Ok(CaptureResult {
-                        image,
-                        preview_path,
-                    }));
                 }
                 Err(err) => {
                     if capture_session_still_live(&app_for_capture, capture_generation) {
@@ -842,76 +876,181 @@ fn dispatch_capture_started(app: &AppHandle, generation: u64, bake_ink: bool) {
     let _ = app.emit_to(OVERLAY_LABEL, "capture-started", payload);
 }
 
-/// Alpha-composite a drawing-layer PNG onto the desktop freeze frame.
-fn composite_ink_onto_desktop(desktop: &mut RgbaImage, ink: &RgbaImage) {
-    let ink = if ink.dimensions() != desktop.dimensions() {
-        imageops::resize(
-            ink,
+/// Alpha-composite a drawing layer onto the desktop freeze frame.
+fn composite_ink_layer_onto_desktop(desktop: &mut RgbaImage, layer: &InkLayer) {
+    if layer.offset_x == 0
+        && layer.offset_y == 0
+        && layer.image.dimensions() != desktop.dimensions()
+    {
+        // Legacy full-frame export at the wrong DPI — scale to the desktop.
+        let resized = imageops::resize(
+            &layer.image,
             desktop.width(),
             desktop.height(),
             imageops::FilterType::Triangle,
-        )
-    } else {
-        ink.clone()
+        );
+        composite_ink_rect(desktop, &resized, 0, 0);
+        return;
+    }
+    composite_ink_rect(desktop, &layer.image, layer.offset_x, layer.offset_y);
+}
+
+/// Composite only the non-transparent ink bounds (strokes are usually sparse).
+#[cfg(test)]
+fn composite_ink_onto_desktop(desktop: &mut RgbaImage, ink: &RgbaImage) {
+    composite_ink_rect(desktop, ink, 0, 0);
+}
+
+fn alpha_bounds(ink: &RgbaImage) -> Option<(u32, u32, u32, u32)> {
+    let (w, h) = ink.dimensions();
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let mut min_x = w;
+    let mut min_y = h;
+    let mut max_x = 0_u32;
+    let mut max_y = 0_u32;
+    let mut found = false;
+    for y in 0..h {
+        for x in 0..w {
+            if ink.get_pixel(x, y).0[3] == 0 {
+                continue;
+            }
+            found = true;
+            min_x = min_x.min(x);
+            min_y = min_y.min(y);
+            max_x = max_x.max(x);
+            max_y = max_y.max(y);
+        }
+    }
+    found.then_some((min_x, min_y, max_x, max_y))
+}
+
+fn blend_ink_pixel(dst: &mut Rgba<u8>, src: Rgba<u8>) {
+    let src_a = src.0[3] as u32;
+    if src_a == 0 {
+        return;
+    }
+    if src_a == 255 {
+        *dst = src;
+        return;
+    }
+    // Use u32: u16 overflows on `dst_c * (255 - src_a) * dst_a` (up to ~16.5M).
+    let dst_a = dst.0[3] as u32;
+    let out_a = src_a + ((255 - src_a) * dst_a + 127) / 255;
+    if out_a == 0 {
+        *dst = Rgba([0, 0, 0, 0]);
+        return;
+    }
+    let mut out = [0u8; 4];
+    for i in 0..3 {
+        let src_c = src.0[i] as u32;
+        let dst_c = dst.0[i] as u32;
+        out[i] = ((src_c * src_a + dst_c * (255 - src_a) * dst_a / 255 + out_a / 2) / out_a) as u8;
+    }
+    out[3] = out_a as u8;
+    *dst = Rgba(out);
+}
+
+fn composite_ink_rect(desktop: &mut RgbaImage, ink: &RgbaImage, offset_x: u32, offset_y: u32) {
+    let Some((ix0, iy0, ix1, iy1)) = alpha_bounds(ink) else {
+        return;
     };
-    for (dst, src) in desktop.pixels_mut().zip(ink.pixels()) {
-        // Use u32: u16 overflows on `dst_c * (255 - src_a) * dst_a` (up to ~16.5M).
-        let src_a = src.0[3] as u32;
-        if src_a == 0 {
-            continue;
+    let dw = desktop.width();
+    let dh = desktop.height();
+    let x0 = offset_x.saturating_add(ix0);
+    let y0 = offset_y.saturating_add(iy0);
+    if x0 >= dw || y0 >= dh {
+        return;
+    }
+    let x1 = offset_x
+        .saturating_add(ix1)
+        .min(dw.saturating_sub(1));
+    let y1 = offset_y
+        .saturating_add(iy1)
+        .min(dh.saturating_sub(1));
+    if x1 < x0 || y1 < y0 {
+        return;
+    }
+
+    for y in y0..=y1 {
+        let iy = y - offset_y;
+        for x in x0..=x1 {
+            let ix = x - offset_x;
+            let src = *ink.get_pixel(ix, iy);
+            if src.0[3] == 0 {
+                continue;
+            }
+            let dst = desktop.get_pixel_mut(x, y);
+            blend_ink_pixel(dst, src);
         }
-        if src_a == 255 {
-            *dst = *src;
-            continue;
-        }
-        let dst_a = dst.0[3] as u32;
-        let out_a = src_a + ((255 - src_a) * dst_a + 127) / 255;
-        if out_a == 0 {
-            *dst = Rgba([0, 0, 0, 0]);
-            continue;
-        }
-        let mut out = [0u8; 4];
-        for i in 0..3 {
-            let src_c = src.0[i] as u32;
-            let dst_c = dst.0[i] as u32;
-            out[i] = ((src_c * src_a + dst_c * (255 - src_a) * dst_a / 255 + out_a / 2) / out_a)
-                as u8;
-        }
-        out[3] = out_a as u8;
-        *dst = Rgba(out);
     }
 }
 
-/// Drawing overlay pushes its canvas PNG after `capture-prepare` so Alt+S can
-/// bake annotations into the freeze without relying on BitBlt of WebView2.
+/// Drawing overlay pushes ink after `capture-prepare` so Alt+S can bake
+/// annotations into the freeze without relying on BitBlt of WebView2.
 #[tauri::command]
 pub fn submit_capture_ink(
     state: tauri::State<'_, CaptureState>,
     png_base64: Option<String>,
+    rgba_base64: Option<String>,
+    width: Option<u32>,
+    height: Option<u32>,
+    offset_x: Option<u32>,
+    offset_y: Option<u32>,
 ) -> Result<(), String> {
     if !state.is_active() {
         return Ok(());
     }
     let generation = state.generation();
-    let image = match png_base64 {
-        None => None,
-        Some(b64) if b64.is_empty() => None,
-        Some(b64) => {
+    let ox = offset_x.unwrap_or(0);
+    let oy = offset_y.unwrap_or(0);
+    let layer = if let (Some(b64), Some(w), Some(h)) = (rgba_base64, width, height) {
+        if b64.is_empty() || w == 0 || h == 0 {
+            None
+        } else {
             use base64::Engine;
             let raw = base64::engine::general_purpose::STANDARD
                 .decode(b64.trim())
-                .map_err(|e| format!("Invalid ink PNG: {e}"))?;
-            let img = image::load_from_memory(&raw)
-                .map_err(|e| format!("Failed to decode ink PNG: {e}"))?
-                .to_rgba8();
-            if img.width() == 0 || img.height() == 0 {
-                None
-            } else {
-                Some(img)
+                .map_err(|e| format!("Invalid ink RGBA: {e}"))?;
+            let expected = (w as usize).saturating_mul(h as usize).saturating_mul(4);
+            if raw.len() != expected {
+                return Err(format!(
+                    "Ink RGBA size mismatch: got {} bytes, expected {expected}",
+                    raw.len()
+                ));
+            }
+            RgbaImage::from_raw(w, h, raw).map(|image| InkLayer {
+                image,
+                offset_x: ox,
+                offset_y: oy,
+            })
+        }
+    } else {
+        match png_base64 {
+            None => None,
+            Some(b64) if b64.is_empty() => None,
+            Some(b64) => {
+                use base64::Engine;
+                let raw = base64::engine::general_purpose::STANDARD
+                    .decode(b64.trim())
+                    .map_err(|e| format!("Invalid ink PNG: {e}"))?;
+                let img = image::load_from_memory(&raw)
+                    .map_err(|e| format!("Failed to decode ink PNG: {e}"))?
+                    .to_rgba8();
+                if img.width() == 0 || img.height() == 0 {
+                    None
+                } else {
+                    Some(InkLayer {
+                        image: img,
+                        offset_x: ox,
+                        offset_y: oy,
+                    })
+                }
             }
         }
     };
-    state.submit_ink_overlay(generation, image);
+    state.submit_ink_overlay(generation, layer);
     Ok(())
 }
 
@@ -1631,5 +1770,23 @@ mod tests {
         let ink = RgbaImage::from_pixel(1, 1, Rgba([240, 10, 10, 255]));
         composite_ink_onto_desktop(&mut desktop, &ink);
         assert_eq!(*desktop.get_pixel(0, 0), Rgba([240, 10, 10, 255]));
+    }
+
+    #[test]
+    fn composite_ink_layer_respects_offset_and_skips_empty_margins() {
+        let mut desktop = RgbaImage::from_pixel(4, 4, Rgba([0, 0, 0, 255]));
+        let mut ink = RgbaImage::from_pixel(2, 2, Rgba([0, 0, 0, 0]));
+        ink.put_pixel(0, 0, Rgba([255, 0, 0, 255]));
+        composite_ink_layer_onto_desktop(
+            &mut desktop,
+            &InkLayer {
+                image: ink,
+                offset_x: 1,
+                offset_y: 2,
+            },
+        );
+        assert_eq!(*desktop.get_pixel(1, 2), Rgba([255, 0, 0, 255]));
+        assert_eq!(*desktop.get_pixel(0, 0), Rgba([0, 0, 0, 255]));
+        assert_eq!(*desktop.get_pixel(2, 2), Rgba([0, 0, 0, 255]));
     }
 }

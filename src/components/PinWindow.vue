@@ -8,6 +8,7 @@ import { useI18n } from '../i18n'
 import { isMacOS } from '../utils/platform'
 
 type PinPayload = {
+  label?: string
   path: string
   width: number
   height: number
@@ -33,6 +34,9 @@ let showTimer: ReturnType<typeof setTimeout> | null = null
 let unlistenFocus: (() => void) | null = null
 let unlistenPinImage: (() => void) | null = null
 let pinShown = false
+/** After the first warm handoff, ignore further pin-image events so a later
+ * Alt+D cannot replace this pin's bitmap / size. */
+let warmSealed = false
 let resizeStart: { x: number; width: number; height: number } | null = null
 let dragStart: { x: number; y: number } | null = null
 let resizeFrame = 0
@@ -42,6 +46,7 @@ const aspect = computed(() => imageWidth.value / Math.max(1, imageHeight.value))
 // The hidden prewarmed window (created when a capture starts) waits for an
 // image instead of fetching one on mount.
 const warmMode = window.location.hash.endsWith('/warm')
+const pinWindow = getCurrentWindow()
 
 function startShowWatchdog() {
   if (showTimer) clearTimeout(showTimer)
@@ -52,20 +57,63 @@ function startShowWatchdog() {
   }, 4000)
 }
 
+function detachWarmHandoffListeners() {
+  unlistenPinImage?.()
+  unlistenPinImage = null
+}
+
+function isPayloadForThisWindow(payload: PinPayload) {
+  // Label filter keeps Alt+D handoffs from rewriting an earlier pin when the
+  // global event bus delivers pin-image to every webview.
+  if (!payload.label) return true
+  return payload.label === pinWindow.label
+}
+
 function configurePin(payload: PinPayload) {
+  // A sealed warm window is already a live pin — never accept another handoff.
+  if (warmSealed) return
+  if (!isPayloadForThisWindow(payload)) return
   pinShown = false
   error.value = ''
   pinBackground.value = payload.background || '#111111'
   pinPad.value = Number.isFinite(payload.pad) && payload.pad >= 0 ? payload.pad : 12
   imageWidth.value = Math.max(1, payload.width)
   imageHeight.value = Math.max(1, payload.height)
-  imageUrl.value = convertFileSrc(payload.path, 'markeron')
   startShowWatchdog()
+  void loadPinImage(payload)
+}
+
+/** Prefer IPC data URL so pin webviews never depend on marketon BMP decode. */
+async function loadPinImage(payload: PinPayload) {
+  if (warmSealed) return
+  try {
+    const dataUrl = await invoke<string>('get_pin_data_url')
+    if (warmSealed) return
+    imageUrl.value = dataUrl
+    return
+  } catch (err) {
+    console.error('get_pin_data_url failed, falling back to marketon:', err)
+  }
+  if (!payload.path) {
+    error.value = t('pin.failed')
+    void showPinWindow()
+    return
+  }
+  imageUrl.value = convertFileSrc(payload.path, 'marketon')
+}
+
+function sealWarmPin() {
+  if (!warmMode || warmSealed) return
+  warmSealed = true
+  detachWarmHandoffListeners()
 }
 
 async function showPinWindow() {
   if (pinShown) return
   pinShown = true
+  // Seal only after we are about to show (successful @load or final failure),
+  // so a transient marketon 404 can still retry before the window is locked.
+  sealWarmPin()
   if (showTimer) {
     clearTimeout(showTimer)
     showTimer = null
@@ -80,6 +128,28 @@ async function showPinWindow() {
 }
 
 function onImageError() {
+  // Retry once via IPC data URL when the first src was a marketon/file URL.
+  if (!warmSealed && !imageUrl.value.startsWith('data:')) {
+    void invoke<string>('get_pin_data_url')
+      .then((dataUrl) => {
+        if (warmSealed) return
+        if (!dataUrl) {
+          error.value = t('pin.failed')
+          void showPinWindow()
+          return
+        }
+        imageUrl.value = ''
+        error.value = ''
+        queueMicrotask(() => {
+          if (!warmSealed) imageUrl.value = dataUrl
+        })
+      })
+      .catch(() => {
+        error.value = t('pin.failed')
+        void showPinWindow()
+      })
+    return
+  }
   error.value = t('pin.failed')
   void showPinWindow()
 }
@@ -228,17 +298,20 @@ async function init() {
   window.addEventListener('pointerup', onResizePointerUp)
   window.addEventListener('pointercancel', onResizePointerUp)
   window.addEventListener('keydown', onKeyDown)
-  unlistenFocus = await getCurrentWindow().onFocusChanged(({ payload }) => {
+  unlistenFocus = await pinWindow.onFocusChanged(({ payload }) => {
     active.value = payload
   })
   active.value = document.hasFocus()
   if (warmMode) {
+    // Global listen + label filter: emit_to delivery is reliable with event.listen,
+    // while filtering by window label prevents a later Alt+D from rewriting this pin.
     const stopPinImage = await listen<PinPayload>('pin-image', (event) => {
       configurePin(event.payload)
     })
     // Backend dispatches this when emit_to('pin-image') fails; pull via IPC
     // instead of leaving a blank warm window for schedule_ensure_pin_visible.
     const onPinRetry = () => {
+      if (warmSealed) return
       void invoke<PinPayload>('get_pin_image')
         .then((payload) => configurePin(payload))
         .catch((err) => {
@@ -257,18 +330,13 @@ async function init() {
   startShowWatchdog()
   try {
     const payload = await invoke<PinPayload>('get_pin_image')
-    pinBackground.value = payload.background || '#111111'
-    pinPad.value = Number.isFinite(payload.pad) && payload.pad >= 0 ? payload.pad : 12
-    imageUrl.value = convertFileSrc(payload.path, 'markeron')
-    imageWidth.value = Math.max(1, payload.width)
-    imageHeight.value = Math.max(1, payload.height)
+    configurePin(payload)
   } catch (err) {
     console.error('Failed to load pin:', err)
     error.value = t('pin.failed')
     void showPinWindow()
   }
 }
-
 onMounted(() => {
   void init()
 })

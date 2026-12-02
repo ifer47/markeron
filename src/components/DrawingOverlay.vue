@@ -404,6 +404,7 @@ const {
   canClear,
   clearAll,
   exportAsDataURL,
+  exportCaptureInkLayer,
   hardReset,
   redrawAll,
   beginDrag,
@@ -2385,28 +2386,40 @@ onMounted(async () => {
       textBoxPos.value = null
       showQuickColors.value = false
       disposeTooltip()
-      // Overlay is excluded from BitBlt — export immediately; do not wait a
-      // paint frame or the Rust ink wait may publish a bare desktop buffer.
-      let pngBase64: string | null = null
+      // Overlay is excluded from BitBlt — export a tight ink bounds payload
+      // immediately so Rust can publish the pin buffer without a full-screen PNG.
+      let payload: {
+        pngBase64?: string | null
+        rgbaBase64?: string | null
+        width?: number
+        height?: number
+        offsetX?: number
+        offsetY?: number
+      } = { pngBase64: null }
       try {
-        const dataUrl = whiteboardMode.value ? exportAsDataURL(whiteboardBgColor.value) : exportAsDataURL()
-        const marker = 'base64,'
-        const idx = dataUrl ? dataUrl.indexOf(marker) : -1
-        if (dataUrl && idx >= 0) {
-          pngBase64 = dataUrl.slice(idx + marker.length)
+        const layer = exportCaptureInkLayer(whiteboardMode.value ? whiteboardBgColor.value : undefined)
+        if (layer) {
+          payload = {
+            pngBase64: layer.pngBase64 ?? null,
+            rgbaBase64: layer.rgbaBase64 ?? null,
+            width: layer.width,
+            height: layer.height,
+            offsetX: layer.offsetX,
+            offsetY: layer.offsetY,
+          }
         }
       } catch (err) {
         console.error('Failed to export capture ink:', err)
       }
-      // Never submit an explicit null on IPC failure: that unblocks Rust with
-      // "confirmed empty" and Alt+D pins a bare desktop while the hold still
-      // shows live ink. Retry once; if both fail, let the Rust wait time out.
+      // Never submit an explicit empty layer on IPC failure: that unblocks Rust
+      // with "confirmed empty" and Alt+D pins a bare desktop while the hold
+      // still shows live ink. Retry once; if both fail, let the wait time out.
       try {
-        await invoke('submit_capture_ink', { pngBase64 })
+        await invoke('submit_capture_ink', payload)
       } catch (err) {
         console.error('Failed to submit capture ink:', err)
         try {
-          await invoke('submit_capture_ink', { pngBase64 })
+          await invoke('submit_capture_ink', payload)
         } catch (retryErr) {
           console.error('Retry submit capture ink failed:', retryErr)
         }

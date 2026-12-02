@@ -45,6 +45,40 @@ pub use overlay::{
 ///
 /// The asset protocol's scope rules were unreliable here, so this tiny custom
 /// protocol is limited to `%TEMP%/MarkerOn` and only serves files we wrote.
+/// True when `path` resolves under the MarkerOn temp dir.
+///
+/// WebView2 can rewrite drive/path casing in the request URL; Rust's
+/// `Path::starts_with` is case-sensitive even on Windows, so also accept an
+/// ASCII-case-insensitive prefix match on the normalized string form.
+fn is_marketon_temp_bmp(path: &std::path::Path, dir: &std::path::Path) -> bool {
+    let allowed_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| {
+            let pin_or_preview =
+                name.starts_with("capture-preview-") || name.starts_with("pin-");
+            let ext_ok = name.ends_with(".bmp") || name.ends_with(".png");
+            pin_or_preview && ext_ok
+        });
+    if !allowed_name {
+        return false;
+    }
+    if path
+        .components()
+        .any(|part| matches!(part, std::path::Component::ParentDir))
+    {
+        return false;
+    }
+    if path.starts_with(dir) {
+        return true;
+    }
+    let req = path.to_string_lossy().replace('/', "\\");
+    let base = dir.to_string_lossy().replace('/', "\\");
+    req.len() > base.len()
+        && req.as_bytes()[..base.len()].eq_ignore_ascii_case(base.as_bytes())
+        && req.as_bytes().get(base.len()) == Some(&b'\\')
+}
+
 fn serve_temp_bmp(
     _ctx: tauri::UriSchemeContext<'_, tauri::Wry>,
     request: tauri::http::Request<Vec<u8>>,
@@ -56,16 +90,6 @@ fn serve_temp_bmp(
         .to_string();
     let path = std::path::PathBuf::from(&raw);
     let dir = std::env::temp_dir().join("MarkerOn");
-    let allowed_name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| {
-            (name.starts_with("capture-preview-") || name.starts_with("pin-"))
-                && name.ends_with(".bmp")
-        });
-    let has_parent = path
-        .components()
-        .any(|part| matches!(part, std::path::Component::ParentDir));
 
     let not_found = || {
         Response::builder()
@@ -73,16 +97,21 @@ fn serve_temp_bmp(
             .body(Vec::new())
             .unwrap()
     };
-    if !path.starts_with(&dir) || has_parent || !allowed_name {
+    if !is_marketon_temp_bmp(&path, &dir) {
         return Response::builder()
             .status(StatusCode::FORBIDDEN)
             .body(Vec::new())
             .unwrap();
     }
+    let content_type = if path.extension().and_then(|e| e.to_str()) == Some("png") {
+        "image/png"
+    } else {
+        "image/bmp"
+    };
     match std::fs::read(&path) {
         Ok(bytes) => Response::builder()
             .status(StatusCode::OK)
-            .header("Content-Type", "image/bmp")
+            .header("Content-Type", content_type)
             .header("Cache-Control", "no-store")
             .body(bytes)
             .unwrap(),
@@ -303,6 +332,7 @@ pub fn run() {
             capture::capture_pin,
             capture::capture_cancel,
             pin::get_pin_image,
+            pin::get_pin_data_url,
             pin::pin_warm_ready,
             pin::show_pin_window,
             pin::pin_copy,
@@ -479,4 +509,32 @@ pub fn run() {
                 crate::monitor::release_drawing_cursor_clip();
             }
         });
+}
+
+
+#[cfg(test)]
+mod marketon_protocol_tests {
+    use super::is_marketon_temp_bmp;
+    use std::path::PathBuf;
+
+    #[test]
+    fn marketon_temp_bmp_allows_case_insensitive_prefix() {
+        let dir = PathBuf::from(r"C:\Users\demo\AppData\Local\Temp\MarkerOn");
+        let path = PathBuf::from(r"c:\users\demo\AppData\Local\Temp\MarkerOn\pin-1.bmp");
+        assert!(is_marketon_temp_bmp(&path, &dir));
+    }
+
+    #[test]
+    fn marketon_temp_bmp_rejects_escape() {
+        let dir = PathBuf::from(r"C:\Users\demo\AppData\Local\Temp\MarkerOn");
+        let path = PathBuf::from(r"C:\Users\demo\AppData\Local\Temp\MarkerOn\..\pin-1.bmp");
+        assert!(!is_marketon_temp_bmp(&path, &dir));
+    }
+
+    #[test]
+    fn marketon_temp_bmp_rejects_other_names() {
+        let dir = PathBuf::from(r"C:\Users\demo\AppData\Local\Temp\MarkerOn");
+        let path = PathBuf::from(r"C:\Users\demo\AppData\Local\Temp\MarkerOn\secret.bmp");
+        assert!(!is_marketon_temp_bmp(&path, &dir));
+    }
 }

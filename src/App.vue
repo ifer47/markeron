@@ -14,6 +14,11 @@ const PinWindow = defineAsyncComponent(() => import('./components/PinWindow.vue'
 
 type AppMode = 'overlay' | 'settings' | 'toolbar' | 'pin'
 
+type CaptureStartedPayload = {
+  generation: number
+  bakeInk?: boolean
+}
+
 function resolveAppMode(): AppMode {
   if (window.location.hash.startsWith('#settings')) return 'settings'
   if (window.location.hash.startsWith('#toolbar')) return 'toolbar'
@@ -29,6 +34,9 @@ function resolveThemePref(general?: AppConfig['general']): ThemePreference {
 const mode = ref<AppMode>(resolveAppMode())
 const SettingsView = shallowRef<Component | null>(null)
 const captureActive = ref(false)
+/** Keep drawing pixels visible until the freeze preview has painted (avoids Alt+S flash). */
+const holdDrawingForCapture = ref(false)
+const captureFrameReady = ref(false)
 const unlisteners: Array<() => void> = []
 let captureSyncTimer: ReturnType<typeof setInterval> | null = null
 
@@ -40,12 +48,45 @@ if (mode.value === 'settings') {
 function setCaptureActive(active: boolean) {
   if (captureActive.value === active) return
   captureActive.value = active
+  if (!active) {
+    holdDrawingForCapture.value = false
+    captureFrameReady.value = false
+  }
 }
 
-/** Prefer live backend state when Tauri event callbacks were dropped by HMR. */
-async function syncCaptureActiveFromBackend() {
+function beginCaptureUi(payload?: CaptureStartedPayload | number) {
+  const bake = typeof payload === 'object' && payload != null ? !!payload.bakeInk : false
+  // Sticky: a later watchdog re-dispatch with bakeInk:false must not clear the hold
+  // or the transparent capture layer punches through to the bare desktop.
+  if (bake) {
+    holdDrawingForCapture.value = true
+  } else if (!captureActive.value) {
+    holdDrawingForCapture.value = false
+  }
+  if (!captureActive.value) {
+    captureFrameReady.value = false
+  }
+  setCaptureActive(true)
+}
+
+function onCaptureFrameReady() {
+  captureFrameReady.value = true
+}
+
+/**
+ * Poll / DOM recovery: only clear a stale capture UI.
+ * Rising edge belongs to capture-started so we do not hide drawing mid-freeze.
+ */
+async function syncCaptureActiveFromBackend(opts?: { allowStart?: boolean }) {
   try {
-    setCaptureActive(await invoke<boolean>('capture_is_active'))
+    const active = await invoke<boolean>('capture_is_active')
+    if (!active) {
+      setCaptureActive(false)
+      return
+    }
+    if (opts?.allowStart || captureActive.value) {
+      setCaptureActive(true)
+    }
   } catch {
     /* host not ready */
   }
@@ -77,29 +118,25 @@ async function revealSettingsWindow() {
 
 onMounted(async () => {
   if (mode.value === 'overlay') {
-    // DOM event does not depend on Tauri's callback map — the Rust watchdog
-    // dispatches it when `listen('capture-started')` never fires after HMR.
-    // Always re-check the backend so a stale eval after Esc cannot resurrect UI.
-    const onDomCaptureStarted = () => {
-      void syncCaptureActiveFromBackend()
+    const onDomCaptureStarted = (event: Event) => {
+      const detail = (event as CustomEvent<CaptureStartedPayload | number>).detail
+      beginCaptureUi(detail)
     }
-    window.addEventListener('markeron-capture-started', onDomCaptureStarted)
-    unlisteners.push(() => window.removeEventListener('markeron-capture-started', onDomCaptureStarted))
+    window.addEventListener('marketon-capture-started', onDomCaptureStarted)
+    unlisteners.push(() => window.removeEventListener('marketon-capture-started', onDomCaptureStarted))
 
     try {
       unlisteners.push(
-        await listen('capture-started', () => {
-          void syncCaptureActiveFromBackend()
+        await listen<CaptureStartedPayload>('capture-started', (event) => {
+          beginCaptureUi(event.payload)
         }),
         await listen('capture-ended', () => setCaptureActive(false)),
       )
     } catch (error) {
       console.error('Failed to arm capture listeners:', error)
     }
-    // The overlay webview can still be loading when the very first shortcut
-    // fires; recover the state instead of showing DrawingOverlay over capture.
-    await syncCaptureActiveFromBackend()
-    // Keep UI in sync if event callbacks die after Vite HMR / webview recycle.
+    // Recover mid-session after a full reload; do not use the poll for rising edge.
+    await syncCaptureActiveFromBackend({ allowStart: true })
     captureSyncTimer = setInterval(() => {
       void syncCaptureActiveFromBackend()
     }, 500)
@@ -112,7 +149,6 @@ onMounted(async () => {
     } catch {
       /* keep FOUC dark guard */
     }
-    // Show the settings shell; load tab content afterward.
     await revealSettingsWindow()
     try {
       const module = await import('./components/SettingsView.vue')
@@ -146,9 +182,31 @@ onUnmounted(() => {
   <ToolbarWindow v-else-if="mode === 'toolbar'" />
   <PinWindow v-else-if="mode === 'pin'" />
   <!-- Keep DrawingOverlay mounted during capture so ink / preserve-drawings state
-       survives Alt+S. CaptureOverlay sits on top while the session is active. -->
+       survives Alt+S. While baking ink, paint it ABOVE the capture chrome until the
+       freeze preview loads — transparent capture pixels punch through the window to
+       the desktop, not to siblings underneath. -->
   <template v-else-if="mode === 'overlay'">
-    <DrawingOverlay v-show="!captureActive" />
-    <CaptureOverlay v-if="captureActive" />
+    <CaptureOverlay v-if="captureActive" :expect-freeze="holdDrawingForCapture" @frame-ready="onCaptureFrameReady" />
+    <div
+      v-show="!captureActive || (holdDrawingForCapture && !captureFrameReady)"
+      :class="{
+        'drawing-capture-hold': captureActive && holdDrawingForCapture && !captureFrameReady,
+      }"
+    >
+      <DrawingOverlay />
+    </div>
   </template>
 </template>
+
+<style scoped>
+.drawing-capture-hold {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483646;
+  pointer-events: none;
+}
+/* Children with pointer-events:auto would otherwise steal capture drags. */
+.drawing-capture-hold :deep(*) {
+  pointer-events: none !important;
+}
+</style>

@@ -2369,6 +2369,70 @@ onMounted(async () => {
     }),
   )
 
+  // Alt+S: hide pen chrome, export the canvas PNG for software compositing
+  // (BitBlt cannot reliably capture WebView2 ink), then let Rust bake it in.
+  let capturePrepareInFlight = false
+  const submitCaptureInk = async () => {
+    if (capturePrepareInFlight) return
+    capturePrepareInFlight = true
+    try {
+      hideUiForCapture.value = true
+      commitCurrentTextBox()
+      // Finish (do not drop) an in-progress stroke so Alt+D includes it.
+      finishActivePointerInteraction()
+      cancelSelectGestures()
+      clearSelection()
+      textBoxPos.value = null
+      showQuickColors.value = false
+      disposeTooltip()
+      // Overlay is excluded from BitBlt — export immediately; do not wait a
+      // paint frame or the Rust ink wait may publish a bare desktop buffer.
+      let pngBase64: string | null = null
+      try {
+        const dataUrl = whiteboardMode.value ? exportAsDataURL(whiteboardBgColor.value) : exportAsDataURL()
+        const marker = 'base64,'
+        const idx = dataUrl ? dataUrl.indexOf(marker) : -1
+        if (dataUrl && idx >= 0) {
+          pngBase64 = dataUrl.slice(idx + marker.length)
+        }
+      } catch (err) {
+        console.error('Failed to export capture ink:', err)
+      }
+      // Never submit an explicit null on IPC failure: that unblocks Rust with
+      // "confirmed empty" and Alt+D pins a bare desktop while the hold still
+      // shows live ink. Retry once; if both fail, let the Rust wait time out.
+      try {
+        await invoke('submit_capture_ink', { pngBase64 })
+      } catch (err) {
+        console.error('Failed to submit capture ink:', err)
+        try {
+          await invoke('submit_capture_ink', { pngBase64 })
+        } catch (retryErr) {
+          console.error('Retry submit capture ink failed:', retryErr)
+        }
+      }
+    } finally {
+      capturePrepareInFlight = false
+    }
+  }
+  unlisteners.push(
+    await listen('capture-prepare', () => {
+      void submitCaptureInk()
+    }),
+  )
+  const onDomCapturePrepare = () => {
+    void submitCaptureInk()
+  }
+  window.addEventListener('marketon-capture-prepare', onDomCapturePrepare)
+  unlisteners.push(() => {
+    window.removeEventListener('marketon-capture-prepare', onDomCapturePrepare)
+  })
+  unlisteners.push(
+    await listen('capture-ended', () => {
+      hideUiForCapture.value = false
+    }),
+  )
+
   unlisteners.push(
     await listen<string>('overlay-mode-changed', (event) => {
       const mode = event.payload as OverlaySessionMode

@@ -305,6 +305,8 @@ onUnmounted(() => {
         :src="imageUrl"
         alt=""
         draggable="false"
+        decoding="sync"
+        fetchpriority="high"
         @load="showPinWindow"
         @error="onImageError"
       />

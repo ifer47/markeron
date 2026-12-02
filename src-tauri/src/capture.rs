@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use image::{imageops, ImageEncoder, RgbaImage};
+use image::{imageops, ImageEncoder, Rgba, RgbaImage};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_dialog::DialogExt;
@@ -13,8 +13,14 @@ pub(crate) const OVERLAY_LABEL: &str = "overlay";
 const MIN_SELECTION_PX: u32 = 2;
 /// A shortcut has no tray menu to dismiss; a tray click needs a little longer
 /// for the menu fade. Both sleeps run on the background capture thread.
-const SHORTCUT_SETTLE_MS: u64 = 48;
-const TRAY_SETTLE_MS: u64 = 160;
+const SHORTCUT_SETTLE_MS: u64 = 32;
+const TRAY_SETTLE_MS: u64 = 120;
+/// FE PNG export + IPC can exceed a couple frames on large canvases. Wall-clock
+/// cost is overlapped with BitBlt (`desktop_join`), so this can stay generous
+/// without blocking the freeze (and therefore Alt+D) longer than needed.
+const INK_WAIT_MS: u64 = 600;
+/// Extra window after BitBlt joins in case submit lands just after the first wait.
+const INK_GRACE_MS: u64 = 200;
 const CAPTURE_WAIT_TIMEOUT: Duration = Duration::from_secs(10);
 
 type MonitorRect = (i32, i32, u32, u32);
@@ -125,6 +131,15 @@ struct CaptureSession {
     toolbar_was_visible: bool,
     /// Resting selection (monitor work area, in overlay CSS pixels).
     default_selection: SelectionRect,
+    /// Freeze includes composited drawing ink — keep FE holdDrawing until preview paints.
+    bake_ink: bool,
+}
+
+/// Ink PNG submitted by the drawing overlay for the current capture generation.
+struct PendingInk {
+    generation: u64,
+    /// `None` means the frontend reported "no pixels" (empty canvas).
+    image: Option<RgbaImage>,
 }
 
 /// Session state is shared with the overlay-window event handlers.
@@ -140,6 +155,9 @@ pub struct CaptureState {
     prewarm_generation: Arc<AtomicU64>,
     /// Chrome to restore after pin/copy finishes (not while the overlay is up).
     pending_chrome: Arc<Mutex<Option<PendingChrome>>>,
+    /// Frontend-exported drawing layer to composite onto the desktop freeze.
+    /// BitBlt/xcap cannot reliably capture WebView2 ink, so we bake it in software.
+    ink_overlay: Arc<(Mutex<Option<PendingInk>>, Condvar)>,
 }
 
 impl CaptureState {
@@ -240,6 +258,65 @@ impl CaptureState {
     fn matches_generation(&self, generation: u64) -> bool {
         self.is_active() && self.generation() == generation
     }
+
+    fn clear_ink_overlay(&self) {
+        if let Ok(mut slot) = self.ink_overlay.0.lock() {
+            *slot = None;
+        }
+        self.ink_overlay.1.notify_all();
+    }
+
+    fn submit_ink_overlay(&self, generation: u64, image: Option<RgbaImage>) {
+        if let Ok(mut slot) = self.ink_overlay.0.lock() {
+            *slot = Some(PendingInk { generation, image });
+        }
+        self.ink_overlay.1.notify_all();
+    }
+
+    /// Wait until the drawing overlay submits ink for `generation`, or timeout.
+    fn wait_ink_overlay(&self, generation: u64, timeout: Duration) -> Option<RgbaImage> {
+        let Ok(mut slot) = self.ink_overlay.0.lock() else {
+            return None;
+        };
+        let deadline = Instant::now() + timeout;
+        loop {
+            match slot.as_ref() {
+                Some(pending) if pending.generation == generation => {
+                    return slot.take().and_then(|p| p.image);
+                }
+                Some(pending) if pending.generation > generation => return None,
+                _ => {}
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return None;
+            }
+            match self.ink_overlay.1.wait_timeout(slot, remaining) {
+                Ok((guard, wait)) => {
+                    slot = guard;
+                    if wait.timed_out() {
+                        break;
+                    }
+                }
+                Err(_) => return None,
+            }
+        }
+        match slot.as_ref() {
+            Some(pending) if pending.generation == generation => {
+                slot.take().and_then(|p| p.image)
+            }
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptureStartedPayload {
+    pub generation: u64,
+    /// When true the freeze includes composited drawing ink; the frontend should
+    /// keep the drawing surface visible until the freeze preview has painted.
+    pub bake_ink: bool,
 }
 
 /// True while MarkerOn's overlay is acting as the capture surface.
@@ -370,6 +447,31 @@ fn overlay_css_size(rect: MonitorRect, window_scale: f64) -> (f64, f64) {
     }
 }
 
+/// True when the overlay is showing annotation ink that Alt+S should bake into
+/// the freeze frame (drawing / penetration / preserved).
+fn overlay_has_captureable_ink(app: &AppHandle) -> bool {
+    let app_state = app.state::<crate::config::AppState>();
+    matches!(
+        crate::overlay::current_mode(&app_state),
+        crate::overlay::OverlayMode::Drawing
+            | crate::overlay::OverlayMode::Penetration
+            | crate::overlay::OverlayMode::Preserved
+    )
+}
+
+fn set_overlay_excluded_from_capture(overlay: &tauri::WebviewWindow, exclude: bool) {
+    #[cfg(target_os = "windows")]
+    if let Ok(hwnd) = overlay.hwnd() {
+        let _ = crate::win32::set_window_exclude_from_capture(hwnd.0 as isize, exclude);
+    }
+    #[cfg(target_os = "macos")]
+    if exclude {
+        crate::macos::exclude_window_ns_from_capture(overlay);
+    } else {
+        crate::macos::include_window_ns_in_capture(overlay);
+    }
+}
+
 fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
     let state = app.state::<CaptureState>();
 
@@ -398,19 +500,11 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
         disarm: false,
     };
 
-    // Existing always-on-top pins would otherwise cover the selection UI and
-    // eat pointer events (from the 2nd/3rd capture onward this looks like
-    // "cannot select" / "Alt+S does nothing").
+    // Keep existing pins visible above the freeze, but click-through so they
+    // do not steal selection (pins are already excluded from BitBlt/xcap).
     crate::pin::suppress_pins_for_capture(app, generation);
 
-    // The overlay is the capture surface. Tuck it away before capturing.
-    if let Some(overlay) = app.get_webview_window(OVERLAY_LABEL) {
-        let _ = overlay.set_ignore_cursor_events(true);
-        let _ = overlay.hide();
-    }
-
-    // Sample chrome visibility BEFORE deactivate_drawing — that path hides the
-    // toolbar, so reading afterwards always looks like "was not visible".
+    // Sample chrome visibility before hiding the toolbar.
     let settings_was_visible = app
         .get_webview_window("settings")
         .and_then(|w| w.is_visible().ok())
@@ -422,10 +516,32 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
     let (settings_was_visible, toolbar_was_visible) =
         state.merge_pending_chrome(settings_was_visible, toolbar_was_visible);
 
-    {
+    // When ink is on screen, keep the drawing overlay visually painted (no flash)
+    // but exclude it from BitBlt/xcap — WebView2 ink is composited from a PNG the
+    // frontend exports. Without ink, tuck the overlay away like a clean desktop
+    // capture.
+    let include_ink = overlay_has_captureable_ink(app);
+    state.clear_ink_overlay();
+    if !include_ink {
+        if let Some(overlay) = app.get_webview_window(OVERLAY_LABEL) {
+            let _ = overlay.set_ignore_cursor_events(true);
+            let _ = overlay.hide();
+        }
         let app_state = app.state::<crate::config::AppState>();
         crate::deactivate_drawing(app, &app_state);
+    } else if let Some(overlay) = app.get_webview_window(OVERLAY_LABEL) {
+        // Block further drawing input while we freeze, but keep the ink painted
+        // so the user does not see a blank gap before the freeze preview lands.
+        let _ = overlay.set_ignore_cursor_events(true);
+        let _ = overlay.show();
+        // Tauri listen can drop after Vite HMR; also poke the DOM so ink export
+        // still runs and Alt+D does not pin a bare desktop buffer.
+        let _ = overlay.eval(
+            "window.dispatchEvent(new CustomEvent('marketon-capture-prepare'))",
+        );
+        let _ = app.emit_to(OVERLAY_LABEL, "capture-prepare", ());
     }
+
     if settings_was_visible {
         if let Some(settings) = app.get_webview_window("settings") {
             settings.hide().ok();
@@ -455,14 +571,9 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
         .outer_position()
         .map_err(|e| format!("Failed to read overlay position: {e}"))?;
 
-    // The overlay is visible while the background capture runs; keep it out of
-    // the captured frame.
-    #[cfg(target_os = "windows")]
-    if let Ok(hwnd) = overlay.hwnd() {
-        let _ = crate::win32::set_window_exclude_from_capture(hwnd.0 as isize, true);
-    }
-    #[cfg(target_os = "macos")]
-    crate::macos::exclude_window_ns_from_capture(&overlay);
+    // Always exclude the overlay from GDI/xcap: selection chrome must stay out
+    // of the freeze, and drawing ink is baked in via submit_capture_ink instead.
+    set_overlay_excluded_from_capture(&overlay, true);
 
     let (full_width, full_height) = overlay_css_size(rect, window_scale);
     let default_selection = work_area_selection(
@@ -480,32 +591,67 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
         settings_was_visible,
         toolbar_was_visible,
         default_selection,
+        bake_ink: include_ink,
     });
+
+    // Start the warm pin webview as soon as the session exists so Alt+D does not
+    // wait on a cold WebView2 create after the user finishes selecting.
+    if state.claim_prewarm(generation) {
+        let app_for_warm = app.clone();
+        std::thread::Builder::new()
+            .name("markeron-pin-prewarm".into())
+            .spawn(move || {
+                crate::pin::prewarm_capture_pin(&app_for_warm);
+            })
+            .ok();
+    }
 
     let capture_image = image.clone();
     let app_for_capture = app.clone();
     let preview_scale = window_scale;
     let overlay_ready = state.overlay_ready.clone();
     let capture_generation = generation;
+    let ink_state: CaptureState = (*state).clone();
     let spawn = std::thread::Builder::new()
         .name("markeron-capture".into())
         .spawn(move || {
-            if settle_ms > 0 {
-                std::thread::sleep(Duration::from_millis(settle_ms));
+            // Overlap desktop BitBlt with the FE ink export so bake-ink Alt+S
+            // is not "wait for PNG, then capture" end-to-end.
+            let desktop_join = if include_ink {
+                Some(std::thread::spawn(move || capture_monitor_image(rect)))
+            } else {
+                None
+            };
+
+            let mut ink = if include_ink {
+                ink_state.wait_ink_overlay(
+                    capture_generation,
+                    Duration::from_millis(INK_WAIT_MS),
+                )
+            } else {
+                None
+            };
+
+            if !include_ink {
+                if settle_ms > 0 {
+                    std::thread::sleep(Duration::from_millis(settle_ms));
+                }
+                // Freeze only after the capture UI is on screen and focused. Taking
+                // focus dismisses open shell popups (tray menu / overflow flyout),
+                // which would otherwise be captured as extra UI in the screenshot.
+                let deadline = Instant::now() + Duration::from_millis(1200);
+                while !overlay_ready.load(Ordering::SeqCst) && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                // Give the shell a moment to finish its close animation.
+                std::thread::sleep(Duration::from_millis(40));
+            } else if settle_ms > 0 {
+                // Toolbar already hidden on the UI thread; only a short settle if
+                // the ink export finished faster than compositor teardown.
+                std::thread::sleep(Duration::from_millis(settle_ms.min(24)));
             }
-            // Freeze only after the capture UI is on screen and focused. Taking
-            // focus dismisses open shell popups (tray menu / overflow flyout),
-            // which would otherwise be captured as extra UI in the screenshot.
-            let deadline = Instant::now() + Duration::from_millis(1200);
-            while !overlay_ready.load(Ordering::SeqCst) && Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            // A newer Alt+S replaced this session while we waited for the UI.
-            if !capture_session_still_live(&app_for_capture, capture_generation) {
-                return;
-            }
-            // Give the shell a moment to finish its close animation.
-            std::thread::sleep(Duration::from_millis(60));
+
+            // A newer Alt+S replaced this session while we waited.
             if !capture_session_still_live(&app_for_capture, capture_generation) {
                 return;
             }
@@ -514,11 +660,11 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
             #[cfg(target_os = "windows")]
             crate::win32::hide_shell_popups();
 
+            // StretchBlt preview skips ink compositing — only use it when we are
+            // not baking drawing pixels into the freeze.
             let mut preview_path: Option<String> = None;
             #[cfg(target_os = "windows")]
-            {
-                // Native StretchBlt preview is fast enough to freeze within a
-                // frame budget; the full-resolution capture follows for output.
+            if !include_ink {
                 let (target_width, target_height) =
                     preview_dimensions(rect.2, rect.3, preview_scale);
                 if let Ok(path) = new_preview_path() {
@@ -550,10 +696,36 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
                 return;
             }
 
-            match capture_monitor_image(rect) {
-                Ok(image) => {
+            let captured = if let Some(join) = desktop_join {
+                match join.join() {
+                    Ok(result) => result,
+                    Err(_) => Err("Desktop capture thread panicked".into()),
+                }
+            } else {
+                capture_monitor_image(rect)
+            };
+
+            // Late FE submit often lands during BitBlt; give it one more chance
+            // before publishing a pin/copy buffer without ink.
+            if include_ink && ink.is_none() {
+                ink = ink_state.wait_ink_overlay(
+                    capture_generation,
+                    Duration::from_millis(INK_GRACE_MS),
+                );
+            }
+            if include_ink && ink.is_none() {
+                tracing::warn!(
+                    "bake-ink capture gen={capture_generation} published without drawing pixels"
+                );
+            }
+
+            match captured {
+                Ok(mut image) => {
                     if !capture_session_still_live(&app_for_capture, capture_generation) {
                         return;
+                    }
+                    if let Some(ink) = ink {
+                        composite_ink_onto_desktop(&mut image, &ink);
                     }
                     if preview_path.is_none() {
                         match write_preview_bmp(&image, preview_scale) {
@@ -600,7 +772,9 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
     chrome_guard.restore_toolbar = false;
     active_guard.disarm = true;
 
-    let _ = app.emit_to(OVERLAY_LABEL, "capture-started", generation);
+    // Show selection UI immediately. Bake-ink keeps drawing painted until the
+    // freeze preview loads (see App.vue holdDrawingForCapture).
+    dispatch_capture_started(app, generation, include_ink);
     // Vite HMR / a late-loading overlay can drop Tauri `listen` callbacks
     // (`handlerId` errors). If the frontend never calls `show_capture_window`,
     // Alt+S looks like a no-op even though the session is active — nudge the
@@ -618,7 +792,7 @@ fn schedule_capture_ui_watchdog(app: AppHandle, generation: u64) {
     std::thread::Builder::new()
         .name("markeron-capture-ui".into())
         .spawn(move || {
-            std::thread::sleep(Duration::from_millis(180));
+            std::thread::sleep(Duration::from_millis(100));
             let Some(state) = app.try_state::<CaptureState>() else {
                 return;
             };
@@ -628,8 +802,10 @@ fn schedule_capture_ui_watchdog(app: AppHandle, generation: u64) {
             if state.overlay_ready.load(Ordering::SeqCst) {
                 return;
             }
-            tracing::warn!("capture UI not ready after 180ms (gen={generation}); forcing show");
-            dispatch_capture_started(&app, generation);
+            let bake_ink = state.with(|session| session.bake_ink).unwrap_or(false);
+            tracing::warn!("capture UI not ready after 100ms (gen={generation}); forcing show");
+            // Preserve bakeInk so the FE does not drop the drawing hold mid-freeze.
+            dispatch_capture_started(&app, generation, bake_ink);
             // Only one forced show: each call would otherwise schedule another
             // WebView2 prewarm and can crash the shared browser process.
             let _ = show_capture_window(app.clone(), generation);
@@ -645,20 +821,100 @@ fn schedule_capture_ui_watchdog(app: AppHandle, generation: u64) {
                 if state.overlay_ready.load(Ordering::SeqCst) {
                     return;
                 }
-                dispatch_capture_started(&app, generation);
+                let bake_ink = state.with(|session| session.bake_ink).unwrap_or(false);
+                dispatch_capture_started(&app, generation, bake_ink);
             }
         })
         .ok();
 }
 
-fn dispatch_capture_started(app: &AppHandle, generation: u64) {
+fn dispatch_capture_started(app: &AppHandle, generation: u64, bake_ink: bool) {
+    let payload = CaptureStartedPayload {
+        generation,
+        bake_ink,
+    };
     if let Some(overlay) = app.get_webview_window(OVERLAY_LABEL) {
+        let bake = if bake_ink { "true" } else { "false" };
         let _ = overlay.eval(&format!(
-            "window.dispatchEvent(new CustomEvent('markeron-capture-started', {{ detail: {generation} }}))"
+            "window.dispatchEvent(new CustomEvent('marketon-capture-started', {{ detail: {{ generation: {generation}, bakeInk: {bake} }} }}))"
         ));
     }
-    let _ = app.emit_to(OVERLAY_LABEL, "capture-started", generation);
+    let _ = app.emit_to(OVERLAY_LABEL, "capture-started", payload);
 }
+
+/// Alpha-composite a drawing-layer PNG onto the desktop freeze frame.
+fn composite_ink_onto_desktop(desktop: &mut RgbaImage, ink: &RgbaImage) {
+    let ink = if ink.dimensions() != desktop.dimensions() {
+        imageops::resize(
+            ink,
+            desktop.width(),
+            desktop.height(),
+            imageops::FilterType::Triangle,
+        )
+    } else {
+        ink.clone()
+    };
+    for (dst, src) in desktop.pixels_mut().zip(ink.pixels()) {
+        // Use u32: u16 overflows on `dst_c * (255 - src_a) * dst_a` (up to ~16.5M).
+        let src_a = src.0[3] as u32;
+        if src_a == 0 {
+            continue;
+        }
+        if src_a == 255 {
+            *dst = *src;
+            continue;
+        }
+        let dst_a = dst.0[3] as u32;
+        let out_a = src_a + ((255 - src_a) * dst_a + 127) / 255;
+        if out_a == 0 {
+            *dst = Rgba([0, 0, 0, 0]);
+            continue;
+        }
+        let mut out = [0u8; 4];
+        for i in 0..3 {
+            let src_c = src.0[i] as u32;
+            let dst_c = dst.0[i] as u32;
+            out[i] = ((src_c * src_a + dst_c * (255 - src_a) * dst_a / 255 + out_a / 2) / out_a)
+                as u8;
+        }
+        out[3] = out_a as u8;
+        *dst = Rgba(out);
+    }
+}
+
+/// Drawing overlay pushes its canvas PNG after `capture-prepare` so Alt+S can
+/// bake annotations into the freeze without relying on BitBlt of WebView2.
+#[tauri::command]
+pub fn submit_capture_ink(
+    state: tauri::State<'_, CaptureState>,
+    png_base64: Option<String>,
+) -> Result<(), String> {
+    if !state.is_active() {
+        return Ok(());
+    }
+    let generation = state.generation();
+    let image = match png_base64 {
+        None => None,
+        Some(b64) if b64.is_empty() => None,
+        Some(b64) => {
+            use base64::Engine;
+            let raw = base64::engine::general_purpose::STANDARD
+                .decode(b64.trim())
+                .map_err(|e| format!("Invalid ink PNG: {e}"))?;
+            let img = image::load_from_memory(&raw)
+                .map_err(|e| format!("Failed to decode ink PNG: {e}"))?
+                .to_rgba8();
+            if img.width() == 0 || img.height() == 0 {
+                None
+            } else {
+                Some(img)
+            }
+        }
+    };
+    state.submit_ink_overlay(generation, image);
+    Ok(())
+}
+
 
 fn capture_monitor_image(rect: MonitorRect) -> Result<RgbaImage, String> {
     #[cfg(target_os = "windows")]
@@ -830,6 +1086,12 @@ fn hide_capture_overlay_for(app: &AppHandle, ending_generation: u64, restore_pin
             None
         }
     });
+    // Bake-ink sessions leave Drawing mode on purpose while the freeze is up; once
+    // the overlay is hidden, clear that phantom session or Ctrl+Shift+D's first
+    // press only "exits" drawing and looks like a no-op.
+    if let Some(app_state) = app.try_state::<crate::config::AppState>() {
+        crate::overlay::sync_hidden_after_capture(app, &app_state);
+    }
     let _ = app.emit_to(OVERLAY_LABEL, "capture-ended", ());
     if restore_pins {
         crate::pin::restore_pins_after_capture(app, ending_generation);
@@ -924,14 +1186,20 @@ pub fn show_capture_window(app: AppHandle, generation: u64) -> Result<(), String
         return Ok(());
     }
     state.set_overlay_ready(true);
-    // One warm WebView2 per capture generation — repeated show() from the
-    // watchdog must not spawn extras (WebView2 shared process can drop pins).
+    // Overlay just raised itself — put prepared pins back on top so they stay
+    // visible through the freeze (they remain click-through until restore).
+    crate::pin::raise_pins_above_capture(&app);
+    // Prewarm is claimed at capture start. If that thread lost the race (e.g.
+    // capture ended before spawn ran), claim again here without the old 120ms
+    // delay so a late show still arms a warm pin for Alt+D.
     if state.claim_prewarm(generation) {
         let app_for_warm = app.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(120));
-            crate::pin::prewarm_capture_pin(&app_for_warm);
-        });
+        std::thread::Builder::new()
+            .name("markeron-pin-prewarm".into())
+            .spawn(move || {
+                crate::pin::prewarm_capture_pin(&app_for_warm);
+            })
+            .ok();
     }
     Ok(())
 }
@@ -1012,45 +1280,39 @@ pub async fn capture_pin(
     let generation = state.generation();
     // Condvar wait must not block the async IPC worker: the overlay's safety
     // hide and Esc cancel are themselves invokes on the same webview.
-    let (cropped, screen_x, screen_y) = tauri::async_runtime::spawn_blocking(move || {
+    // Crop + warm wait + BMP encode on a blocking pool so the async IPC worker
+    // stays free (and the overlay can keep painting「处理中…」).
+    let app_for_stage = app.clone();
+    let staged = tauri::async_runtime::spawn_blocking(move || {
         let guard = image.wait()?;
         let result = guard
             .as_ref()
             .ok_or_else(|| "Screen capture is not ready".to_string())?;
         let captured = result.as_ref().map_err(|e| e.clone())?;
         let cropped = crop_selection(&captured.image, selection, viewport_width, viewport_height)?;
+        let background = pin_background_color(&cropped);
         let (screen_x, screen_y) = pin_screen_origin(window_origin, window_scale, selection);
-        Ok::<_, String>((cropped, screen_x, screen_y))
+        crate::pin::stage_pin(
+            &app_for_stage,
+            cropped,
+            screen_x,
+            screen_y,
+            background,
+            generation,
+            Duration::from_millis(100),
+        )
     })
     .await
     .map_err(|e| format!("Capture pin task failed: {e}"))??;
 
     if !state.is_active() || state.generation() != generation {
+        let _ = std::fs::remove_file(&staged.bmp_path);
+        app.state::<crate::pin::PinManager>().remove(&staged.label);
         return Err("Capture was cancelled".into());
     }
 
-    let background = pin_background_color(&cropped);
     schedule_pin_overlay_release(app.clone(), generation);
-    let pin_label = match crate::pin::pin_into_warm(
-        &app,
-        &cropped,
-        screen_x,
-        screen_y,
-        background,
-        generation,
-    )? {
-        Some(label) => label,
-        None => crate::pin::create_pin(
-            &app,
-            crate::pin::PinRequest {
-                image: cropped,
-                screen_x,
-                screen_y,
-                background,
-                generation,
-            },
-        )?,
-    };
+    let pin_label = crate::pin::present_staged_pin(&app, staged)?;
     if !state.is_active() || state.generation() != generation {
         // Esc won the race after the pin window was created — drop it.
         if let Some(window) = app.get_webview_window(&pin_label) {
@@ -1103,11 +1365,12 @@ pub(crate) fn pin_background_color(image: &RgbaImage) -> tauri::window::Color {
 }
 
 fn preview_dimensions(width: u32, height: u32, window_scale: f64) -> (u32, u32) {
-    // One CSS pixel per image pixel keeps the BMP small and loads fast.
-    let target_width = ((width as f64 / window_scale.max(1.0)).round() as u32).clamp(1, 1920);
-    let target_height =
-        ((height as f64 * target_width as f64 / width.max(1) as f64).round() as u32).max(1);
-    (target_width, target_height)
+    // Preview is display-only (selection UI). Use CSS pixels so we do not encode a
+    // 20MB full-DPI BMP on every Alt+S — pin/copy still use the full CaptureResult.
+    let scale = window_scale.max(1.0);
+    let w = ((width as f64) / scale).round() as u32;
+    let h = ((height as f64) / scale).round() as u32;
+    (w.max(1), h.max(1))
 }
 
 fn new_preview_path() -> Result<std::path::PathBuf, String> {
@@ -1348,5 +1611,25 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("viewport"));
+    }
+
+    #[test]
+    fn composite_ink_handles_partial_alpha_without_overflow() {
+        // Intermediate `dst_c * (255 - src_a) * dst_a` exceeds u16; must use u32.
+        let mut desktop = RgbaImage::from_pixel(2, 2, Rgba([255, 255, 255, 255]));
+        let ink = RgbaImage::from_pixel(2, 2, Rgba([200, 40, 40, 180]));
+        composite_ink_onto_desktop(&mut desktop, &ink);
+        let px = *desktop.get_pixel(0, 0);
+        assert_eq!(px.0[3], 255);
+        assert!(px.0[0] > 180, "red channel should lean toward ink: {:?}", px.0);
+        assert!(px.0[1] < 120, "green should drop under red ink: {:?}", px.0);
+    }
+
+    #[test]
+    fn composite_ink_opaque_overwrites_desktop() {
+        let mut desktop = RgbaImage::from_pixel(1, 1, Rgba([10, 20, 30, 255]));
+        let ink = RgbaImage::from_pixel(1, 1, Rgba([240, 10, 10, 255]));
+        composite_ink_onto_desktop(&mut desktop, &ink);
+        assert_eq!(*desktop.get_pixel(0, 0), Rgba([240, 10, 10, 255]));
     }
 }

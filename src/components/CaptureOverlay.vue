@@ -15,6 +15,18 @@ import {
   type ResizeHandle,
 } from '../utils/captureGeometry'
 
+const props = withDefaults(
+  defineProps<{
+    /** When true, keep the drawing hold until a freeze frame actually paints. */
+    expectFreeze?: boolean
+  }>(),
+  { expectFreeze: false },
+)
+
+const emit = defineEmits<{
+  frameReady: []
+}>()
+
 type DragAction =
   | { type: 'new'; start: Point; fromFullScreen: boolean }
   | { type: 'move'; start: Point; origin: Rect }
@@ -248,11 +260,34 @@ function onPointerCancel(event: PointerEvent) {
   finishDrag(event)
 }
 
+/** Bake-ink sessions must not pin/copy until the freeze preview exists — otherwise
+ * Alt+D can crop a CaptureResult that published before ink landed, while the user
+ * still sees live drawing pixels from the hold layer. */
+function freezeReadyForOutput() {
+  return !props.expectFreeze || !!previewUrl.value
+}
+
+let pendingOutput: 'copy' | 'pin' | null = null
+/** Separate from `busy` so queuing Alt+D can show「处理中」without blocking the real invoke. */
+let actionInFlight = false
+
 async function runAction(action: 'copy' | 'pin') {
-  if (!hasSelection.value || busy.value || !selection.value) return
+  if (!hasSelection.value || !selection.value) return
+  if (!freezeReadyForOutput()) {
+    // Show processing immediately while the freeze/ink buffer catches up.
+    pendingOutput = action
+    busy.value = true
+    error.value = ''
+    return
+  }
+  if (actionInFlight) return
+  actionInFlight = true
+  pendingOutput = null
   busy.value = true
   error.value = ''
   updateViewport()
+  // Let Vue paint「处理中…」before the heavy capture_pin IPC runs.
+  await nextTick()
   try {
     const payload = {
       selection: selection.value,
@@ -285,12 +320,23 @@ async function runAction(action: 'copy' | 'pin') {
     }
     error.value = t('capture.failed')
     busy.value = false
+  } finally {
+    actionInFlight = false
   }
+}
+
+function flushPendingOutput() {
+  if (!pendingOutput || !freezeReadyForOutput() || actionInFlight) return
+  const action = pendingOutput
+  pendingOutput = null
+  void runAction(action)
 }
 
 async function cancelCapture() {
   // Pin/copy can block the overlay IPC while "processing"; always allow Esc to
   // dismiss, even if the in-flight command has not returned yet.
+  pendingOutput = null
+  actionInFlight = false
   if (pinReleaseTimer) {
     clearTimeout(pinReleaseTimer)
     pinReleaseTimer = null
@@ -330,7 +376,24 @@ let captureUiEpoch = 0
 
 function showPreview(path: string) {
   if (!path) return
-  previewUrl.value = convertFileSrc(path, 'markeron')
+  previewUrl.value = convertFileSrc(path, 'marketon')
+  flushPendingOutput()
+}
+
+function notifyFrameReady() {
+  emit('frameReady')
+}
+
+function onPreviewSettled() {
+  notifyFrameReady()
+}
+
+function onPreviewError() {
+  // Bake-ink sessions must keep drawing pixels visible if the freeze img fails;
+  // releasing the hold would punch through to a bare desktop without ink.
+  if (!props.expectFreeze) {
+    notifyFrameReady()
+  }
 }
 
 async function syncPreview() {
@@ -345,6 +408,8 @@ async function syncPreview() {
 async function startCaptureUi(generation: number) {
   const epoch = ++captureUiEpoch
   ready.value = false
+  pendingOutput = null
+  actionInFlight = false
   // The window may have been resized while hidden for this monitor.
   updateViewport()
   selection.value = null
@@ -379,10 +444,18 @@ async function startCaptureUi(generation: number) {
   try {
     await invoke('show_capture_window', { generation })
     if (epoch === captureUiEpoch) {
-      void syncPreview()
+      await syncPreview()
+      // Live-desktop captures have no freeze img — release the drawing hold now.
+      // Bake-ink captures must wait for the preview <img> load (or keep holding).
+      if (!previewUrl.value && !props.expectFreeze) {
+        notifyFrameReady()
+      }
     }
   } catch (err) {
     console.error('Failed to show capture overlay:', err)
+    if (!props.expectFreeze) {
+      notifyFrameReady()
+    }
   }
   if (epoch !== captureUiEpoch) return
   updateViewport()
@@ -400,13 +473,16 @@ async function init() {
   updateViewport()
   window.addEventListener('resize', updateViewport)
   window.addEventListener('keydown', onKeyDown)
-  unlistenCapture = await listen<number>('capture-started', (event) => {
-    void startCaptureUi(event.payload)
+  unlistenCapture = await listen<{ generation: number } | number>('capture-started', (event) => {
+    const payload = event.payload
+    const generation = typeof payload === 'number' ? payload : payload?.generation
+    if (!Number.isFinite(generation)) return
+    void startCaptureUi(generation as number)
   })
   // Same DOM path the Rust watchdog uses when Tauri listen callbacks die after HMR.
   const onDomCaptureStarted = (event: Event) => {
-    const detail = (event as CustomEvent<number>).detail
-    const generation = typeof detail === 'number' ? detail : Number(detail)
+    const detail = (event as CustomEvent<{ generation: number } | number>).detail
+    const generation = typeof detail === 'number' ? detail : Number(detail?.generation)
     if (!Number.isFinite(generation)) return
     void startCaptureUi(generation)
   }
@@ -471,7 +547,15 @@ onUnmounted(() => {
     @pointerup="onPointerUp"
     @pointercancel="onPointerCancel"
   >
-    <img v-if="previewUrl" class="capture-frame" :src="previewUrl" alt="" draggable="false" />
+    <img
+      v-if="previewUrl"
+      class="capture-frame"
+      :src="previewUrl"
+      alt=""
+      draggable="false"
+      @load="onPreviewSettled"
+      @error="onPreviewError"
+    />
 
     <div v-if="!selection" class="capture-dim" />
     <div v-if="!selection" class="capture-hint-wrap">
@@ -504,7 +588,7 @@ onUnmounted(() => {
       </div>
 
       <div
-        v-if="hasSelection && !drag"
+        v-if="hasSelection && !drag && !busy"
         class="capture-toolbar-wrap"
         :style="{ top: toolbarTop }"
         @pointerdown.stop
@@ -756,6 +840,7 @@ onUnmounted(() => {
   position: absolute;
   left: 50%;
   bottom: 26px;
+  z-index: 20;
   transform: translateX(-50%);
   padding: 8px 16px;
   border-radius: 9px;

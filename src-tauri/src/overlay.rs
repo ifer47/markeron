@@ -812,6 +812,19 @@ pub fn deactivate_drawing(app: &AppHandle, state: &AppState) {
     hide_overlay(app, state);
 }
 
+/// Bake-ink Alt+S keeps `OverlayMode::Drawing` so pixels stay painted during freeze.
+/// When capture ends the window is already hidden — sync mode to Hidden so the next
+/// Ctrl+Shift+D activates instead of toggling off a phantom drawing session.
+///
+/// Do not call `deactivate_drawing`: `preserve_drawings` would put click-through ink
+/// back on screen after the pin appears.
+pub fn sync_hidden_after_capture(app: &AppHandle, state: &AppState) {
+    match current_mode(state) {
+        OverlayMode::Drawing | OverlayMode::Penetration => hide_overlay(app, state),
+        OverlayMode::Hidden | OverlayMode::Preserved => {}
+    }
+}
+
 pub fn activate_drawing(app: &AppHandle, state: &AppState) {
     if crate::capture::is_capture_active(app) {
         return;

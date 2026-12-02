@@ -95,6 +95,7 @@ import { resolveToolbarSelectTool } from '../utils/toolbarSelectTool'
 import { resolveAutoRevertToPen, toolAfterShapeStroke, toolOnDrawingEntry } from '../utils/autoRevertToPen'
 import { resolveInkTaper } from '../utils/inkTaper'
 import { resolveModifierTempTool } from '../utils/modifierTempTool'
+import { isAirPenSample } from '../utils/penContact'
 import { noteStableViewportSample } from '../utils/overlayViewport'
 import { normalizePressure } from '../constants/sweptStylus'
 import { useI18n } from '../i18n'
@@ -703,6 +704,12 @@ let marqueeStartY = 0
 let dragStartX = 0
 let dragStartY = 0
 let capturedPointerId: number | null = null
+/**
+ * Bumped on primary press and again when that press ends. `onPointerDown` awaits
+ * `raise_toolbar`; a pen lift during that await must not leave the stroke open,
+ * because hover moves inside the digitizer range would keep extending it.
+ */
+let pointerPressEpoch = 0
 /** Suppress Control+click context menu after Control+drag (macOS maps ctrl+click to right-click). */
 let pointerDownClient: { x: number; y: number } | null = null
 let pointerMovedSinceDown = false
@@ -1338,10 +1345,20 @@ function ingestDrawingPointer(e: PointerEvent) {
   }
 }
 
+/** Hover after lift: no buttons and no pressure. Right-button erase holds a button of its own. */
+function isPenLiftWhileDrawing(e: PointerEvent): boolean {
+  if (rmbEraseGesture.active) return false
+  return isAirPenSample(e)
+}
+
 function onPointerRawUpdate(e: Event) {
   if (!(e instanceof PointerEvent)) return
   if (!penRawUpdatesActive || !isDrawing.value) return
   if (capturedPointerId !== null && e.pointerId !== capturedPointerId) return
+  if (isPenLiftWhileDrawing(e)) {
+    finishDrawingStroke(e, false)
+    return
+  }
   ingestDrawingPointer(e)
 }
 
@@ -1401,6 +1418,7 @@ async function onPointerDown(e: PointerEvent) {
   if (e.button !== 0) return
   if (penetrationMode.value || !active.value || showQuickColors.value) return
 
+  const pressEpoch = ++pointerPressEpoch
   pointerDownClient = { x: e.clientX, y: e.clientY }
   pointerMovedSinceDown = false
   invalidateCopyModifierForPointerInteraction()
@@ -1571,8 +1589,14 @@ async function onPointerDown(e: PointerEvent) {
     }
   }
 
-  capturePointer(e)
-  startPenRawUpdates(e)
+  const liftAlreadyDelivered = pressEpoch !== pointerPressEpoch
+  // Re-capture only while the tip is still down. After a lift during the await,
+  // setPointerCapture can succeed for a pen that is still hovering and the next
+  // in-range moves would extend a stroke that already ended.
+  if (!liftAlreadyDelivered) {
+    capturePointer(e)
+    startPenRawUpdates(e)
+  }
   startDraw({
     x: e.clientX,
     y: e.clientY,
@@ -1580,6 +1604,10 @@ async function onPointerDown(e: PointerEvent) {
     pointerType: e.pointerType,
     timeStamp: e.timeStamp,
   })
+  if (liftAlreadyDelivered) {
+    // The press already ended: keep the contact dot, then close before hover samples arrive.
+    finishDrawingStroke(e, false)
+  }
 }
 
 function onPointerMove(e: PointerEvent) {
@@ -1665,6 +1693,14 @@ function onPointerMove(e: PointerEvent) {
     return
   }
 
+  // Tip left the surface while the pen is still inside hover range. Close the stroke
+  // so later in-range moves are not ink. Raw updates carry the contact samples;
+  // this move is only the lift signal when that path is active.
+  if (isPenLiftWhileDrawing(e) && (capturedPointerId === null || e.pointerId === capturedPointerId)) {
+    finishDrawingStroke(e, false)
+    return
+  }
+
   // Pen high-rate samples come from pointerrawupdate when that path is active.
   if (penRawUpdatesActive) return
 
@@ -1674,6 +1710,9 @@ function onPointerMove(e: PointerEvent) {
 function onPointerUp(e: PointerEvent) {
   if (finishRmbErasePointerUp(e)) return
   if (capturedPointerId !== null && e.pointerId !== capturedPointerId) return
+  // Invalidate an in-flight press (the down handler may be awaiting raise_toolbar)
+  // before any early return. Pointercancel often reports button -1.
+  if (e.button === 0 || e.type === 'pointercancel') pointerPressEpoch++
   // Text-tool / commit-textbox clicks invalidate the copy modifier on pointerdown but
   // never capture — still clear gesture state so Ctrl+C works after the press.
   if (capturedPointerId === null && !isDrawing.value && !isDragging && !isMarqueeSelecting) {
@@ -1681,9 +1720,6 @@ function onPointerUp(e: PointerEvent) {
     resetPointerGestureState()
     return
   }
-  const wasDrawing = isDrawing.value
-  const pointCount = wasDrawing ? getActiveStrokePointCount() : 0
-  const sampling = wasDrawing ? getStrokeSamplingStats() : null
   releaseCapturedPointer()
 
   if (isDragging) {
@@ -1710,9 +1746,23 @@ function onPointerUp(e: PointerEvent) {
     return
   }
 
+  finishDrawingStroke(e, true)
+}
+
+/**
+ * Commit the stroke that is in progress.
+ * `includeReleasePoint` feeds object-erase the pointerup position. A pen that has
+ * already left the surface passes false so the hover sample is not ink.
+ */
+function finishDrawingStroke(e: PointerEvent, includeReleasePoint: boolean) {
+  const wasDrawing = isDrawing.value
+  const pointCount = wasDrawing ? getActiveStrokePointCount() : 0
+  const sampling = wasDrawing ? getStrokeSamplingStats() : null
+  releaseCapturedPointer()
+
   // The eraser only sees the samples above; the release point is the last place it
   // actually touched, so feed it before the gesture commits.
-  if (isDrawing.value && currentTool.value === 'eraser' && eraserMode.value === 'object') {
+  if (includeReleasePoint && isDrawing.value && currentTool.value === 'eraser' && eraserMode.value === 'object') {
     ingestDrawingPointer(e)
   }
   endDraw()

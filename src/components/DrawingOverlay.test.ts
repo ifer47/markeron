@@ -15,6 +15,9 @@ import {
 
 const native = {
   state: null as OverlayStateSync | null,
+  /** When set, `raise_toolbar` stays pending so a pointerup can land during the await. */
+  raiseToolbarBarrier: null as Promise<unknown> | null,
+  diagnostics: [] as { message?: string; detail?: { pointCount?: number } }[],
   config: {
     shortcuts: {
       toggleDrawing: 'Control+Shift+D',
@@ -55,57 +58,64 @@ async function mountOverlay() {
   await sendEvent(OVERLAY_STATE_REQUEST_EVENT)
 }
 
-async function pointerDown(options: MouseEventInit) {
-  const event = new MouseEvent('pointerdown', {
+type PointerInit = MouseEventInit & { pointerType?: string; pressure?: number; pointerId?: number }
+
+function pointerEvent(type: string, options: PointerInit = {}) {
+  const pointerType = options.pointerType ?? 'mouse'
+  const pressure = options.pressure ?? (type === 'pointerup' ? 0 : 0.5)
+  const pointerId = options.pointerId ?? 1
+  const buttons = options.buttons ?? (type === 'pointerup' ? 0 : 1)
+  const init = { ...options }
+  delete init.pointerType
+  delete init.pressure
+  delete init.pointerId
+  delete init.buttons
+  const event = new PointerEvent(type, {
     bubbles: true,
     button: 0,
-    buttons: 1,
     clientX: 50,
     clientY: 50,
-    ...options,
+    ...init,
+    buttons,
+    pointerType,
+    pressure,
+    pointerId,
   })
-  Object.defineProperties(event, {
-    pointerId: { value: 1 },
-    pointerType: { value: 'mouse' },
-    pressure: { value: 0.5 },
-  })
-  host.querySelectorAll('canvas')[1].dispatchEvent(event)
+  // jsdom reports `buttons` as 0 on synthetic pointer events. Pen-hover detection
+  // would then treat every move as a lift.
+  Object.defineProperty(event, 'buttons', { value: buttons })
+  return event
+}
+
+function previewCanvas(): Element {
+  return host.querySelectorAll('canvas')[1]
+}
+
+async function pointerDown(options: PointerInit = {}) {
+  previewCanvas().dispatchEvent(pointerEvent('pointerdown', options))
   await settle()
 }
 
-async function pointerUp(options: MouseEventInit) {
-  const event = new MouseEvent('pointerup', {
-    bubbles: true,
-    button: 0,
-    buttons: 0,
-    clientX: 50,
-    clientY: 50,
-    ...options,
-  })
-  Object.defineProperties(event, {
-    pointerId: { value: 1 },
-    pointerType: { value: 'mouse' },
-    pressure: { value: 0 },
-  })
-  host.querySelectorAll('canvas')[1].dispatchEvent(event)
+async function pointerUp(options: PointerInit = {}) {
+  previewCanvas().dispatchEvent(pointerEvent('pointerup', options))
   await settle()
 }
 
-async function pointerMove(options: MouseEventInit) {
-  const event = new MouseEvent('pointermove', {
-    bubbles: true,
-    buttons: 1,
-    clientX: 50,
-    clientY: 50,
-    ...options,
-  })
-  Object.defineProperties(event, {
-    pointerId: { value: 1 },
-    pointerType: { value: 'mouse' },
-    pressure: { value: 0.5 },
-  })
-  host.querySelectorAll('canvas')[1].dispatchEvent(event)
+async function pointerMove(options: PointerInit = {}) {
+  previewCanvas().dispatchEvent(pointerEvent('pointermove', options))
   await settle()
+}
+
+/** Windows pen contact samples arrive as pointerrawupdate on window, not pointermove. */
+async function pointerRaw(options: PointerInit = {}) {
+  window.dispatchEvent(pointerEvent('pointerrawupdate', { buttons: 1, ...options }))
+  await settle()
+}
+
+function strokeEndPointCounts(): number[] {
+  return native.diagnostics
+    .filter((event) => event.message === 'stroke end')
+    .map((event) => event.detail?.pointCount ?? -1)
 }
 
 /** Draw one pen stroke so the canvas reports `canClear`. */
@@ -117,6 +127,8 @@ async function drawStroke() {
 beforeEach(async () => {
   vi.useFakeTimers()
   native.state = null
+  native.raiseToolbarBarrier = null
+  native.diagnostics = []
   native.config.general.defaultEntryMode = 'screen'
   native.config.general.preserveDrawings = false
   native.config.general.autoRevertToPen = false
@@ -124,8 +136,10 @@ beforeEach(async () => {
   // native IPC and browser APIs unavailable in jsdom.
   mockWindows('overlay')
   mockIPC(
-    (command) => {
+    (command, args?: { event?: { message?: string; detail?: { pointCount?: number } } }) => {
       if (command === 'get_config') return native.config
+      if (command === 'raise_toolbar' && native.raiseToolbarBarrier) return native.raiseToolbarBarrier
+      if (command === 'append_diagnostic_event' && args?.event) native.diagnostics.push(args.event)
       return null
     },
     { shouldMockEvents: true },
@@ -383,5 +397,74 @@ describe('object eraser pointer coverage', () => {
     await pointerDown({ button: 2, buttons: 2, clientX: 300 + 14.5, clientY: 200 })
     await pointerUp({ button: 2, buttons: 2, clientX: 300 + 14, clientY: 200 })
     expect(native.state?.canClear).toBe(false)
+  })
+})
+
+describe('pen hover after lift', () => {
+  const pen = { pointerType: 'pen' as const }
+
+  async function activatePen() {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    native.diagnostics = []
+  }
+
+  it('keeps contact samples and commits them on pointerup', async () => {
+    await activatePen()
+    await pointerDown({ ...pen, pressure: 0.8 })
+    await pointerRaw({ ...pen, pressure: 0.7, buttons: 1, clientX: 120, clientY: 80 })
+    await pointerUp({ ...pen, clientX: 120, clientY: 80 })
+    expect(strokeEndPointCounts()).toEqual([2])
+    expect(native.state?.canClear).toBe(true)
+  })
+
+  it('closes the stroke when the pen stays in hover range and drops later hover moves', async () => {
+    await activatePen()
+    await pointerDown({ ...pen, pressure: 0.8 })
+    await pointerRaw({ ...pen, pressure: 0.7, buttons: 1, clientX: 120, clientY: 80 })
+    await pointerMove({ ...pen, pressure: 0, buttons: 0, clientX: 320, clientY: 200 })
+    expect(strokeEndPointCounts()).toEqual([2])
+    expect(native.state?.canClear).toBe(true)
+
+    await pointerMove({ ...pen, pressure: 0, buttons: 0, clientX: 480, clientY: 40 })
+    expect(strokeEndPointCounts()).toEqual([2])
+  })
+
+  it('keeps drawing when contact is reported only as pressure', async () => {
+    await activatePen()
+    await pointerDown({ ...pen, pressure: 0.8 })
+    await pointerRaw({ ...pen, buttons: 0, pressure: 0.55, clientX: 140, clientY: 70 })
+    expect(strokeEndPointCounts()).toEqual([])
+    await pointerUp({ ...pen, clientX: 140, clientY: 70 })
+    expect(strokeEndPointCounts()).toEqual([2])
+  })
+
+  it('keeps a barrel-button erase drag', async () => {
+    await activatePen()
+    await pointerDown({ ...pen, button: 2, buttons: 2, pressure: 0, clientX: 40, clientY: 40 })
+    await pointerMove({ ...pen, buttons: 2, pressure: 0, clientX: 160, clientY: 90 })
+    expect(strokeEndPointCounts()).toEqual([])
+    await pointerUp({ ...pen, button: 2, buttons: 2, pressure: 0, clientX: 160, clientY: 90 })
+    // Right-button release logs a stroke end without a point count. An early lift would have logged 1.
+    expect(strokeEndPointCounts()).toEqual([-1])
+  })
+
+  it('commits only the contact dot when pointerup lands while raising the toolbar', async () => {
+    let release!: () => void
+    native.raiseToolbarBarrier = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    await activatePen()
+
+    previewCanvas().dispatchEvent(pointerEvent('pointerdown', { ...pen, pressure: 0.7 }))
+    await settle()
+    previewCanvas().dispatchEvent(pointerEvent('pointerup', { ...pen, clientX: 50, clientY: 50 }))
+    release()
+    native.raiseToolbarBarrier = null
+    await settle()
+
+    await pointerMove({ ...pen, pressure: 0, buttons: 0, clientX: 400, clientY: 300 })
+    expect(strokeEndPointCounts()).toEqual([1])
+    expect(native.state?.canClear).toBe(true)
   })
 })

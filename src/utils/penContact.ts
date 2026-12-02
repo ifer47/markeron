@@ -8,5 +8,6 @@
  * A light touch may report pressure 0 while the tip button is down.
  */
 export function isAirPenSample(sample: { pointerType?: string; buttons: number; pressure?: number }): boolean {
-  return sample.pointerType === 'pen' && sample.buttons === 0 && !(sample.pressure > 0)
+  const pressure = sample.pressure ?? 0
+  return sample.pointerType === 'pen' && sample.buttons === 0 && !(pressure > 0)
 }

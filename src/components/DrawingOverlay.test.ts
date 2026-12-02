@@ -136,10 +136,14 @@ beforeEach(async () => {
   // native IPC and browser APIs unavailable in jsdom.
   mockWindows('overlay')
   mockIPC(
-    (command, args?: { event?: { message?: string; detail?: { pointCount?: number } } }) => {
+    (command, payload) => {
       if (command === 'get_config') return native.config
       if (command === 'raise_toolbar' && native.raiseToolbarBarrier) return native.raiseToolbarBarrier
-      if (command === 'append_diagnostic_event' && args?.event) native.diagnostics.push(args.event)
+      const event =
+        payload && typeof payload === 'object' && 'event' in payload
+          ? (payload.event as { message?: string; detail?: { pointCount?: number } } | undefined)
+          : undefined
+      if (command === 'append_diagnostic_event' && event) native.diagnostics.push(event)
       return null
     },
     { shouldMockEvents: true },

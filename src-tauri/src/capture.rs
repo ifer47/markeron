@@ -70,7 +70,7 @@ struct CaptureResult {
     /// Shared so we can publish for Alt+D immediately and still encode the
     /// freeze preview without waiting on another full-frame copy.
     image: Arc<RgbaImage>,
-    /// Temporary BMP shown by the overlay for the frozen screen preview.
+    /// Temporary PNG shown by the overlay for the frozen screen preview.
     preview_path: Option<String>,
 }
 
@@ -319,9 +319,7 @@ impl CaptureState {
             }
         }
         match slot.as_ref() {
-            Some(pending) if pending.generation == generation => {
-                slot.take().and_then(|p| p.layer)
-            }
+            Some(pending) if pending.generation == generation => slot.take().and_then(|p| p.layer),
             _ => None,
         }
     }
@@ -553,9 +551,7 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
         let _ = overlay.show();
         // Tauri listen can drop after Vite HMR; also poke the DOM so ink export
         // still runs and Alt+D does not pin a bare desktop buffer.
-        let _ = overlay.eval(
-            "window.dispatchEvent(new CustomEvent('marketon-capture-prepare'))",
-        );
+        let _ = overlay.eval("window.dispatchEvent(new CustomEvent('marketon-capture-prepare'))");
         let _ = app.emit_to(OVERLAY_LABEL, "capture-prepare", ());
     }
 
@@ -685,7 +681,7 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
                 let (target_width, target_height) =
                     preview_dimensions(rect.2, rect.3, preview_scale);
                 if let Ok(path) = new_preview_path() {
-                    if crate::win32::capture_preview_bmp(
+                    if crate::win32::capture_preview_png(
                         rect.0,
                         rect.1,
                         rect.2,
@@ -769,7 +765,7 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
                         );
                     }
                     if preview_path.is_none() {
-                        match write_preview_bmp(&image, preview_scale) {
+                        match write_preview_png(&image, preview_scale) {
                             Ok(path) => {
                                 if capture_session_still_live(
                                     &app_for_capture,
@@ -963,12 +959,8 @@ fn composite_ink_rect(desktop: &mut RgbaImage, ink: &RgbaImage, offset_x: u32, o
     if x0 >= dw || y0 >= dh {
         return;
     }
-    let x1 = offset_x
-        .saturating_add(ix1)
-        .min(dw.saturating_sub(1));
-    let y1 = offset_y
-        .saturating_add(iy1)
-        .min(dh.saturating_sub(1));
+    let x1 = offset_x.saturating_add(ix1).min(dw.saturating_sub(1));
+    let y1 = offset_y.saturating_add(iy1).min(dh.saturating_sub(1));
     if x1 < x0 || y1 < y0 {
         return;
     }
@@ -1054,7 +1046,6 @@ pub fn submit_capture_ink(
     Ok(())
 }
 
-
 fn capture_monitor_image(rect: MonitorRect) -> Result<RgbaImage, String> {
     #[cfg(target_os = "windows")]
     {
@@ -1123,6 +1114,23 @@ pub(crate) fn encode_png(image: &RgbaImage) -> Result<Vec<u8>, String> {
             image::ExtendedColorType::Rgba8,
         )
         .map_err(|e| format!("Failed to encode PNG: {e}"))?;
+    Ok(bytes)
+}
+
+/// Display-only freeze frame. Fast PNG: WebView2 paints it; 32-bit BMP shows
+/// the broken-image icon in the overlay's top-left corner.
+pub(crate) fn encode_preview_png(image: &RgbaImage) -> Result<Vec<u8>, String> {
+    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+
+    let mut bytes = Vec::new();
+    PngEncoder::new_with_quality(&mut bytes, CompressionType::Fast, FilterType::NoFilter)
+        .write_image(
+            image.as_raw(),
+            image.width(),
+            image.height(),
+            image::ExtendedColorType::Rgba8,
+        )
+        .map_err(|e| format!("Failed to encode preview PNG: {e}"))?;
     Ok(bytes)
 }
 
@@ -1292,6 +1300,31 @@ pub fn get_capture_default_rect(state: tauri::State<'_, CaptureState>) -> Option
 pub fn get_capture_preview(state: tauri::State<'_, CaptureState>) -> Option<String> {
     let (image, _, _) = state.snapshot()?;
     image.preview_path()
+}
+
+/// PNG data URL for the freeze `<img>`. Bypasses `markeron:` BMP loads, which
+/// WebView2 paints as a broken-image icon in the top-left of the overlay.
+#[tauri::command]
+pub fn capture_preview_data_url(path: String) -> Result<String, String> {
+    preview_file_data_url(std::path::Path::new(&path))
+}
+
+fn preview_file_data_url(path: &std::path::Path) -> Result<String, String> {
+    use base64::Engine;
+
+    let dir = std::env::temp_dir().join("MarkerOn");
+    let preview_png = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with("capture-preview-") && name.ends_with(".png"));
+    if !preview_png || !crate::is_marketon_temp_bmp(path, &dir) {
+        return Err("Invalid capture preview path".into());
+    }
+    let bytes = std::fs::read(path).map_err(|e| format!("Failed to read capture preview: {e}"))?;
+    Ok(format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    ))
 }
 
 #[tauri::command]
@@ -1523,7 +1556,10 @@ fn new_preview_path() -> Result<std::path::PathBuf, String> {
             let is_preview = path
                 .file_name()
                 .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with("capture-preview-") && name.ends_with(".bmp"));
+                .is_some_and(|name| {
+                    name.starts_with("capture-preview-")
+                        && (name.ends_with(".png") || name.ends_with(".bmp"))
+                });
             if is_preview {
                 let _ = std::fs::remove_file(path);
             }
@@ -1534,12 +1570,10 @@ fn new_preview_path() -> Result<std::path::PathBuf, String> {
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_millis())
         .unwrap_or(0);
-    Ok(dir.join(format!("capture-preview-{stamp}.bmp")))
+    Ok(dir.join(format!("capture-preview-{stamp}.png")))
 }
 
-fn write_preview_bmp(image: &RgbaImage, window_scale: f64) -> Result<String, String> {
-    use std::io::Write;
-
+fn write_preview_png(image: &RgbaImage, window_scale: f64) -> Result<String, String> {
     let (target_width, target_height) =
         preview_dimensions(image.width(), image.height(), window_scale);
     let preview = if target_width < image.width() || target_height < image.height() {
@@ -1554,20 +1588,8 @@ fn write_preview_bmp(image: &RgbaImage, window_scale: f64) -> Result<String, Str
     };
 
     let path = new_preview_path()?;
-    let file =
-        std::fs::File::create(&path).map_err(|e| format!("Failed to create preview: {e}"))?;
-    let mut writer = std::io::BufWriter::new(file);
-    image::codecs::bmp::BmpEncoder::new(&mut writer)
-        .encode(
-            preview.as_raw(),
-            preview.width(),
-            preview.height(),
-            image::ExtendedColorType::Rgba8,
-        )
-        .map_err(|e| format!("Failed to encode preview BMP: {e}"))?;
-    writer
-        .flush()
-        .map_err(|e| format!("Failed to flush preview BMP: {e}"))?;
+    let bytes = encode_preview_png(&preview)?;
+    std::fs::write(&path, bytes).map_err(|e| format!("Failed to write preview: {e}"))?;
     Ok(path.to_string_lossy().into_owned())
 }
 
@@ -1760,7 +1782,11 @@ mod tests {
         composite_ink_onto_desktop(&mut desktop, &ink);
         let px = *desktop.get_pixel(0, 0);
         assert_eq!(px.0[3], 255);
-        assert!(px.0[0] > 180, "red channel should lean toward ink: {:?}", px.0);
+        assert!(
+            px.0[0] > 180,
+            "red channel should lean toward ink: {:?}",
+            px.0
+        );
         assert!(px.0[1] < 120, "green should drop under red ink: {:?}", px.0);
     }
 
@@ -1770,6 +1796,23 @@ mod tests {
         let ink = RgbaImage::from_pixel(1, 1, Rgba([240, 10, 10, 255]));
         composite_ink_onto_desktop(&mut desktop, &ink);
         assert_eq!(*desktop.get_pixel(0, 0), Rgba([240, 10, 10, 255]));
+    }
+
+    #[test]
+    fn preview_png_data_url_round_trips_and_rejects_other_paths() {
+        let dir = std::env::temp_dir().join("MarkerOn");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("capture-preview-unittest.png");
+        let bytes = encode_preview_png(&solid(2, 2)).unwrap();
+        assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+        std::fs::write(&path, &bytes).unwrap();
+        let url = preview_file_data_url(&path).unwrap();
+        assert!(url.starts_with("data:image/png;base64,"));
+        let decoded = image::load_from_memory(&bytes).unwrap().to_rgba8();
+        assert_eq!(decoded.dimensions(), (2, 2));
+        assert_eq!(decoded.get_pixel(0, 0).0[3], 255);
+        assert!(preview_file_data_url(&dir.join("notes.txt")).is_err());
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

@@ -50,13 +50,12 @@ pub use overlay::{
 /// WebView2 can rewrite drive/path casing in the request URL; Rust's
 /// `Path::starts_with` is case-sensitive even on Windows, so also accept an
 /// ASCII-case-insensitive prefix match on the normalized string form.
-fn is_marketon_temp_bmp(path: &std::path::Path, dir: &std::path::Path) -> bool {
+pub(crate) fn is_marketon_temp_bmp(path: &std::path::Path, dir: &std::path::Path) -> bool {
     let allowed_name = path
         .file_name()
         .and_then(|name| name.to_str())
         .is_some_and(|name| {
-            let pin_or_preview =
-                name.starts_with("capture-preview-") || name.starts_with("pin-");
+            let pin_or_preview = name.starts_with("capture-preview-") || name.starts_with("pin-");
             let ext_ok = name.ends_with(".bmp") || name.ends_with(".png");
             pin_or_preview && ext_ok
         });
@@ -326,6 +325,7 @@ pub fn run() {
             capture::submit_capture_ink,
             capture::get_capture_default_rect,
             capture::get_capture_preview,
+            capture::capture_preview_data_url,
             capture::show_capture_window,
             capture::hide_capture_window,
             capture::capture_copy,
@@ -510,7 +510,6 @@ pub fn run() {
             }
         });
 }
-
 
 #[cfg(test)]
 mod marketon_protocol_tests {

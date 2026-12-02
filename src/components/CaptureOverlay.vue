@@ -48,6 +48,8 @@ const error = ref('')
 const initialFullScreen = ref(false)
 const defaultRect = ref<Rect | null>(null)
 const previewUrl = ref('')
+/** Hide the freeze `<img>` until it decodes, so a bad src cannot paint a broken icon. */
+const previewVisible = ref(false)
 /** CaptureResult published (ink baked) — Alt+D can proceed before preview encodes. */
 const bufferReady = ref(false)
 
@@ -375,8 +377,31 @@ let pinReleaseTimer: ReturnType<typeof setTimeout> | null = null
 /** Bumped on each start/unmount so a stalled show_capture_window cannot block later captures. */
 let captureUiEpoch = 0
 
+let previewRequest = 0
+
 function showPreview(path: string) {
   if (!path) return
+  previewVisible.value = false
+  const request = ++previewRequest
+  void loadPreview(path, request)
+}
+
+/** WebView2 draws a broken-image icon for `marketon:` BMP. Prefer a PNG data URL. */
+async function loadPreview(path: string, request: number) {
+  const epoch = captureUiEpoch
+  try {
+    const dataUrl = await invoke<string>('capture_preview_data_url', { path })
+    if (request !== previewRequest || epoch !== captureUiEpoch) return
+    if (dataUrl) {
+      previewUrl.value = dataUrl
+      flushPendingOutput()
+      return
+    }
+  } catch (err) {
+    if (request !== previewRequest || epoch !== captureUiEpoch) return
+    console.error('capture preview data url failed:', err)
+  }
+  if (request !== previewRequest || epoch !== captureUiEpoch) return
   previewUrl.value = convertFileSrc(path, 'marketon')
   flushPendingOutput()
 }
@@ -391,10 +416,14 @@ function notifyFrameReady() {
 }
 
 function onPreviewSettled() {
+  previewVisible.value = true
   notifyFrameReady()
 }
 
 function onPreviewError() {
+  // Drop the src so WebView2's broken-image glyph cannot sit in the top-left.
+  previewUrl.value = ''
+  previewVisible.value = false
   // Bake-ink sessions must keep drawing pixels visible if the freeze img fails;
   // releasing the hold would punch through to a bare desktop without ink.
   if (!props.expectFreeze) {
@@ -424,6 +453,7 @@ async function startCaptureUi(generation: number) {
   lastPointer.value = null
   initialFullScreen.value = false
   previewUrl.value = ''
+  previewVisible.value = false
   bufferReady.value = false
   busy.value = false
   error.value = ''
@@ -568,6 +598,7 @@ onUnmounted(() => {
     <img
       v-if="previewUrl"
       class="capture-frame"
+      :class="{ 'capture-frame--pending': !previewVisible }"
       :src="previewUrl"
       alt=""
       draggable="false"
@@ -661,6 +692,10 @@ onUnmounted(() => {
   object-fit: fill;
   pointer-events: none;
   user-select: none;
+}
+
+.capture-frame--pending {
+  opacity: 0;
 }
 
 .capture-dim {

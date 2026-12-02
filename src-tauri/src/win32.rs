@@ -471,11 +471,13 @@ pub fn capture_monitor_rgba(x: i32, y: i32, width: u32, height: u32) -> Option<i
     }
 }
 
-/// Capture a downscaled preview straight from the screen into a BMP file.
+/// Capture a downscaled preview straight from the screen into a PNG file.
 ///
 /// GDI `StretchBlt` does the downscale in native code; this avoids the slow
 /// debug-build RGBA conversion + image resize path for the freeze preview.
-pub fn capture_preview_bmp(
+/// PNG (not 32-bit BMP): WebView2 paints the former and draws a broken-image
+/// icon for the latter.
+pub fn capture_preview_png(
     x: i32,
     y: i32,
     width: u32,
@@ -611,24 +613,15 @@ pub fn capture_preview_bmp(
             return None;
         }
 
-        // 14-byte BITMAPFILEHEADER + 40-byte BITMAPINFOHEADER + BGRA pixels.
-        let mut out = Vec::with_capacity(14 + 40 + pixels.len());
-        out.extend_from_slice(b"BM");
-        out.extend_from_slice(&((14 + 40 + pixels.len()) as u32).to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&(14u32 + 40).to_le_bytes());
-        out.extend_from_slice(&40u32.to_le_bytes());
-        out.extend_from_slice(&(target_width as i32).to_le_bytes());
-        out.extend_from_slice(&(-(target_height as i32)).to_le_bytes());
-        out.extend_from_slice(&1u16.to_le_bytes());
-        out.extend_from_slice(&32u16.to_le_bytes());
-        out.extend_from_slice(&0u32.to_le_bytes());
-        out.extend_from_slice(&(pixels.len() as u32).to_le_bytes());
-        out.extend_from_slice(&[0u8; 16]);
-        out.extend_from_slice(&pixels);
-
-        std::fs::write(path, out).ok()?;
+        // GetDIBits is BGRA and often leaves alpha at 0. PNG needs opaque RGBA
+        // or the freeze frame is invisible (or rejected) in the webview.
+        for pixel in pixels.chunks_exact_mut(4) {
+            pixel.swap(0, 2);
+            pixel[3] = 255;
+        }
+        let image = image::RgbaImage::from_raw(target_width, target_height, pixels)?;
+        let bytes = crate::capture::encode_preview_png(&image).ok()?;
+        std::fs::write(path, bytes).ok()?;
         Some(())
     }
 }

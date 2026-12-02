@@ -233,9 +233,23 @@ async function init() {
   })
   active.value = document.hasFocus()
   if (warmMode) {
-    unlistenPinImage = await listen<PinPayload>('pin-image', (event) => {
+    const stopPinImage = await listen<PinPayload>('pin-image', (event) => {
       configurePin(event.payload)
     })
+    // Backend dispatches this when emit_to('pin-image') fails; pull via IPC
+    // instead of leaving a blank warm window for schedule_ensure_pin_visible.
+    const onPinRetry = () => {
+      void invoke<PinPayload>('get_pin_image')
+        .then((payload) => configurePin(payload))
+        .catch((err) => {
+          console.error('Warm pin retry failed:', err)
+        })
+    }
+    window.addEventListener('markeron-pin-retry', onPinRetry)
+    unlistenPinImage = () => {
+      window.removeEventListener('markeron-pin-retry', onPinRetry)
+      stopPinImage()
+    }
     await invoke('pin_warm_ready').catch(() => {})
     return
   }

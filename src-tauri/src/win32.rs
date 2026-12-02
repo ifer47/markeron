@@ -633,6 +633,115 @@ pub fn capture_preview_bmp(
     }
 }
 
+/// PID of the process that spawned this one (`None` if the snapshot fails).
+pub fn parent_process_id() -> Option<u32> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+
+    let pid = unsafe { GetCurrentProcessId() };
+    let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if snap == INVALID_HANDLE_VALUE {
+        return None;
+    }
+
+    let mut entry = unsafe { std::mem::zeroed::<PROCESSENTRY32W>() };
+    entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+    let mut parent = None;
+    unsafe {
+        if Process32FirstW(snap, &mut entry) != 0 {
+            loop {
+                if entry.th32ProcessID == pid {
+                    parent = Some(entry.th32ParentProcessID);
+                    break;
+                }
+                if Process32NextW(snap, &mut entry) == 0 {
+                    break;
+                }
+            }
+        }
+        CloseHandle(snap);
+    }
+    parent
+}
+
+fn process_image_file_name(pid: u32) -> Option<String> {
+    use windows_sys::Win32::Foundation::{CloseHandle, BOOL};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if handle.is_null() {
+        return None;
+    }
+    let mut buf = [0u16; 1024];
+    let mut size = buf.len() as u32;
+    let ok: BOOL = unsafe { QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut size) };
+    unsafe {
+        CloseHandle(handle);
+    }
+    if ok == 0 || size == 0 {
+        return None;
+    }
+    let path = String::from_utf16_lossy(&buf[..size as usize]);
+    std::path::Path::new(&path)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_string())
+}
+
+/// When launched via `cargo run` / `tauri dev`, Git Bash Ctrl+C often kills the
+/// terminal pipeline without delivering CTRL_C_EVENT to MarkerOn — leaving a
+/// live process and tray icon. Exit as soon as the hosting `cargo` process dies.
+pub fn watch_cargo_host_then<F>(on_host_gone: F)
+where
+    F: FnOnce() + Send + 'static,
+{
+    use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, WaitForSingleObject, INFINITE, PROCESS_QUERY_LIMITED_INFORMATION,
+        PROCESS_SYNCHRONIZE,
+    };
+
+    let Some(parent_pid) = parent_process_id() else {
+        return;
+    };
+    let Some(name) = process_image_file_name(parent_pid) else {
+        return;
+    };
+    if !name.eq_ignore_ascii_case("cargo.exe") {
+        return;
+    }
+
+    let handle = unsafe {
+        OpenProcess(
+            PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+            0,
+            parent_pid,
+        )
+    };
+    if handle.is_null() {
+        return;
+    }
+    let handle = handle as isize;
+
+    let _ = std::thread::Builder::new()
+        .name("markeron-cargo-watch".into())
+        .spawn(move || {
+            let wait = unsafe { WaitForSingleObject(handle as _, INFINITE) };
+            unsafe {
+                CloseHandle(handle as _);
+            }
+            if wait == WAIT_OBJECT_0 {
+                on_host_gone();
+            }
+        });
+}
+
 #[cfg(test)]
 mod tests {
     use super::rect_covers;

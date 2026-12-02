@@ -115,6 +115,9 @@ pub struct CaptureState {
     generation: Arc<AtomicU64>,
     /// Set once the capture UI is shown and focused.
     overlay_ready: Arc<AtomicBool>,
+    /// Generation for which a warm pin webview was already scheduled. Stops the
+    /// UI watchdog from spawning multiple WebView2 instances per Alt+S.
+    prewarm_generation: Arc<AtomicU64>,
 }
 
 impl CaptureState {
@@ -167,12 +170,35 @@ impl CaptureState {
     fn set_overlay_ready(&self, ready: bool) {
         self.overlay_ready.store(ready, Ordering::SeqCst);
     }
+
+    /// Returns true the first time prewarm is requested for `generation`.
+    fn claim_prewarm(&self, generation: u64) -> bool {
+        loop {
+            let current = self.prewarm_generation.load(Ordering::SeqCst);
+            if current == generation {
+                return false;
+            }
+            if self
+                .prewarm_generation
+                .compare_exchange(current, generation, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                return true;
+            }
+        }
+    }
 }
 
 /// True while MarkerOn's overlay is acting as the capture surface.
 pub fn is_capture_active(app: &AppHandle) -> bool {
     app.try_state::<CaptureState>()
         .is_some_and(|state| state.is_active())
+}
+
+/// Generation of the active capture session, if any.
+pub fn active_generation(app: &AppHandle) -> Option<u64> {
+    let state = app.try_state::<CaptureState>()?;
+    state.is_active().then(|| state.generation())
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize)]
@@ -282,9 +308,21 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
         if let Some(session) = state.take() {
             restore_chrome(app, &session);
         }
-        hide_capture_overlay(app);
+        // Do not restore pins here: flashing them visible then immediately
+        // re-suppressing races with `is_visible` and can orphan hidden pins.
+        // `suppress_pins_for_capture` carries the pending list forward.
+        end_capture_ui(app, false);
     }
     state.clear();
+
+    // Bump before suppress so pin hide/restore is keyed to this session and a
+    // late restore from the previous generation cannot steal the list.
+    let generation = state.next_generation();
+
+    // Existing always-on-top pins would otherwise cover the selection UI and
+    // eat pointer events (from the 2nd/3rd capture onward this looks like
+    // "cannot select" / "Alt+S does nothing").
+    crate::pin::suppress_pins_for_capture(app, generation);
 
     // The overlay is the capture surface. Tuck it away before capturing.
     if let Some(overlay) = app.get_webview_window(OVERLAY_LABEL) {
@@ -353,7 +391,6 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
     );
 
     let image = Arc::new(CaptureImage::new());
-    state.next_generation();
     state.set(CaptureSession {
         image: image.clone(),
         window_origin: (origin.x, origin.y),
@@ -451,7 +488,59 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
     chrome_guard.restore_toolbar = false;
 
     let _ = app.emit_to(OVERLAY_LABEL, "capture-started", ());
+    // Vite HMR / a late-loading overlay can drop Tauri `listen` callbacks
+    // (`handlerId` errors). If the frontend never calls `show_capture_window`,
+    // Alt+S looks like a no-op even though the session is active — nudge the
+    // webview via DOM + a forced show when `overlay_ready` stays false.
+    schedule_capture_ui_watchdog(app.clone(), generation);
     Ok(())
+}
+
+fn schedule_capture_ui_watchdog(app: AppHandle, generation: u64) {
+    std::thread::Builder::new()
+        .name("markeron-capture-ui".into())
+        .spawn(move || {
+            std::thread::sleep(Duration::from_millis(180));
+            let Some(state) = app.try_state::<CaptureState>() else {
+                return;
+            };
+            if !state.is_active() || state.generation() != generation {
+                return;
+            }
+            if state.overlay_ready.load(Ordering::SeqCst) {
+                return;
+            }
+            tracing::warn!("capture UI not ready after 180ms (gen={generation}); forcing show");
+            if let Some(overlay) = app.get_webview_window(OVERLAY_LABEL) {
+                let _ = overlay.eval(
+                    "window.dispatchEvent(new CustomEvent('markeron-capture-started'))",
+                );
+            }
+            let _ = app.emit_to(OVERLAY_LABEL, "capture-started", ());
+            // Only one forced show: each call would otherwise schedule another
+            // WebView2 prewarm and can crash the shared browser process.
+            let _ = show_capture_window(app.clone());
+
+            for delay_ms in [270_u64, 450] {
+                std::thread::sleep(Duration::from_millis(delay_ms));
+                let Some(state) = app.try_state::<CaptureState>() else {
+                    return;
+                };
+                if !state.is_active() || state.generation() != generation {
+                    return;
+                }
+                if state.overlay_ready.load(Ordering::SeqCst) {
+                    return;
+                }
+                if let Some(overlay) = app.get_webview_window(OVERLAY_LABEL) {
+                    let _ = overlay.eval(
+                        "window.dispatchEvent(new CustomEvent('markeron-capture-started'))",
+                    );
+                }
+                let _ = app.emit_to(OVERLAY_LABEL, "capture-started", ());
+            }
+        })
+        .ok();
 }
 
 fn capture_monitor_image(rect: MonitorRect) -> Result<RgbaImage, String> {
@@ -590,19 +679,19 @@ pub fn finish_pin_capture(app: &AppHandle, generation: u64) {
     hide_capture_overlay(app);
 }
 
-/// Last-resort cleanup when a pin cannot be created at all, so the overlay does
-/// not stay frozen over the screen.
-pub fn abort_capture_for_pin(app: &AppHandle) {
-    let Some(state) = app.try_state::<CaptureState>() else {
-        return;
-    };
-    if !state.is_active() {
-        return;
-    }
-    hide_capture_overlay(app);
+fn hide_capture_overlay(app: &AppHandle) {
+    end_capture_ui(app, true);
 }
 
-fn hide_capture_overlay(app: &AppHandle) {
+fn end_capture_ui(app: &AppHandle, restore_pins: bool) {
+    let ending_generation = app
+        .try_state::<CaptureState>()
+        .map(|state| state.generation())
+        .unwrap_or(0);
+    hide_capture_overlay_for(app, ending_generation, restore_pins);
+}
+
+fn hide_capture_overlay_for(app: &AppHandle, ending_generation: u64, restore_pins: bool) {
     crate::pin::destroy_unused_warm(app);
     if let Some(overlay) = app.get_webview_window(OVERLAY_LABEL) {
         let _ = overlay.set_ignore_cursor_events(true);
@@ -618,10 +707,18 @@ fn hide_capture_overlay(app: &AppHandle) {
         state.set_active(false);
     }
     let _ = app.emit_to(OVERLAY_LABEL, "capture-ended", ());
+    if restore_pins {
+        crate::pin::restore_pins_after_capture(app, ending_generation);
+    }
 }
 
 #[tauri::command]
 pub fn hide_capture_window(app: AppHandle) {
+    // Overlay safety timer / Esc helpers: ignore stale calls after the session
+    // already ended so a late invoke cannot tear down a newer Alt+S capture.
+    if !is_capture_active(&app) {
+        return;
+    }
     hide_capture_overlay(&app);
 }
 
@@ -662,47 +759,43 @@ pub fn show_capture_window(app: AppHandle) -> Result<(), String> {
         .set_ignore_cursor_events(false)
         .map_err(|e| e.to_string())?;
     overlay.show().map_err(|e| e.to_string())?;
-    overlay.set_always_on_top(true).map_err(|e| e.to_string())?;
-    overlay.set_focus().map_err(|e| e.to_string())?;
+    // Focus can fail when another always-on-top webview is fighting for the
+    // foreground; the overlay must still become visible and interactive.
+    let _ = overlay.set_always_on_top(true);
+    let _ = overlay.set_focus();
+    #[cfg(windows)]
+    if let Ok(hwnd) = overlay.hwnd() {
+        crate::win32::raise_window_topmost_no_activate(hwnd.0 as isize);
+    }
     #[cfg(target_os = "macos")]
     crate::macos::activate_capture_window(&overlay);
     if let Some(state) = app.try_state::<CaptureState>() {
         state.set_overlay_ready(true);
+        let generation = state.generation();
+        // One warm WebView2 per capture generation — repeated show() from the
+        // watchdog must not spawn extras (WebView2 shared process can drop pins).
+        if state.claim_prewarm(generation) {
+            let app_for_warm = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(120));
+                crate::pin::prewarm_capture_pin(&app_for_warm);
+            });
+        }
     }
-    // Build the pin webview while the user is selecting, so Alt+D does not have
-    // to create a window while the overlay is focused.
-    let app_for_warm = app.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(120));
-        crate::pin::prewarm_capture_pin(&app_for_warm);
-    });
     Ok(())
 }
 
 #[tauri::command]
 pub fn capture_cancel(app: AppHandle, state: tauri::State<'_, CaptureState>) {
+    // Restore pins for this session, then bump so a late pin handoff cannot
+    // recreate UI after Esc.
+    let ending_generation = state.generation();
     let session = state.take();
-    hide_capture_overlay(&app);
+    hide_capture_overlay_for(&app, ending_generation, true);
+    state.next_generation();
     if let Some(session) = session {
         restore_chrome(&app, &session);
     }
-}
-
-fn crop_from_capture(
-    state: &tauri::State<'_, CaptureState>,
-    selection: SelectionRect,
-    viewport_width: f64,
-    viewport_height: f64,
-) -> Result<RgbaImage, String> {
-    let (image, _, _) = state
-        .snapshot()
-        .ok_or_else(|| "No active capture".to_string())?;
-    let guard = image.wait()?;
-    let result = guard
-        .as_ref()
-        .ok_or_else(|| "Screen capture is not ready".to_string())?;
-    let captured = result.as_ref().map_err(|e| e.clone())?;
-    crop_selection(&captured.image, selection, viewport_width, viewport_height)
 }
 
 #[tauri::command]
@@ -713,14 +806,41 @@ pub async fn capture_copy(
     viewport_width: f64,
     viewport_height: f64,
 ) -> Result<(), String> {
-    let cropped = crop_from_capture(&state, selection, viewport_width, viewport_height)?;
-    let png = encode_png(&cropped)?;
+    let Some((image, _, _)) = state.snapshot() else {
+        return Err("No active capture".into());
+    };
+    let cropped = tauri::async_runtime::spawn_blocking(move || {
+        let guard = image.wait()?;
+        let result = guard
+            .as_ref()
+            .ok_or_else(|| "Screen capture is not ready".to_string())?;
+        let captured = result.as_ref().map_err(|e| e.clone())?;
+        crop_selection(&captured.image, selection, viewport_width, viewport_height)
+    })
+    .await
+    .map_err(|e| format!("Capture copy task failed: {e}"))??;
+    let png = tauri::async_runtime::spawn_blocking(move || encode_png(&cropped))
+        .await
+        .map_err(|e| format!("Capture encode task failed: {e}"))??;
     clipboard::copy_png_bytes(&png)?;
 
     if let Some(session) = state.take() {
         restore_chrome(&app, &session);
     }
     Ok(())
+}
+
+/// If the pin webview never reports in, release the frozen overlay from a
+/// backend thread. Frontend `invoke('hide_capture_window')` can sit behind a
+/// blocked `capture_pin` IPC and never run.
+fn schedule_pin_overlay_release(app: AppHandle, generation: u64) {
+    std::thread::Builder::new()
+        .name("markeron-pin-release".into())
+        .spawn(move || {
+            std::thread::sleep(Duration::from_millis(4000));
+            finish_pin_capture(&app, generation);
+        })
+        .ok();
 }
 
 #[tauri::command]
@@ -734,7 +854,10 @@ pub async fn capture_pin(
     let (image, window_origin, window_scale) = state
         .snapshot()
         .ok_or_else(|| "No active capture".to_string())?;
-    let (cropped, screen_x, screen_y) = {
+    let generation = state.generation();
+    // Condvar wait must not block the async IPC worker: the overlay's safety
+    // hide and Esc cancel are themselves invokes on the same webview.
+    let (cropped, screen_x, screen_y) = tauri::async_runtime::spawn_blocking(move || {
         let guard = image.wait()?;
         let result = guard
             .as_ref()
@@ -742,13 +865,27 @@ pub async fn capture_pin(
         let captured = result.as_ref().map_err(|e| e.clone())?;
         let cropped = crop_selection(&captured.image, selection, viewport_width, viewport_height)?;
         let (screen_x, screen_y) = pin_screen_origin(window_origin, window_scale, selection);
-        (cropped, screen_x, screen_y)
-    };
+        Ok::<_, String>((cropped, screen_x, screen_y))
+    })
+    .await
+    .map_err(|e| format!("Capture pin task failed: {e}"))??;
+
+    if !state.is_active() || state.generation() != generation {
+        return Err("Capture was cancelled".into());
+    }
 
     let background = pin_background_color(&cropped);
-    let generation = state.generation();
-    if !crate::pin::pin_into_warm(&app, &cropped, screen_x, screen_y, background, generation)? {
-        crate::pin::create_pin(
+    schedule_pin_overlay_release(app.clone(), generation);
+    let pin_label = match crate::pin::pin_into_warm(
+        &app,
+        &cropped,
+        screen_x,
+        screen_y,
+        background,
+        generation,
+    )? {
+        Some(label) => label,
+        None => crate::pin::create_pin(
             &app,
             crate::pin::PinRequest {
                 image: cropped,
@@ -757,8 +894,9 @@ pub async fn capture_pin(
                 background,
                 generation,
             },
-        )?;
-    }
+        )?,
+    };
+    crate::pin::schedule_ensure_pin_visible(app.clone(), pin_label, generation);
 
     if let Some(session) = state.take() {
         restore_chrome(&app, &session);

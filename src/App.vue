@@ -30,10 +30,25 @@ const mode = ref<AppMode>(resolveAppMode())
 const SettingsView = shallowRef<Component | null>(null)
 const captureActive = ref(false)
 const unlisteners: Array<() => void> = []
+let captureSyncTimer: ReturnType<typeof setInterval> | null = null
 
 if (mode.value === 'settings') {
   document.documentElement.classList.add('settings')
   document.documentElement.dataset.theme = 'dark'
+}
+
+function setCaptureActive(active: boolean) {
+  if (captureActive.value === active) return
+  captureActive.value = active
+}
+
+/** Prefer live backend state when Tauri event callbacks were dropped by HMR. */
+async function syncCaptureActiveFromBackend() {
+  try {
+    setCaptureActive(await invoke<boolean>('capture_is_active'))
+  } catch {
+    /* host not ready */
+  }
 }
 
 function afterAnimationFrame() {
@@ -62,21 +77,27 @@ async function revealSettingsWindow() {
 
 onMounted(async () => {
   if (mode.value === 'overlay') {
-    unlisteners.push(
-      await listen('capture-started', () => {
-        captureActive.value = true
-      }),
-      await listen('capture-ended', () => {
-        captureActive.value = false
-      }),
-    )
+    // DOM event does not depend on Tauri's callback map — the Rust watchdog
+    // dispatches it when `listen('capture-started')` never fires after HMR.
+    const onDomCaptureStarted = () => setCaptureActive(true)
+    window.addEventListener('markeron-capture-started', onDomCaptureStarted)
+    unlisteners.push(() => window.removeEventListener('markeron-capture-started', onDomCaptureStarted))
+
+    try {
+      unlisteners.push(
+        await listen('capture-started', () => setCaptureActive(true)),
+        await listen('capture-ended', () => setCaptureActive(false)),
+      )
+    } catch (error) {
+      console.error('Failed to arm capture listeners:', error)
+    }
     // The overlay webview can still be loading when the very first shortcut
     // fires; recover the state instead of showing DrawingOverlay over capture.
-    try {
-      captureActive.value = await invoke<boolean>('capture_is_active')
-    } catch {
-      /* older host or no capture state */
-    }
+    await syncCaptureActiveFromBackend()
+    // Keep UI in sync if event callbacks die after Vite HMR / webview recycle.
+    captureSyncTimer = setInterval(() => {
+      void syncCaptureActiveFromBackend()
+    }, 500)
   }
 
   if (mode.value === 'settings') {
@@ -106,6 +127,10 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  if (captureSyncTimer) {
+    clearInterval(captureSyncTimer)
+    captureSyncTimer = null
+  }
   unlisteners.forEach((unlisten) => unlisten())
   unlisteners.length = 0
 })

@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use image::RgbaImage;
 use serde::Serialize;
@@ -37,6 +38,18 @@ struct PinInner {
     images: Mutex<HashMap<String, Arc<PinImage>>>,
     /// Hidden pin webview created when a capture starts.
     warm: Mutex<Option<WarmPin>>,
+    /// Visible pin labels tucked away for the active capture so they cannot
+    /// sit above the selection overlay and steal clicks (or look like Alt+S
+    /// "did nothing" when the freeze layer is underneath them).
+    ///
+    /// Tied to a capture `generation` so a late `restore` from an older session
+    /// cannot steal or re-show pins that a newer capture already suppressed.
+    suppressed_for_capture: Mutex<Option<SuppressedPins>>,
+}
+
+struct SuppressedPins {
+    generation: u64,
+    labels: Vec<String>,
 }
 
 /// Pinned-image windows are independent of capture; closing a capture never
@@ -127,6 +140,170 @@ impl PinManager {
             }
         }
     }
+
+    fn all_image_labels(&self) -> Vec<String> {
+        self.inner
+            .images
+            .lock()
+            .ok()
+            .map(|images| images.keys().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    fn take_suppressed_for_generation(&self, generation: u64) -> Vec<String> {
+        let Ok(mut slot) = self.inner.suppressed_for_capture.lock() else {
+            return Vec::new();
+        };
+        match slot.as_ref() {
+            Some(current) if current.generation == generation => {
+                slot.take().map(|s| s.labels).unwrap_or_default()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Take whatever suppress list is pending, regardless of generation.
+    ///
+    /// Used when a new capture starts so an interrupted session's hidden pins
+    /// are carried forward instead of being orphaned forever.
+    fn take_any_suppressed(&self) -> Vec<String> {
+        self.inner
+            .suppressed_for_capture
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take().map(|s| s.labels))
+            .unwrap_or_default()
+    }
+
+    fn replace_suppressed(&self, generation: u64, labels: Vec<String>) {
+        if let Ok(mut slot) = self.inner.suppressed_for_capture.lock() {
+            *slot = Some(SuppressedPins { generation, labels });
+        }
+    }
+
+    /// Merge labels into the suppress slot for `generation`, creating it if needed.
+    fn merge_suppressed(&self, generation: u64, labels: Vec<String>) {
+        if labels.is_empty() {
+            return;
+        }
+        let Ok(mut slot) = self.inner.suppressed_for_capture.lock() else {
+            return;
+        };
+        match slot.as_mut() {
+            Some(current) if current.generation == generation => {
+                for label in labels {
+                    if !current.labels.iter().any(|existing| existing == &label) {
+                        current.labels.push(label);
+                    }
+                }
+            }
+            Some(current) if current.generation > generation => {
+                // Newer capture owns the slot; fold into that list instead.
+                for label in labels {
+                    if !current.labels.iter().any(|existing| existing == &label) {
+                        current.labels.push(label);
+                    }
+                }
+            }
+            _ => {
+                *slot = Some(SuppressedPins { generation, labels });
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn suppressed_snapshot(&self) -> Option<(u64, Vec<String>)> {
+        self.inner
+            .suppressed_for_capture
+            .lock()
+            .ok()?
+            .as_ref()
+            .map(|s| (s.generation, s.labels.clone()))
+    }
+}
+
+/// Hide pin windows for the duration of a capture selection session.
+///
+/// Includes already-hidden pins (still decoding, or left suppressed by an
+/// interrupted capture). Skipping non-visible windows used to permanently lose
+/// pins when Alt+S restarted a session before `show()` finished.
+pub fn suppress_pins_for_capture(app: &AppHandle, generation: u64) {
+    let manager = app.state::<PinManager>();
+    let warm = manager.warm_label();
+    // Carry forward anything still tucked away from a previous generation so a
+    // restore→suppress race (or a mid-pin Alt+S) cannot drop labels forever.
+    let mut suppressed = manager.take_any_suppressed();
+    let mut labels: std::collections::HashSet<String> = app
+        .webview_windows()
+        .into_keys()
+        .filter(|label| label.starts_with("pin-"))
+        .collect();
+    for label in manager.all_image_labels() {
+        labels.insert(label);
+    }
+    for label in labels {
+        if warm.as_ref() == Some(&label) {
+            continue;
+        }
+        let Some(window) = app.get_webview_window(&label) else {
+            continue;
+        };
+        let _ = window.hide();
+        if !suppressed.iter().any(|existing| existing == &label) {
+            suppressed.push(label);
+        }
+    }
+    manager.replace_suppressed(generation, suppressed);
+}
+
+/// Re-show pins that were hidden when the capture started.
+///
+/// `generation` must be the capture session that performed the matching
+/// `suppress_pins_for_capture`. A newer session's list is left untouched.
+pub fn restore_pins_after_capture(app: &AppHandle, generation: u64) {
+    let manager = app.state::<PinManager>();
+    let labels = manager.take_suppressed_for_generation(generation);
+    if labels.is_empty() {
+        return;
+    }
+    // A newer Alt+S may have started between take and show; never raise pins
+    // above an active selection surface.
+    if let Some(active_gen) = crate::capture::active_generation(app) {
+        manager.merge_suppressed(active_gen, labels);
+        return;
+    }
+    let mut pending = labels.into_iter();
+    while let Some(label) = pending.next() {
+        if let Some(active_gen) = crate::capture::active_generation(app) {
+            let mut rest = vec![label];
+            rest.extend(pending);
+            manager.merge_suppressed(active_gen, rest);
+            return;
+        }
+        let Some(window) = app.get_webview_window(&label) else {
+            continue;
+        };
+        let _ = window.show();
+        let _ = window.set_always_on_top(true);
+        #[cfg(windows)]
+        if let Ok(hwnd) = window.hwnd() {
+            crate::win32::raise_window_topmost_no_activate(hwnd.0 as isize);
+        }
+    }
+}
+
+/// Keep a pin tucked away when it would otherwise show above a live capture UI
+/// (slow image decode racing with a later Alt+S).
+pub fn defer_pin_show_if_capture_active(app: &AppHandle, label: &str) -> bool {
+    let Some(generation) = crate::capture::active_generation(app) else {
+        return false;
+    };
+    if let Some(window) = app.get_webview_window(label) {
+        let _ = window.hide();
+    }
+    app.state::<PinManager>()
+        .merge_suppressed(generation, vec![label.to_string()]);
+    true
 }
 
 #[derive(Serialize)]
@@ -265,25 +442,32 @@ pub fn create_pin(app: &AppHandle, request: PinRequest) -> Result<String, String
     Ok(label)
 }
 
-pub const WARM_LABEL: &str = "pin-warm";
-
 /// Create a hidden pin webview when a capture starts, so Alt+D only has to load
 /// the image instead of creating a window while the overlay is focused.
+///
+/// Each capture gets a fresh window label (`pin-1`, `pin-2`, …). A fixed
+/// `pin-warm` label is wrong: after the first Alt+D that window becomes a real
+/// pin, and the next capture would see it still present and skip prewarm —
+/// forcing a cold `create_pin` that leaves the overlay stuck on "processing".
 pub fn prewarm_capture_pin(app: &AppHandle) {
     if !crate::capture::is_capture_active(app) {
         return;
     }
-    if app.get_webview_window(WARM_LABEL).is_some() {
+    let manager = app.state::<PinManager>();
+    // An unused warm slot is already building / ready for this capture.
+    if manager.warm_label().is_some() {
         return;
     }
-    let manager = app.state::<PinManager>();
-    if !manager.begin_warm(WARM_LABEL) {
+    let label = manager.next_label();
+    if !manager.begin_warm(&label) {
         return;
     }
 
     let window = WebviewWindowBuilder::new(
         app,
-        WARM_LABEL,
+        &label,
+        // Hash stays `#pin/warm` so the Vue shell enters handoff mode; the
+        // Tauri window label is the unique `pin-N` id above.
         WebviewUrl::App("index.html#pin/warm".into()),
     )
     .title("MarkerOn Pin")
@@ -302,7 +486,7 @@ pub fn prewarm_capture_pin(app: &AppHandle) {
         Ok(window) => window,
         Err(err) => {
             tracing::warn!("Failed to prewarm pin window: {err}");
-            manager.clear_warm(WARM_LABEL);
+            manager.clear_warm(&label);
             return;
         }
     };
@@ -315,18 +499,19 @@ pub fn prewarm_capture_pin(app: &AppHandle) {
     crate::macos::exclude_window_ns_from_capture(&window);
 
     let manager_for_event = app.state::<PinManager>().inner().clone();
+    let label_for_event = label.clone();
     window.on_window_event(move |event| {
         if matches!(event, tauri::WindowEvent::Destroyed) {
-            manager_for_event.clear_warm(WARM_LABEL);
-            if let Some(image) = manager_for_event.get(WARM_LABEL) {
+            manager_for_event.clear_warm(&label_for_event);
+            if let Some(image) = manager_for_event.get(&label_for_event) {
                 let _ = std::fs::remove_file(&image.bmp_path);
-                manager_for_event.remove(WARM_LABEL);
+                manager_for_event.remove(&label_for_event);
             }
         }
     });
 
     // The capture may have ended while the webview was being created.
-    if !manager.is_warm(WARM_LABEL) {
+    if !manager.is_warm(&label) {
         let _ = window.destroy();
     }
 }
@@ -337,14 +522,22 @@ pub fn destroy_unused_warm(app: &AppHandle) {
     let Some(label) = manager.warm_label() else {
         return;
     };
+    // A pin that already received its image must not be destroyed with the warm
+    // slot — that is a live pin mid-handoff.
+    if manager.get(&label).is_some() {
+        manager.clear_warm(&label);
+        return;
+    }
     if let Some(window) = app.get_webview_window(&label) {
         let _ = window.destroy();
     }
     manager.clear_warm(&label);
 }
 
-/// Hand the pin image to the prewarmed window. Returns `false` when no ready
-/// warm window exists, so the caller falls back to a cold pin.
+/// Hand the pin image to the prewarmed window.
+///
+/// Returns `Ok(Some(label))` on success, `Ok(None)` when the caller should fall
+/// back to a cold `create_pin`.
 pub fn pin_into_warm(
     app: &AppHandle,
     image: &RgbaImage,
@@ -352,13 +545,13 @@ pub fn pin_into_warm(
     screen_y: i32,
     background: Color,
     generation: u64,
-) -> Result<bool, String> {
+) -> Result<Option<String>, String> {
     let manager = app.state::<PinManager>();
     let Some(label) = manager.take_ready_warm() else {
-        return Ok(false);
+        return Ok(None);
     };
     let Some(window) = app.get_webview_window(&label) else {
-        return Ok(false);
+        return Ok(None);
     };
     let width = image.width();
     let height = image.height();
@@ -415,24 +608,59 @@ pub fn pin_into_warm(
         manager.remove(&label);
         let _ = std::fs::remove_file(&bmp_path);
         let _ = window.destroy();
-        return Ok(false);
+        return Ok(None);
     }
 
-    if let Err(err) = app.emit_to(&label, "pin-image", payload) {
-        tracing::warn!("Warm pin handoff failed: {err}");
-        manager.remove(&label);
-        let _ = std::fs::remove_file(&bmp_path);
-        let _ = window.destroy();
-        return Ok(false);
+    if let Err(err) = app.emit_to(&label, "pin-image", payload.clone()) {
+        // Do not destroy the webview: recreating WebView2 under Alt+S pressure
+        // has been observed to wipe every pin window. Poke the page instead and
+        // let schedule_ensure_pin_visible finish the show.
+        tracing::warn!("Warm pin handoff emit failed ({err}); keeping window for backend show");
+        let _ = window.eval(
+            "window.dispatchEvent(new CustomEvent('markeron-pin-retry'))",
+        );
     }
-    Ok(true)
+    Ok(Some(label))
+}
+
+/// If the pin webview never shows itself (dead IPC listeners / slow decode),
+/// finish the capture session and raise the window from a backend thread.
+pub fn schedule_ensure_pin_visible(app: AppHandle, label: String, generation: u64) {
+    std::thread::Builder::new()
+        .name("markeron-pin-show".into())
+        .spawn(move || {
+            for delay_ms in [250_u64, 800, 2000] {
+                std::thread::sleep(Duration::from_millis(delay_ms));
+                let Some(window) = app.get_webview_window(&label) else {
+                    return;
+                };
+                if window.is_visible().unwrap_or(false) {
+                    return;
+                }
+                tracing::warn!(
+                    "pin {label} still hidden after {delay_ms}ms; forcing show (gen={generation})"
+                );
+                crate::capture::finish_pin_capture(&app, generation);
+                if defer_pin_show_if_capture_active(&app, &label) {
+                    continue;
+                }
+                let _ = window.show();
+                let _ = window.set_always_on_top(true);
+                #[cfg(windows)]
+                if let Ok(hwnd) = window.hwnd() {
+                    crate::win32::raise_window_topmost_no_activate(hwnd.0 as isize);
+                }
+                return;
+            }
+        })
+        .ok();
 }
 
 #[tauri::command]
 pub fn pin_warm_ready(app: AppHandle, window: WebviewWindow) {
-    if window.label() == WARM_LABEL {
-        app.state::<PinManager>().mark_warm_ready(WARM_LABEL);
-    }
+    // Warm route (`#pin/warm`) calls this after listen() is armed; the label is
+    // whatever unique `pin-N` prewarm allocated for this capture.
+    app.state::<PinManager>().mark_warm_ready(window.label());
 }
 
 fn pin_bmp_path(label: &str) -> Result<std::path::PathBuf, String> {
@@ -610,18 +838,25 @@ fn clamp_pin_position(
 /// Called by the pin webview after its `<img>` has loaded.
 #[tauri::command]
 pub fn show_pin_window(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
-    let label = window.label();
+    let label = window.label().to_string();
     if !label.starts_with("pin-") {
         return Err("Not a pin window".into());
     }
-    let Some(image) = app.state::<PinManager>().get(label) else {
-        crate::capture::abort_capture_for_pin(&app);
+    let Some(image) = app.state::<PinManager>().get(&label) else {
+        // Generation 0: clipboard pins never open a capture; a missing capture
+        // pin image is stale enough that ending "whatever is active" is worse
+        // than leaving a stuck overlay for the watchdog.
         return Err("Pinned image is missing".into());
     };
     // Hide the frozen overlay first. The pin window is already loaded and only
     // one message behind, so there is no visible gap; doing it first guarantees
     // the overlay cannot stay stuck in "processing" if showing the pin stalls.
     crate::capture::finish_pin_capture(&app, image.generation);
+    // A later Alt+S may already own the screen; keep this pin suppressed until
+    // that capture ends instead of covering the selection UI.
+    if defer_pin_show_if_capture_active(&app, &label) {
+        return Ok(());
+    }
     // The window was created hidden so the webview never paints its default
     // white background on screen. It is shown only after the image has decoded.
     // `always_on_top` is already set on the builder; re-applying it here only
@@ -688,7 +923,79 @@ pub fn pin_close(app: AppHandle, window: WebviewWindow) {
 
 #[cfg(test)]
 mod tests {
-    use super::{clamp_pin_position, write_pin_bmp};
+    use super::{clamp_pin_position, write_pin_bmp, PinManager};
+
+    #[test]
+    fn warm_slot_can_be_rearmed_with_a_fresh_label_after_take() {
+        // Second capture must be able to begin_warm again after the first pin
+        // consumed the slot — otherwise Alt+D falls back to cold create_pin.
+        let manager = PinManager::default();
+        let first = manager.next_label();
+        assert!(manager.begin_warm(&first));
+        manager.mark_warm_ready(&first);
+        assert_eq!(manager.take_ready_warm().as_deref(), Some(first.as_str()));
+        assert!(manager.warm_label().is_none());
+
+        let second = manager.next_label();
+        assert_ne!(first, second);
+        assert!(manager.begin_warm(&second));
+        assert_eq!(manager.warm_label().as_deref(), Some(second.as_str()));
+    }
+
+    #[test]
+    fn begin_warm_rejects_a_second_slot_while_one_is_pending() {
+        let manager = PinManager::default();
+        assert!(manager.begin_warm("pin-1"));
+        assert!(!manager.begin_warm("pin-2"));
+    }
+
+    #[test]
+    fn suppressed_pin_labels_are_generation_scoped() {
+        let manager = PinManager::default();
+        manager.replace_suppressed(1, vec!["pin-1".into(), "pin-2".into()]);
+        assert!(manager.take_suppressed_for_generation(2).is_empty());
+        assert_eq!(
+            manager.suppressed_snapshot(),
+            Some((1, vec!["pin-1".into(), "pin-2".into()]))
+        );
+        assert_eq!(
+            manager.take_suppressed_for_generation(1),
+            vec!["pin-1".to_string(), "pin-2".to_string()]
+        );
+        assert!(manager.suppressed_snapshot().is_none());
+    }
+
+    #[test]
+    fn older_restore_merges_into_newer_suppress_slot() {
+        let manager = PinManager::default();
+        manager.replace_suppressed(2, vec!["pin-2".into()]);
+        manager.merge_suppressed(1, vec!["pin-1".into()]);
+        assert_eq!(
+            manager.suppressed_snapshot(),
+            Some((2, vec!["pin-2".into(), "pin-1".into()]))
+        );
+    }
+
+    #[test]
+    fn take_any_suppressed_carries_labels_across_generations() {
+        let manager = PinManager::default();
+        manager.replace_suppressed(3, vec!["pin-1".into(), "pin-2".into()]);
+        assert_eq!(
+            manager.take_any_suppressed(),
+            vec!["pin-1".to_string(), "pin-2".to_string()]
+        );
+        assert!(manager.suppressed_snapshot().is_none());
+        // A newer capture can re-home the carried labels under its generation.
+        manager.replace_suppressed(4, vec!["pin-1".into(), "pin-2".into(), "pin-3".into()]);
+        assert_eq!(
+            manager.take_suppressed_for_generation(4),
+            vec![
+                "pin-1".to_string(),
+                "pin-2".to_string(),
+                "pin-3".to_string()
+            ]
+        );
+    }
 
     #[test]
     fn pin_bmp_round_trips_through_the_image_decoder() {

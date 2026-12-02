@@ -151,6 +151,14 @@ pub fn register_shortcuts(app: &AppHandle) {
             app.global_shortcut()
                 .on_shortcut(shortcut, move |_app, _shortcut, event| {
                     if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                        let state = app_handle.state::<AppState>();
+                        log_backend_event(
+                            &state,
+                            "action",
+                            "screenshot requested",
+                            Some(serde_json::json!({ "reason": "global-shortcut" })),
+                            "info",
+                        );
                         if let Err(err) = crate::capture::start_capture(&app_handle) {
                             warn!("Screenshot shortcut failed: {}", err);
                         }

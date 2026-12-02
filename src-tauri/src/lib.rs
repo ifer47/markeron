@@ -29,7 +29,7 @@ use std::sync::Mutex;
 use tauri::{
     menu::{MenuBuilder, MenuItemBuilder},
     tray::{TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder,
+    AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder,
 };
 use tracing::{info, warn};
 
@@ -122,6 +122,20 @@ fn install_main_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> 
         .show_menu_on_left_click(false)
         .build(app)?;
     Ok(())
+}
+
+/// Hide the tray icon before the process goes away. Abrupt console stops (and
+/// Windows shell caching) otherwise leave a ghost MarkerOn icon until hover.
+fn remove_main_tray(app: &AppHandle) {
+    if let Some(tray) = app.tray_by_id("main") {
+        let _ = tray.set_visible(false);
+    }
+}
+
+fn shutdown_from_console(app: &AppHandle) {
+    crate::monitor::release_drawing_cursor_clip();
+    remove_main_tray(app);
+    app.exit(0);
 }
 
 fn open_settings(app: &AppHandle) {
@@ -384,10 +398,27 @@ pub fn run() {
 
             let ctrlc_handle = handle.clone();
             ctrlc::set_handler(move || {
-                crate::monitor::release_drawing_cursor_clip();
-                ctrlc_handle.exit(0);
+                shutdown_from_console(&ctrlc_handle);
+                // Git Bash / tauri may tear down the console before the event
+                // loop drains; force-exit so we never leave a tray orphan.
+                std::thread::spawn(|| {
+                    std::thread::sleep(std::time::Duration::from_millis(750));
+                    std::process::exit(0);
+                });
             })
             .ok();
+
+            #[cfg(target_os = "windows")]
+            {
+                let host_handle = handle.clone();
+                win32::watch_cargo_host_then(move || {
+                    shutdown_from_console(&host_handle);
+                    std::thread::spawn(|| {
+                        std::thread::sleep(std::time::Duration::from_millis(750));
+                        std::process::exit(0);
+                    });
+                });
+            }
 
             Ok(())
         })
@@ -438,6 +469,12 @@ pub fn run() {
             }
             _ => {}
         })
-        .run(tauri::generate_context!())
-        .expect("error while running MarkerOn");
+        .build(tauri::generate_context!())
+        .expect("error while building MarkerOn")
+        .run(|app_handle, event| {
+            if matches!(event, RunEvent::ExitRequested { .. } | RunEvent::Exit) {
+                remove_main_tray(app_handle);
+                crate::monitor::release_drawing_cursor_clip();
+            }
+        });
 }

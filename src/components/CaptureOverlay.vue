@@ -262,13 +262,15 @@ async function runAction(action: 'copy' | 'pin') {
     if (action === 'copy') {
       await invoke('capture_copy', payload)
       await invoke('hide_capture_window')
+      busy.value = false
     } else {
       // The pin webview normally releases this overlay after its image loads.
-      // Start the safety timer before invoking so a stalled pin command can
-      // never leave the overlay stuck in "processing".
+      // A backend watchdog also releases it; this timer is a last-resort UI
+      // unlock if IPC is still responsive. Esc remains available while busy.
       if (pinReleaseTimer) clearTimeout(pinReleaseTimer)
       pinReleaseTimer = setTimeout(() => {
         pinReleaseTimer = null
+        busy.value = false
         void invoke('hide_capture_window').catch(() => {})
       }, 5000)
       // The pin webview hides this overlay only after its image has decoded,
@@ -287,7 +289,13 @@ async function runAction(action: 'copy' | 'pin') {
 }
 
 async function cancelCapture() {
-  if (busy.value) return
+  // Pin/copy can block the overlay IPC while "processing"; always allow Esc to
+  // dismiss, even if the in-flight command has not returned yet.
+  if (pinReleaseTimer) {
+    clearTimeout(pinReleaseTimer)
+    pinReleaseTimer = null
+  }
+  busy.value = false
   await invoke('capture_cancel').catch(() => {})
 }
 
@@ -313,10 +321,12 @@ function onKeyDown(event: KeyboardEvent) {
 }
 
 let unlistenCapture: (() => void) | null = null
+let unlistenDomCapture: (() => void) | null = null
 let unlistenPreview: (() => void) | null = null
 let unlistenPinRequest: (() => void) | null = null
 let pinReleaseTimer: ReturnType<typeof setTimeout> | null = null
-let loadingFrame = false
+/** Bumped on each start/unmount so a stalled show_capture_window cannot block later captures. */
+let captureUiEpoch = 0
 
 function showPreview(path: string) {
   if (!path) return
@@ -333,8 +343,7 @@ async function syncPreview() {
 }
 
 async function startCaptureUi() {
-  if (loadingFrame) return
-  loadingFrame = true
+  const epoch = ++captureUiEpoch
   ready.value = false
   // The window may have been resized while hidden for this monitor.
   updateViewport()
@@ -353,11 +362,14 @@ async function startCaptureUi() {
   defaultRect.value = null
   try {
     const rect = await invoke<Rect | null>('get_capture_default_rect')
+    if (epoch !== captureUiEpoch) return
     defaultRect.value = rect && rect.width >= 2 && rect.height >= 2 ? rect : null
   } catch {
+    if (epoch !== captureUiEpoch) return
     defaultRect.value = null
   }
   await nextTick()
+  if (epoch !== captureUiEpoch) return
   // Show the live screen under the monitor's work-area selection immediately;
   // the raw monitor bitmap is captured in the background for output.
   updateViewport()
@@ -366,15 +378,16 @@ async function startCaptureUi() {
   ready.value = true
   try {
     await invoke('show_capture_window')
-    void syncPreview()
+    if (epoch === captureUiEpoch) {
+      void syncPreview()
+    }
   } catch (err) {
     console.error('Failed to show capture overlay:', err)
-  } finally {
-    updateViewport()
-    if (initialFullScreen.value) {
-      selection.value = defaultSelectionRect()
-    }
-    loadingFrame = false
+  }
+  if (epoch !== captureUiEpoch) return
+  updateViewport()
+  if (initialFullScreen.value) {
+    selection.value = defaultSelectionRect()
   }
 }
 
@@ -385,6 +398,14 @@ async function init() {
   unlistenCapture = await listen('capture-started', () => {
     void startCaptureUi()
   })
+  // Same DOM path the Rust watchdog uses when Tauri listen callbacks die after HMR.
+  const onDomCaptureStarted = () => {
+    void startCaptureUi()
+  }
+  window.addEventListener('markeron-capture-started', onDomCaptureStarted)
+  unlistenDomCapture = () => {
+    window.removeEventListener('markeron-capture-started', onDomCaptureStarted)
+  }
   unlistenPreview = await listen<string>('capture-preview-ready', (event) => {
     showPreview(event.payload)
   })
@@ -404,8 +425,11 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  captureUiEpoch += 1
   window.removeEventListener('resize', updateViewport)
   window.removeEventListener('keydown', onKeyDown)
+  unlistenDomCapture?.()
+  unlistenDomCapture = null
   unlistenCapture?.()
   unlistenCapture = null
   unlistenPreview?.()

@@ -688,6 +688,11 @@ fn register_preserved_escape(app: &AppHandle) {
         }
         // The plugin holds its shortcut-map lock while invoking this handler, so only
         // spawn/branch from here; `sync_preserved_escape` never touches that lock inline.
+        let capture = handle.state::<crate::capture::CaptureState>();
+        if capture.is_active() {
+            crate::capture::cancel_capture(&handle, &capture);
+            return;
+        }
         let state = handle.state::<AppState>();
         // A stale binding can fire just as settings takes focus; let settings keep its own
         // Esc and reconcile the binding instead of collapsing the ink underneath it.

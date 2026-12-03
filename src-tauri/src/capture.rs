@@ -8,6 +8,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::clipboard;
+use crate::overlay::OverlayMode;
 
 pub(crate) const OVERLAY_LABEL: &str = "overlay";
 const MIN_SELECTION_PX: u32 = 2;
@@ -58,12 +59,6 @@ impl Drop for CaptureActiveGuard<'_> {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default)]
-struct PendingChrome {
-    restore_settings: bool,
-    restore_toolbar: bool,
-}
-
 /// Filled by a background thread so the overlay can appear before the full
 /// monitor bitmap is ready.
 struct CaptureResult {
@@ -80,11 +75,16 @@ struct CaptureImage {
     pin_in_flight: AtomicBool,
 }
 
-struct PinClaim<'a>(&'a AtomicBool);
+struct PinClaim<'a> {
+    flag: &'a AtomicBool,
+    presented: bool,
+}
 
 impl Drop for PinClaim<'_> {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
+        if !self.presented {
+            self.flag.store(false, Ordering::Release);
+        }
     }
 }
 
@@ -101,7 +101,10 @@ impl CaptureImage {
         self.pin_in_flight
             .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
             .ok()
-            .map(|_| PinClaim(&self.pin_in_flight))
+            .map(|_| PinClaim {
+                flag: &self.pin_in_flight,
+                presented: false,
+            })
     }
 
     fn publish(&self, result: Result<CaptureResult, String>) {
@@ -150,6 +153,8 @@ impl CaptureImage {
 }
 
 struct CaptureSession {
+    generation: u64,
+    resume_overlay: Option<ResumeOverlay>,
     image: Arc<CaptureImage>,
     /// Physical top-left of the overlay window (Tauri `outer_position`).
     window_origin: (i32, i32),
@@ -190,8 +195,6 @@ pub struct CaptureState {
     /// Generation for which a warm pin webview was already scheduled. Stops the
     /// UI watchdog from spawning multiple WebView2 instances per Alt+S.
     prewarm_generation: Arc<AtomicU64>,
-    /// Chrome to restore after pin/copy finishes (not while the overlay is up).
-    pending_chrome: Arc<Mutex<Option<PendingChrome>>>,
     /// Frontend-exported drawing layer to composite onto the desktop freeze.
     /// BitBlt/xcap cannot reliably capture WebView2 ink, so we bake it in software.
     ink_overlay: Arc<(Mutex<Option<PendingInk>>, Condvar)>,
@@ -214,8 +217,12 @@ impl CaptureState {
         self.inner.lock().ok()?.as_ref().map(f)
     }
 
-    fn take(&self) -> Option<CaptureSession> {
-        self.inner.lock().ok()?.take()
+    fn take_for_finish(&self, generation: u64) -> Option<CaptureSession> {
+        let mut slot = self.inner.lock().ok()?;
+        if slot.as_ref()?.generation != generation {
+            return None;
+        }
+        slot.take()
     }
 
     fn snapshot(&self) -> Option<(Arc<CaptureImage>, (i32, i32), f64)> {
@@ -263,33 +270,6 @@ impl CaptureState {
                 return true;
             }
         }
-    }
-
-    fn defer_chrome_from(&self, session: &CaptureSession) {
-        if !session.settings_was_visible && !session.toolbar_was_visible {
-            return;
-        }
-        let Ok(mut slot) = self.pending_chrome.lock() else {
-            return;
-        };
-        let existing = slot.take().unwrap_or_default();
-        *slot = Some(PendingChrome {
-            restore_settings: existing.restore_settings || session.settings_was_visible,
-            restore_toolbar: existing.restore_toolbar || session.toolbar_was_visible,
-        });
-    }
-
-    fn take_pending_chrome(&self) -> Option<PendingChrome> {
-        self.pending_chrome.lock().ok()?.take()
-    }
-
-    /// Fold an interrupted pin/copy chrome restore into the next session flags.
-    fn merge_pending_chrome(&self, settings: bool, toolbar: bool) -> (bool, bool) {
-        let pending = self.take_pending_chrome().unwrap_or_default();
-        (
-            settings || pending.restore_settings,
-            toolbar || pending.restore_toolbar,
-        )
     }
 
     fn matches_generation(&self, generation: u64) -> bool {
@@ -482,16 +462,10 @@ fn overlay_css_size(rect: MonitorRect, window_scale: f64) -> (f64, f64) {
     }
 }
 
-/// True when the overlay is showing annotation ink that Alt+S should bake into
-/// the freeze frame (drawing / penetration / preserved).
-fn overlay_has_captureable_ink(app: &AppHandle) -> bool {
-    let app_state = app.state::<crate::config::AppState>();
-    matches!(
-        crate::overlay::current_mode(&app_state),
-        crate::overlay::OverlayMode::Drawing
-            | crate::overlay::OverlayMode::Penetration
-            | crate::overlay::OverlayMode::Preserved
-    )
+/// Native drawing window state borrowed until the capture ends.
+struct ResumeOverlay {
+    mode: OverlayMode,
+    bounds: Option<(tauri::PhysicalPosition<i32>, tauri::PhysicalSize<u32>)>,
 }
 
 fn set_overlay_excluded_from_capture(overlay: &tauri::WebviewWindow, exclude: bool) {
@@ -544,14 +518,13 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
         .get_webview_window("toolbar")
         .and_then(|w| w.is_visible().ok())
         .unwrap_or(false);
-    let (settings_was_visible, toolbar_was_visible) =
-        state.merge_pending_chrome(settings_was_visible, toolbar_was_visible);
 
     // When ink is on screen, keep the drawing overlay visually painted (no flash)
     // but exclude it from BitBlt/xcap — WebView2 ink is composited from a PNG the
     // frontend exports. Without ink, tuck the overlay away like a clean desktop
     // capture.
-    let include_ink = overlay_has_captureable_ink(app);
+    let mode = crate::overlay::current_mode(&app.state::<crate::config::AppState>());
+    let include_ink = mode != OverlayMode::Hidden;
     state.clear_ink_overlay();
     if !include_ink {
         if let Some(overlay) = app.get_webview_window(OVERLAY_LABEL) {
@@ -591,6 +564,10 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
     let overlay = app
         .get_webview_window(OVERLAY_LABEL)
         .ok_or_else(|| "Overlay window is missing".to_string())?;
+    let resume_overlay = include_ink.then(|| ResumeOverlay {
+        mode,
+        bounds: overlay.outer_position().ok().zip(overlay.inner_size().ok()),
+    });
     apply_overlay_rect(&overlay, rect)?;
     crate::overlay::reassert_overlay_transparency(app);
     let window_scale = overlay
@@ -614,6 +591,8 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
 
     let image = Arc::new(CaptureImage::new());
     state.set(CaptureSession {
+        generation,
+        resume_overlay,
         image: image.clone(),
         window_origin: (origin.x, origin.y),
         window_scale,
@@ -760,8 +739,9 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
             }
         });
     if let Err(err) = spawn {
-        state.take();
-        hide_capture_overlay(app);
+        chrome_guard.restore_settings = false;
+        chrome_guard.restore_toolbar = false;
+        finish_capture(app, generation, false);
         return Err(format!("Failed to start capture thread: {err}"));
     }
 
@@ -1162,82 +1142,58 @@ fn pin_screen_origin(
 ///
 /// The generation guard keeps a slow pin from closing a newer capture session.
 pub fn finish_pin_capture(app: &AppHandle, generation: u64) {
-    let Some(state) = app.try_state::<CaptureState>() else {
+    finish_capture(app, generation, false);
+}
+
+fn finish_capture(app: &AppHandle, ending_generation: u64, cancelled: bool) {
+    let state = app.state::<CaptureState>();
+    let Some(session) = state.take_for_finish(ending_generation) else {
         return;
     };
-    if !state.is_active() || state.generation() != generation {
-        return;
+    if cancelled {
+        state.next_generation();
     }
-    hide_capture_overlay(app);
-}
-
-fn hide_capture_overlay(app: &AppHandle) {
-    end_capture_ui(app, true);
-}
-
-fn end_capture_ui(app: &AppHandle, restore_pins: bool) {
-    let ending_generation = app
-        .try_state::<CaptureState>()
-        .map(|state| state.generation())
-        .unwrap_or(0);
-    hide_capture_overlay_for(app, ending_generation, restore_pins);
-}
-
-fn hide_capture_overlay_for(app: &AppHandle, ending_generation: u64, restore_pins: bool) {
+    let resume = session.resume_overlay.as_ref();
     crate::pin::destroy_unused_warm(app);
     if let Some(overlay) = app.get_webview_window(OVERLAY_LABEL) {
-        let _ = overlay.set_ignore_cursor_events(true);
-        let _ = overlay.hide();
-        #[cfg(target_os = "windows")]
-        if let Ok(hwnd) = overlay.hwnd() {
-            let _ = crate::win32::set_window_exclude_from_capture(hwnd.0 as isize, false);
-        }
-        #[cfg(target_os = "macos")]
-        crate::macos::include_window_ns_in_capture(&overlay);
-    }
-    let pending_chrome = app.try_state::<CaptureState>().and_then(|state| {
-        state.set_active(false);
-        // Bring back toolbar and settings that a pin or copy had deferred.
-        if restore_pins {
-            state.take_pending_chrome()
+        if let Some(resume) = resume {
+            // The drawing component is still mounted. Never cycle through
+            // Hidden/activate_drawing: that can clear ink, undo and tool state.
+            if let Some((position, size)) = resume.bounds {
+                let _ = overlay.set_position(position);
+                let _ = overlay.set_size(size);
+            }
+            let drawing = resume.mode == OverlayMode::Drawing;
+            if drawing {
+                crate::overlay::suppress_penetration_for(
+                    &app.state::<crate::config::AppState>(),
+                    600,
+                );
+                let _ = overlay.set_focus();
+            }
+            let _ = overlay.set_ignore_cursor_events(!drawing);
+            crate::overlay::notify_overlay_geometry_changed(app);
         } else {
-            None
+            let _ = overlay.set_ignore_cursor_events(true);
+            let _ = overlay.hide();
         }
-    });
-    // Bake-ink sessions leave Drawing mode on purpose while the freeze is up; once
-    // the overlay is hidden, clear that phantom session or Ctrl+Shift+D's first
-    // press only "exits" drawing and looks like a no-op.
-    if let Some(app_state) = app.try_state::<crate::config::AppState>() {
-        crate::overlay::sync_hidden_after_capture(app, &app_state);
+        set_overlay_excluded_from_capture(&overlay, false);
+    }
+    // Desktop captures must not leave a phantom drawing session.
+    if resume.is_none() {
+        if let Some(app_state) = app.try_state::<crate::config::AppState>() {
+            crate::overlay::sync_hidden_after_capture(app, &app_state);
+        }
     }
     let _ = app.emit_to(OVERLAY_LABEL, "capture-ended", ());
-    if restore_pins {
-        crate::pin::restore_pins_after_capture(app, ending_generation);
-    }
-    if let Some(chrome) = pending_chrome {
-        flush_pending_chrome(app, chrome);
-    }
-}
-
-fn flush_pending_chrome(app: &AppHandle, chrome: PendingChrome) {
-    if chrome.restore_settings {
-        if let Some(settings) = app.get_webview_window("settings") {
-            let _ = settings.show();
-        }
-    }
-    if chrome.restore_toolbar {
-        crate::set_toolbar_window_visible(app, true);
-    }
+    restore_chrome(app, &session);
+    state.set_active(false);
+    crate::pin::restore_pins_after_capture(app, ending_generation);
 }
 
 #[tauri::command]
-pub fn hide_capture_window(app: AppHandle) {
-    // Overlay safety timer / Esc helpers: ignore stale calls after the session
-    // already ended so a late invoke cannot tear down a newer Alt+S capture.
-    if !is_capture_active(&app) {
-        return;
-    }
-    hide_capture_overlay(&app);
+pub fn hide_capture_window(app: AppHandle, generation: u64) {
+    finish_capture(&app, generation, false);
 }
 
 fn restore_chrome(app: &AppHandle, session: &CaptureSession) {
@@ -1462,14 +1418,11 @@ fn reveal_capture_window(app: &AppHandle, generation: u64) -> Result<(), String>
 
 /// Dismiss the open capture session: hide the overlay, restore pins and chrome,
 /// and bump the generation so a late pin or show cannot revive it.
-fn cancel_capture(app: &AppHandle, state: &CaptureState) {
-    let ending_generation = state.generation();
-    let session = state.take();
-    hide_capture_overlay_for(app, ending_generation, true);
-    state.next_generation();
-    if let Some(session) = session {
-        restore_chrome(app, &session);
+pub(crate) fn cancel_capture(app: &AppHandle, state: &CaptureState) {
+    if !state.is_active() {
+        return;
     }
+    finish_capture(app, state.generation(), true);
 }
 
 #[tauri::command]
@@ -1481,6 +1434,7 @@ pub fn capture_cancel(app: AppHandle, state: tauri::State<'_, CaptureState>) {
 pub async fn capture_copy(
     app: AppHandle,
     state: tauri::State<'_, CaptureState>,
+    generation: u64,
     selection: SelectionRect,
     viewport_width: f64,
     viewport_height: f64,
@@ -1501,15 +1455,11 @@ pub async fn capture_copy(
     let png = tauri::async_runtime::spawn_blocking(move || encode_png(&cropped))
         .await
         .map_err(|e| format!("Capture encode task failed: {e}"))??;
-    clipboard::copy_png_bytes(&png)?;
-
-    let ending_generation = state.generation();
-    if let Some(session) = state.take() {
-        state.defer_chrome_from(&session);
+    if !state.matches_generation(generation) {
+        return Err("Capture was cancelled".into());
     }
-    // End the session here so a failed follow-up hide_capture_window cannot leave
-    // pins suppressed and the overlay stuck active.
-    hide_capture_overlay_for(&app, ending_generation, true);
+    clipboard::copy_png_bytes(&png)?;
+    finish_capture(&app, generation, false);
     Ok(())
 }
 
@@ -1538,7 +1488,7 @@ pub async fn capture_pin(
     let (image, window_origin, window_scale) = state
         .snapshot()
         .ok_or_else(|| "No active capture".to_string())?;
-    let Some(_claim) = image.claim_pin() else {
+    let Some(mut claim) = image.claim_pin() else {
         return Ok(());
     };
     // Revalidate after acquiring the claim: another request may have already
@@ -1582,9 +1532,8 @@ pub async fn capture_pin(
         return Err("Capture was cancelled".into());
     }
 
-    schedule_pin_overlay_release(app.clone(), generation);
     let pin_label = crate::pin::present_staged_pin(&app, staged)?;
-    if !state.is_active() || state.generation() != generation {
+    if state.generation() != generation {
         // Esc won the race after the pin window was created — drop it.
         if let Some(window) = app.get_webview_window(&pin_label) {
             crate::pin::pin_close(app.clone(), window);
@@ -1592,13 +1541,9 @@ pub async fn capture_pin(
         return Err("Capture was cancelled".into());
     }
 
+    claim.presented = true;
+    schedule_pin_overlay_release(app.clone(), generation);
     crate::pin::schedule_ensure_pin_visible(app.clone(), pin_label, generation);
-
-    // Defer toolbar/settings restore until the overlay actually ends so chrome
-    // cannot cover the frozen "processing" surface.
-    if let Some(session) = state.take() {
-        state.defer_chrome_from(&session);
-    }
     Ok(())
 }
 
@@ -1690,7 +1635,51 @@ mod tests {
         let first = frame.claim_pin().unwrap();
         assert!(frame.claim_pin().is_none());
         drop(first);
-        assert!(frame.claim_pin().is_some());
+        let mut retry = frame.claim_pin().unwrap();
+        retry.presented = true;
+        drop(retry);
+        assert!(frame.claim_pin().is_none());
+    }
+
+    #[test]
+    fn only_the_matching_completion_can_consume_the_original_overlay() {
+        let state = CaptureState::default();
+        for mode in [
+            OverlayMode::Hidden,
+            OverlayMode::Drawing,
+            OverlayMode::Penetration,
+            OverlayMode::Preserved,
+        ] {
+            let generation = state.next_generation();
+            state.set(CaptureSession {
+                generation,
+                resume_overlay: (mode != OverlayMode::Hidden)
+                    .then_some(ResumeOverlay { mode, bounds: None }),
+                image: Arc::new(CaptureImage::new()),
+                window_origin: (0, 0),
+                window_scale: 1.0,
+                settings_was_visible: false,
+                toolbar_was_visible: true,
+                default_selection: SelectionRect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 100.0,
+                    height: 100.0,
+                },
+                bake_ink: mode != OverlayMode::Hidden,
+            });
+            assert!(state.take_for_finish(generation - 1).is_none());
+            let session = state.take_for_finish(generation).unwrap();
+            assert_eq!(
+                session
+                    .resume_overlay
+                    .map(|s| s.mode)
+                    .unwrap_or(OverlayMode::Hidden),
+                mode
+            );
+            assert!(session.toolbar_was_visible);
+            assert!(state.take_for_finish(generation).is_none());
+        }
     }
 
     #[test]

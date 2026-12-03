@@ -122,8 +122,8 @@ async function showPinWindow() {
     await invoke('show_pin_window')
   } catch (err) {
     console.error('Failed to show pin window:', err)
-    // Never leave the frozen capture overlay stuck when the pin cannot show.
-    await invoke('hide_capture_window').catch(() => {})
+    // The generation-scoped backend watchdog releases this capture. A pin
+    // window may outlive it and must never dismiss a newer selection.
   }
 }
 

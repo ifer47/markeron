@@ -13,6 +13,8 @@ let releaseDefaultRect: (rect: Rect | null) => void
 let hoverAtCursor: Rect | null = null
 let hoverRect: Rect | null = null
 const pinCalls = vi.fn()
+const cancelCalls = vi.fn()
+const copyCalls = vi.fn()
 let originalSetPointerCapture: typeof HTMLElement.prototype.setPointerCapture | undefined
 let originalReleasePointerCapture: typeof HTMLElement.prototype.releasePointerCapture | undefined
 let originalRequestAnimationFrame: typeof requestAnimationFrame | undefined
@@ -50,12 +52,16 @@ beforeEach(() => {
   hoverAtCursor = null
   hoverRect = null
   pinCalls.mockClear()
+  cancelCalls.mockClear()
+  copyCalls.mockClear()
   const pending = new Promise<Rect | null>((resolve) => {
     releaseDefaultRect = resolve
   })
   mockIPC(
     (command, args) => {
       if (command === 'capture_pin') return pinCalls(args)
+      if (command === 'capture_cancel') return cancelCalls()
+      if (command === 'capture_copy') return copyCalls(args)
       if (command === 'get_capture_generation') return 1
       if (command === 'get_capture_default_rect') return pending
       if (command === 'capture_hover_rect_at_cursor') return hoverAtCursor
@@ -160,6 +166,42 @@ describe('capture hover selection', () => {
     expect(box?.style.width).toBe('500px')
     expect(host.querySelector('.capture-handle')).toBeNull()
   })
+})
+
+it('consumes cancel before the underlying drawing session can handle Escape', async () => {
+  const drawingKeyDown = vi.fn()
+  window.addEventListener('keydown', drawingKeyDown)
+  try {
+    app = createApp(CaptureOverlay)
+    app.mount(host)
+    await flush()
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
+    await flush()
+    expect(cancelCalls).toHaveBeenCalledOnce()
+    expect(drawingKeyDown).not.toHaveBeenCalled()
+  } finally {
+    window.removeEventListener('keydown', drawingKeyDown)
+  }
+})
+
+it('copies in the current capture without forwarding Ctrl+C to the underlying drawing', async () => {
+  const drawingKeyDown = vi.fn()
+  window.addEventListener('keydown', drawingKeyDown)
+  try {
+    app = createApp(CaptureOverlay)
+    app.mount(host)
+    await flush()
+    releaseDefaultRect({ x: 10, y: 20, width: 120, height: 80 })
+    await flush()
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, cancelable: true }))
+    await flush()
+    expect(copyCalls).toHaveBeenCalledWith(
+      expect.objectContaining({ generation: 1, selection: { x: 10, y: 20, width: 120, height: 80 } }),
+    )
+    expect(drawingKeyDown).not.toHaveBeenCalled()
+  } finally {
+    window.removeEventListener('keydown', drawingKeyDown)
+  }
 })
 
 describe('pin shortcut', () => {

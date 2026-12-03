@@ -382,13 +382,13 @@ async function runAction(action: 'copy' | 'pin') {
   await nextTick()
   try {
     const payload = {
+      generation: captureUiGeneration,
       selection: selection.value,
       viewportWidth: viewportWidth.value,
       viewportHeight: viewportHeight.value,
     }
     if (action === 'copy') {
       await invoke('capture_copy', payload)
-      await invoke('hide_capture_window')
       busy.value = false
     } else {
       // The pin webview normally releases this overlay after its image loads.
@@ -398,11 +398,11 @@ async function runAction(action: 'copy' | 'pin') {
       pinReleaseTimer = setTimeout(() => {
         pinReleaseTimer = null
         busy.value = false
-        void invoke('hide_capture_window').catch(() => {})
+        void invoke('hide_capture_window', { generation: payload.generation }).catch(() => {})
       }, 5000)
       // The pin webview hides this overlay only after its image has decoded,
       // so the pinned image appears without a white flash or empty gap.
-      await invoke('capture_pin', { ...payload, generation: captureUiGeneration })
+      await invoke('capture_pin', payload)
     }
   } catch (err) {
     console.error('Screenshot action failed:', err)
@@ -441,6 +441,9 @@ async function cancelCapture() {
 function onKeyDown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     event.preventDefault()
+    // The drawing surface stays mounted underneath capture. It must not
+    // interpret the same Esc as an instruction to exit drawing too.
+    event.stopImmediatePropagation()
     void cancelCapture()
     return
   }
@@ -449,6 +452,7 @@ function onKeyDown(event: KeyboardEvent) {
   if (event.key === 'Enter' || (mod && event.key.toLowerCase() === 'c')) {
     if (!hasSelection.value) return
     event.preventDefault()
+    event.stopImmediatePropagation()
     void runAction('copy')
     return
   }
@@ -693,7 +697,7 @@ function requestPinFromShortcut() {
 async function init() {
   updateViewport()
   window.addEventListener('resize', updateViewport)
-  window.addEventListener('keydown', onKeyDown)
+  window.addEventListener('keydown', onKeyDown, true)
   const stopCapture = await listen<{ generation: number } | number>('capture-started', (event) => {
     const payload = event.payload
     const generation = typeof payload === 'number' ? payload : payload?.generation
@@ -754,7 +758,7 @@ onUnmounted(() => {
   ready.value = false
   captureUiEpoch += 1
   window.removeEventListener('resize', updateViewport)
-  window.removeEventListener('keydown', onKeyDown)
+  window.removeEventListener('keydown', onKeyDown, true)
   cleanups.splice(0).forEach((stop) => stop())
   if (hoverTimer) {
     clearTimeout(hoverTimer)

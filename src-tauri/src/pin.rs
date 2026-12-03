@@ -224,22 +224,18 @@ impl PinManager {
             return;
         };
         match slot.as_mut() {
-            Some(current) if current.generation == generation => {
+            // Never replace a pending list. Cancelling a capture bumps the
+            // generation slightly after restoring; a pin that appears in that
+            // window must join the list still being restored, or it would
+            // orphan the older pins in click-through mode forever.
+            Some(current) => {
                 for label in labels {
                     if !current.labels.iter().any(|existing| existing == &label) {
                         current.labels.push(label);
                     }
                 }
             }
-            Some(current) if current.generation > generation => {
-                // Newer capture owns the slot; fold into that list instead.
-                for label in labels {
-                    if !current.labels.iter().any(|existing| existing == &label) {
-                        current.labels.push(label);
-                    }
-                }
-            }
-            _ => {
+            None => {
                 *slot = Some(SuppressedPins { generation, labels });
             }
         }
@@ -408,7 +404,7 @@ pub struct PinPayload {
     /// Tauri window label (`pin-N`). Warm handoff uses this to seal the window
     /// so a later Alt+D cannot overwrite an earlier pin's image.
     label: String,
-    /// Absolute path of the BMP the frontend loads through the `marketon:` scheme.
+    /// Absolute path of the BMP the frontend loads through the `markeron:` scheme.
     path: String,
     width: u32,
     height: u32,
@@ -888,7 +884,7 @@ fn pin_image_path(label: &str) -> Result<std::path::PathBuf, String> {
 
 /// Write the pin image for the webview (and as the copy/save source).
 ///
-/// Fast PNG — WebView2 paints this reliably; BMP via `marketon:` has regressed
+/// Fast PNG — WebView2 paints this reliably; BMP via `markeron:` has regressed
 /// to a broken-image icon across multiple encoder variants on this branch.
 fn write_pin_bmp_owned(image: RgbaImage, label: &str) -> Result<String, String> {
     use image::codecs::png::{CompressionType, FilterType, PngEncoder};
@@ -1092,7 +1088,7 @@ pub fn get_pin_image(app: AppHandle, window: WebviewWindow) -> Result<PinPayload
     })
 }
 
-/// PNG data URL for the pin `<img>`. Bypasses `marketon:` — custom-protocol BMP
+/// PNG data URL for the pin `<img>`. Bypasses `markeron:` — custom-protocol BMP
 /// loads have repeatedly shown the broken-image icon in pin webviews.
 #[tauri::command]
 pub fn get_pin_data_url(app: AppHandle, window: WebviewWindow) -> Result<String, String> {
@@ -1213,6 +1209,23 @@ mod tests {
         assert_eq!(
             manager.suppressed_snapshot(),
             Some((2, vec!["pin-2".into(), "pin-1".into()]))
+        );
+    }
+
+    #[test]
+    fn a_new_pin_joins_the_pending_restore_list_instead_of_orphaning_it() {
+        // Cancel-restore keeps the old generation until its list is consumed.
+        // A pin that appears during that window must not replace the list.
+        let manager = PinManager::default();
+        manager.replace_suppressed(1, vec!["pin-1".into()]);
+        manager.merge_suppressed(2, vec!["pin-2".into()]);
+        assert_eq!(
+            manager.suppressed_snapshot(),
+            Some((1, vec!["pin-1".into(), "pin-2".into()]))
+        );
+        assert_eq!(
+            manager.take_suppressed_for_generation(1),
+            vec!["pin-1".to_string(), "pin-2".to_string()]
         );
     }
 

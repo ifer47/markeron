@@ -15,17 +15,24 @@ const SETTINGS_BG_LIGHT: Color = Color(245, 245, 247, 255); // #f5f5f7
 /// `CGWindowListCopyWindowInfo` returns front-to-back. Layer 0 keeps normal app
 /// windows and skips the menu bar, Dock, panels and status items; MarkerOn's own
 /// windows (overlay, toolbar, pins) are skipped by PID.
-pub fn window_rect_under_point(x: f64, y: f64, exclude_pid: i32) -> Option<(f64, f64, f64, f64)> {
+/// Snapshot the visible normal windows in front-to-back order.
+///
+/// The freeze frame is taken once; later hit tests must use the windows that
+/// were on screen at that moment. Windows that move or close after the freeze
+/// must not change the selection while the crop still comes from the old frame.
+pub fn window_rects_topmost_first(exclude_pid: i32) -> Vec<(f64, f64, f64, f64)> {
     use objc2_core_foundation::{CFDictionary, CFNumber, CFString, CFType, CGRect};
     use objc2_core_graphics::{
         kCGNullWindowID, kCGWindowAlpha, kCGWindowBounds, kCGWindowLayer, kCGWindowOwnerPID,
         CGRectMakeWithDictionaryRepresentation, CGWindowListCopyWindowInfo, CGWindowListOption,
     };
 
-    let windows = CGWindowListCopyWindowInfo(
+    let Some(windows) = CGWindowListCopyWindowInfo(
         CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements,
         kCGNullWindowID,
-    )?;
+    ) else {
+        return Vec::new();
+    };
     // Embedded `extern` statics require unsafe access to read.
     let (owner_pid_key, layer_key, alpha_key, bounds_key) = unsafe {
         (
@@ -35,6 +42,7 @@ pub fn window_rect_under_point(x: f64, y: f64, exclude_pid: i32) -> Option<(f64,
             kCGWindowBounds,
         )
     };
+    let mut rects = Vec::new();
     for index in 0..windows.count() {
         let dict_ptr =
             unsafe { windows.value_at_index(index) } as *const CFDictionary<CFString, CFType>;
@@ -75,18 +83,13 @@ pub fn window_rect_under_point(x: f64, y: f64, exclude_pid: i32) -> Option<(f64,
         if unsafe { CGRectMakeWithDictionaryRepresentation(Some(&bounds), &mut rect) } {
             let width = rect.size.width;
             let height = rect.size.height;
-            if width >= 2.0
-                && height >= 2.0
-                && x >= rect.origin.x
-                && x < rect.origin.x + width
-                && y >= rect.origin.y
-                && y < rect.origin.y + height
-            {
-                return Some((rect.origin.x, rect.origin.y, width, height));
+            if width < 2.0 || height < 2.0 {
+                continue;
             }
+            rects.push((rect.origin.x, rect.origin.y, width, height));
         }
     }
-    None
+    rects
 }
 
 /// `NSWindowAbove` — place the receiver above the other window / as an ordered child.
@@ -104,6 +107,7 @@ type Sel = *const c_void;
 
 extern "C" {
     fn sel_registerName(name: *const std::ffi::c_char) -> Sel;
+    fn objc_getClass(name: *const std::ffi::c_char) -> *mut c_void;
     fn objc_msgSend();
     fn pthread_main_np() -> i32;
 }
@@ -147,6 +151,60 @@ unsafe fn msg_send_bool_arg(receiver: *mut c_void, sel: Sel, value: bool) {
 
 fn is_main_thread() -> bool {
     unsafe { pthread_main_np() != 0 }
+}
+
+/// Process id of the app that owned the screen before MarkerOn's overlay took
+/// focus, or `None` when MarkerOn itself was frontmost.
+pub fn frontmost_app_pid() -> Option<i32> {
+    unsafe {
+        let class = objc_getClass(c"NSWorkspace".as_ptr());
+        if class.is_null() {
+            return None;
+        }
+        let workspace = msg_send_ptr(class, sel_registerName(c"sharedWorkspace".as_ptr()));
+        if workspace.is_null() {
+            return None;
+        }
+        let app = msg_send_ptr(
+            workspace,
+            sel_registerName(c"frontmostApplication".as_ptr()),
+        );
+        if app.is_null() {
+            return None;
+        }
+        let pid_sel = sel_registerName(c"processIdentifier".as_ptr());
+        let pid_of: unsafe extern "C" fn(*mut c_void, Sel) -> i32 =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        let pid = pid_of(app, pid_sel);
+        (pid > 0 && pid != std::process::id() as i32).then_some(pid)
+    }
+}
+
+/// Bring an app back to the foreground after a cancelled click-through capture.
+pub fn activate_app(pid: i32) {
+    if pid <= 0 || pid == std::process::id() as i32 {
+        return;
+    }
+    run_on_appkit_main(move || unsafe {
+        let class = objc_getClass(c"NSRunningApplication".as_ptr());
+        if class.is_null() {
+            return;
+        }
+        let lookup: unsafe extern "C" fn(*const c_void, Sel, i32) -> *mut c_void =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        let app = lookup(
+            class,
+            sel_registerName(c"runningApplicationWithProcessIdentifier:".as_ptr()),
+            pid,
+        );
+        if app.is_null() {
+            return;
+        }
+        let activate: unsafe extern "C" fn(*mut c_void, Sel, usize) -> i8 =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        // NSApplicationActivateIgnoringOtherApps
+        let _ = activate(app, sel_registerName(c"activateWithOptions:".as_ptr()), 2);
+    });
 }
 
 fn run_on_appkit_main(f: impl FnOnce() + Send + 'static) {

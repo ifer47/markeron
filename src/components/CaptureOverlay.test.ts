@@ -12,6 +12,9 @@ let host: HTMLDivElement
 let releaseDefaultRect: (rect: Rect | null) => void
 let hoverAtCursor: Rect | null = null
 let hoverRect: Rect | null = null
+/** null simulates a failed snapshot fetch so hover falls back to live IPC. */
+let windowRects: Rect[] | null = null
+let pinShortcut = 'Alt+D'
 const pinCalls = vi.fn()
 const cancelCalls = vi.fn()
 const copyCalls = vi.fn()
@@ -51,6 +54,8 @@ beforeEach(() => {
   releaseDefaultRect = () => {}
   hoverAtCursor = null
   hoverRect = null
+  windowRects = null
+  pinShortcut = 'Alt+D'
   pinCalls.mockClear()
   cancelCalls.mockClear()
   copyCalls.mockClear()
@@ -66,11 +71,21 @@ beforeEach(() => {
       if (command === 'get_capture_default_rect') return pending
       if (command === 'capture_hover_rect_at_cursor') return hoverAtCursor
       if (command === 'capture_hover_rect') return hoverRect
+      if (command === 'get_capture_window_rects') {
+        if (windowRects === null) throw new Error('snapshot unavailable')
+        return windowRects
+      }
+      if (command === 'get_config') return { shortcuts: { pinFromClipboard: pinShortcut } }
       if (command === 'get_capture_preview') return null
       return null
     },
     { shouldMockEvents: true },
   )
+  const internals = (window as unknown as { __TAURI_INTERNALS__?: Record<string, unknown> }).__TAURI_INTERNALS__
+  if (internals) {
+    internals.convertFileSrc = (path: string, protocol = 'asset') =>
+      `${protocol}://localhost/${encodeURIComponent(path)}`
+  }
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 })
   Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 })
   originalSetPointerCapture = HTMLElement.prototype.setPointerCapture
@@ -145,6 +160,60 @@ describe('capture hover selection', () => {
     expect(box()?.style.width).toBe('200px')
   })
 
+  it('locks the frozen window actually under the press, not a stale hover', async () => {
+    windowRects = [
+      { x: 0, y: 0, width: 400, height: 300 },
+      { x: 600, y: 400, width: 300, height: 250 },
+    ]
+    app = createApp(CaptureOverlay)
+    app.mount(host)
+    await flush()
+    releaseDefaultRect({ x: 0, y: 0, width: 1280, height: 760 })
+    await flush()
+
+    const box = () => host.querySelector('.capture-selection') as HTMLElement | null
+    // Rest over window A and let the (throttled) hover apply.
+    await pointer('pointermove', 150, 150)
+    await waitForHover()
+    expect(box()?.style.left).toBe('0px')
+    expect(box()?.style.width).toBe('400px')
+
+    // Move onto B and press before the next hover interval can run. The press
+    // itself must re-hit B, or Enter would copy A.
+    await pointer('pointerdown', 700, 500)
+    await pointer('pointerup', 700, 500)
+    expect(box()?.style.left).toBe('600px')
+    expect(box()?.style.width).toBe('300px')
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }))
+    await flush()
+    expect(copyCalls).toHaveBeenCalledWith(
+      expect.objectContaining({ selection: { x: 600, y: 400, width: 300, height: 250 } }),
+    )
+  })
+
+  it('keeps using the frozen rect after the window closes', async () => {
+    windowRects = [{ x: 100, y: 100, width: 400, height: 300 }]
+    app = createApp(CaptureOverlay)
+    app.mount(host)
+    await flush()
+    releaseDefaultRect({ x: 0, y: 0, width: 1280, height: 760 })
+    await flush()
+
+    // Move off the window: a live lookup would now miss and expand to the work
+    // area. The frozen snapshot must keep the work-area fallback stable only
+    // where no frozen window exists, while the window itself still hits.
+    await pointer('pointermove', 200, 200)
+    await waitForHover()
+    const box = host.querySelector('.capture-selection') as HTMLElement | null
+    expect(box?.style.left).toBe('100px')
+    expect(box?.style.width).toBe('400px')
+
+    await pointer('pointermove', 900, 700)
+    await waitForHover()
+    expect(box?.style.width).toBe('1280px')
+  })
+
   it('right-click returns a locked selection to the hover preview', async () => {
     app = createApp(CaptureOverlay)
     app.mount(host)
@@ -205,7 +274,65 @@ it('copies in the current capture without forwarding Ctrl+C to the underlying dr
   }
 })
 
+describe('freeze preview delivery', () => {
+  it('ignores a preview that belongs to a previous capture generation', async () => {
+    app = createApp(CaptureOverlay)
+    app.mount(host)
+    await flush()
+    releaseDefaultRect({ x: 0, y: 0, width: 1280, height: 760 })
+    await flush()
+
+    await emit('capture-preview-ready', {
+      path: 'capture-preview-1.png',
+      generation: 0,
+    })
+    await flush()
+    expect(host.querySelector('.capture-frame')).toBeNull()
+
+    await emit('capture-preview-ready', {
+      path: 'capture-preview-1.png',
+      generation: 1,
+    })
+    await flush()
+    expect(host.querySelector('.capture-frame')).not.toBeNull()
+  })
+
+  it('does not re-arm the freeze image when the same path is delivered twice', async () => {
+    app = createApp(CaptureOverlay)
+    app.mount(host)
+    await flush()
+    releaseDefaultRect({ x: 0, y: 0, width: 1280, height: 760 })
+    await flush()
+
+    const payload = { path: 'capture-preview-2.png', generation: 1 }
+    await emit('capture-preview-ready', payload)
+    await flush()
+    const first = host.querySelector('.capture-frame') as HTMLImageElement | null
+    expect(first).not.toBeNull()
+    const token = first?.dataset.previewToken
+
+    await emit('capture-preview-ready', payload)
+    await flush()
+    const second = host.querySelector('.capture-frame') as HTMLImageElement | null
+    expect(second).toBe(first)
+    expect(second?.dataset.previewToken).toBe(token)
+  })
+})
+
 describe('pin shortcut', () => {
+  it('shows the configured pin shortcut instead of a fixed Alt+D', async () => {
+    pinShortcut = 'Ctrl+Shift+P'
+    app = createApp(CaptureOverlay)
+    app.mount(host)
+    await flush()
+    releaseDefaultRect({ x: 0, y: 0, width: 1280, height: 800 })
+    await flush()
+
+    const labels = Array.from(host.querySelectorAll('.capture-tool kbd')).map((node) => node.textContent)
+    expect(labels).toContain('Ctrl+Shift+P')
+    expect(labels).not.toContain('Alt+D')
+  })
+
   it('pins only the dragged region once across delayed deliveries and ignores a previous session', async () => {
     app = createApp(CaptureOverlay)
     app.mount(host)

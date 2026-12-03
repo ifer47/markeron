@@ -130,8 +130,24 @@ struct CaptureSession {
     toolbar_was_visible: bool,
     /// Resting selection (monitor work area, in overlay CSS pixels).
     default_selection: SelectionRect,
+    /// Top-level windows that were on screen when the freeze began, front to
+    /// back, in overlay CSS pixels. Hit tests must use this snapshot: the crop
+    /// always comes from the frozen bitmap, so a window that moves or closes
+    /// afterwards must not change which region gets copied.
+    window_bounds: Vec<SelectionRect>,
+    /// Keyboard owner before the overlay took focus (click-through captures).
+    focus_target: Option<FocusTarget>,
     /// Freeze includes composited drawing ink — keep FE holdDrawing until preview paints.
     bake_ink: bool,
+}
+
+/// App/window to hand keyboard focus back to when a click-through capture ends.
+#[derive(Debug, Clone, Copy)]
+enum FocusTarget {
+    #[cfg(target_os = "windows")]
+    Window(isize),
+    #[cfg(target_os = "macos")]
+    App(i32),
 }
 
 /// Drawing pixels submitted by the overlay for the current capture generation.
@@ -301,6 +317,13 @@ pub struct CaptureStartedPayload {
     pub bake_ink: bool,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CapturePreviewPayload {
+    path: String,
+    generation: u64,
+}
+
 /// True while MarkerOn's overlay is acting as the capture surface.
 pub fn is_capture_active(app: &AppHandle) -> bool {
     app.try_state::<CaptureState>()
@@ -429,10 +452,63 @@ fn overlay_css_size(rect: MonitorRect, window_scale: f64) -> (f64, f64) {
     }
 }
 
+/// Snapshot top-level window bounds in overlay CSS pixels.
+///
+/// Taken when the freeze begins so hover/click hit testing matches the frozen
+/// bitmap even if a window moves or closes while the user is selecting.
+fn frozen_window_bounds(origin: (i32, i32), scale: f64) -> Vec<SelectionRect> {
+    let scale = scale.max(1.0);
+    #[cfg(target_os = "windows")]
+    {
+        crate::win32::window_rects_topmost_first(std::process::id())
+            .into_iter()
+            .map(|(x, y, width, height)| SelectionRect {
+                x: (x - origin.0) as f64 / scale,
+                y: (y - origin.1) as f64 / scale,
+                width: width as f64 / scale,
+                height: height as f64 / scale,
+            })
+            .collect()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let origin_x = origin.0 as f64 / scale;
+        let origin_y = origin.1 as f64 / scale;
+        crate::macos::window_rects_topmost_first(std::process::id() as i32)
+            .into_iter()
+            .map(|(x, y, width, height)| SelectionRect {
+                x: x - origin_x,
+                y: y - origin_y,
+                width,
+                height,
+            })
+            .collect()
+    }
+}
+
+fn capture_focus_target() -> Option<FocusTarget> {
+    #[cfg(target_os = "windows")]
+    {
+        crate::win32::foreground_window_excluding_own_process().map(FocusTarget::Window)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        crate::macos::frontmost_app_pid().map(FocusTarget::App)
+    }
+}
+
 /// Native drawing window state borrowed until the capture ends.
 struct ResumeOverlay {
     mode: OverlayMode,
-    bounds: Option<(tauri::PhysicalPosition<i32>, tauri::PhysicalSize<u32>)>,
+    bounds: Option<OverlayBounds>,
+}
+
+/// Bounds use the platform's natural coordinate space so moving a mixed-DPI
+/// window back does not round through the wrong scale factor.
+enum OverlayBounds {
+    Physical(tauri::PhysicalPosition<i32>, tauri::PhysicalSize<u32>),
+    #[cfg(target_os = "macos")]
+    Logical(tauri::LogicalPosition<f64>, tauri::LogicalSize<f64>),
 }
 
 fn set_overlay_excluded_from_capture(overlay: &tauri::WebviewWindow, exclude: bool) {
@@ -465,17 +541,29 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
         .ok_or_else(|| "Overlay window is missing".to_string())?;
     let mode = crate::overlay::current_mode(&app.state::<crate::config::AppState>());
     let include_ink = mode != OverlayMode::Hidden;
+    #[cfg(target_os = "macos")]
+    let resume_bounds_scale = overlay.scale_factor().unwrap_or(1.0).max(1.0);
     let resume_overlay = if include_ink {
+        let position = overlay.outer_position().map_err(|e| e.to_string())?;
+        let size = overlay.inner_size().map_err(|e| e.to_string())?;
+        #[cfg(target_os = "macos")]
+        let bounds = OverlayBounds::Logical(
+            position.to_logical(resume_bounds_scale),
+            size.to_logical(resume_bounds_scale),
+        );
+        #[cfg(not(target_os = "macos"))]
+        let bounds = OverlayBounds::Physical(position, size);
         Some(ResumeOverlay {
             mode,
-            bounds: Some((
-                overlay.outer_position().map_err(|e| e.to_string())?,
-                overlay.inner_size().map_err(|e| e.to_string())?,
-            )),
+            bounds: Some(bounds),
         })
     } else {
         None
     };
+    // Remember the keyboard owner before the capture overlay takes focus. Only
+    // relevant when we will return to click-through (penetration / preserved)
+    // or fully hide; drawing mode already owned focus.
+    let focus_target = capture_focus_target();
     state.clear();
 
     // Bump before suppress so pin hide/restore is keyed to this session and a
@@ -549,6 +637,7 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
                 app,
                 generation,
                 resume_overlay.as_ref(),
+                focus_target,
                 settings_was_visible,
                 toolbar_was_visible,
             );
@@ -569,6 +658,7 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
     );
 
     let image = Arc::new(CaptureImage::new());
+    let window_bounds = frozen_window_bounds((origin.x, origin.y), window_scale);
     state.set(CaptureSession {
         generation,
         resume_overlay,
@@ -578,6 +668,8 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
         settings_was_visible,
         toolbar_was_visible,
         default_selection,
+        window_bounds,
+        focus_target,
         bake_ink: include_ink,
     });
 
@@ -700,7 +792,10 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
                                     let _ = app_for_capture.emit_to(
                                         OVERLAY_LABEL,
                                         "capture-preview-ready",
-                                        path,
+                                        CapturePreviewPayload {
+                                            path,
+                                            generation: capture_generation,
+                                        },
                                     );
                                 }
                             }
@@ -1124,21 +1219,30 @@ fn finish_capture(app: &AppHandle, ending_generation: u64, cancelled: bool) {
         return;
     };
     if cancelled {
-        state.next_generation();
+        // Stop late pin/show work before restoring pins, but keep the generation
+        // stable until the restore list has been consumed. Bumping first let a
+        // new pin merge its label under the *next* generation, so the old pins
+        // were never clickable again.
+        state.set_active(false);
     }
     restore_capture_ui(
         app,
         ending_generation,
         session.resume_overlay.as_ref(),
+        session.focus_target,
         session.settings_was_visible,
         session.toolbar_was_visible,
     );
+    if cancelled {
+        state.next_generation();
+    }
 }
 
 fn restore_capture_ui(
     app: &AppHandle,
     ending_generation: u64,
     resume: Option<&ResumeOverlay>,
+    focus_target: Option<FocusTarget>,
     settings_was_visible: bool,
     toolbar_was_visible: bool,
 ) {
@@ -1147,9 +1251,18 @@ fn restore_capture_ui(
         if let Some(resume) = resume {
             // The drawing component is still mounted. Never cycle through
             // Hidden/activate_drawing: that can clear ink, undo and tool state.
-            if let Some((position, size)) = resume.bounds {
-                let _ = overlay.set_position(position);
-                let _ = overlay.set_size(size);
+            if let Some(bounds) = &resume.bounds {
+                match bounds {
+                    OverlayBounds::Physical(position, size) => {
+                        let _ = overlay.set_position(*position);
+                        let _ = overlay.set_size(*size);
+                    }
+                    #[cfg(target_os = "macos")]
+                    OverlayBounds::Logical(position, size) => {
+                        let _ = overlay.set_position(*position);
+                        let _ = overlay.set_size(*size);
+                    }
+                }
             }
             let drawing = resume.mode == OverlayMode::Drawing;
             let _ = overlay.set_ignore_cursor_events(!drawing);
@@ -1168,17 +1281,49 @@ fn restore_capture_ui(
     }
     let _ = app.emit_to(OVERLAY_LABEL, "capture-ended", ());
     restore_chrome(app, settings_was_visible, toolbar_was_visible);
-    // Restoring the toolbar may activate it. Hand keyboard ownership back to
-    // the drawing surface before re-stacking pins, unless settings owns focus.
-    if resume.is_some_and(|s| s.mode == OverlayMode::Drawing) && !settings_was_visible {
+    let returns_to_drawing = resume.is_some_and(|s| s.mode == OverlayMode::Drawing);
+    let returns_to_click_through =
+        resume.is_some_and(|s| matches!(s.mode, OverlayMode::Penetration | OverlayMode::Preserved));
+    if returns_to_drawing && !settings_was_visible {
+        // Restoring the toolbar may activate it. Hand keyboard ownership back to
+        // the drawing surface before re-stacking pins, unless settings owns focus.
         crate::overlay::suppress_penetration_for(&app.state::<crate::config::AppState>(), 600);
         if let Some(overlay) = app.get_webview_window(OVERLAY_LABEL) {
             let _ = overlay.set_focus();
         }
         crate::overlay::raise_toolbar_above_overlay(app);
+    } else if returns_to_click_through && !settings_was_visible {
+        // Penetration / preserved captures are click-through: the keyboard owner
+        // must go back to the app the user was working in, or typing after Esc
+        // goes nowhere. The next Esc then returns to drawing.
+        restore_external_focus(app, focus_target);
     }
     app.state::<CaptureState>().set_active(false);
     crate::pin::restore_pins_after_capture(app, ending_generation);
+}
+
+/// Hand keyboard focus back to the app that owned it before the overlay rose.
+fn restore_external_focus(app: &AppHandle, target: Option<FocusTarget>) {
+    let Some(target) = target else {
+        return;
+    };
+    #[cfg(target_os = "windows")]
+    {
+        let FocusTarget::Window(hwnd) = target;
+        let holders: Vec<isize> = [OVERLAY_LABEL, "toolbar"]
+            .iter()
+            .filter_map(|label| app.get_webview_window(label))
+            .filter_map(|window| window.hwnd().ok().map(|h| h.0 as isize))
+            .collect();
+        // Only take focus while our own window still has it; never steal from
+        // an app the user switched to while cancelling.
+        let _ = crate::win32::restore_foreground_window(hwnd, &holders);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let FocusTarget::App(pid) = target;
+        crate::macos::activate_app(pid);
+    }
 }
 
 #[tauri::command]
@@ -1211,6 +1356,19 @@ pub fn get_capture_generation(state: tauri::State<'_, CaptureState>) -> u64 {
 #[tauri::command]
 pub fn get_capture_default_rect(state: tauri::State<'_, CaptureState>) -> Option<SelectionRect> {
     state.with(|session| session.default_selection)
+}
+
+/// Frozen top-level window bounds (front to back) in overlay CSS pixels.
+///
+/// The frontend keeps this snapshot for local hover hit testing, so a click
+/// locks the window actually under the pointer instead of the last throttled
+/// hover result. It also keeps the selection stable when a window closes or
+/// moves after the freeze.
+#[tauri::command]
+pub fn get_capture_window_rects(
+    state: tauri::State<'_, CaptureState>,
+) -> Option<Vec<SelectionRect>> {
+    state.with(|session| session.window_bounds.clone())
 }
 
 /// Window under the pointer as the resting selection, in overlay CSS pixels.
@@ -1249,7 +1407,7 @@ fn hover_selection_at(session: &CaptureSession, css_x: f64, css_y: f64) -> Optio
     if session.bake_ink {
         return None;
     }
-    hover_rect_at_css(session.window_origin, session.window_scale, css_x, css_y)
+    frozen_rect_at(&session.window_bounds, css_x, css_y)
 }
 
 fn hover_selection_at_cursor(session: &CaptureSession) -> Option<SelectionRect> {
@@ -1268,49 +1426,13 @@ fn hover_selection_at_cursor(session: &CaptureSession) -> Option<SelectionRect> 
         screen_x as f64 - session.window_origin.0 as f64 / scale,
         screen_y as f64 - session.window_origin.1 as f64 / scale,
     );
-    hover_rect_at_css(session.window_origin, session.window_scale, css_x, css_y)
+    frozen_rect_at(&session.window_bounds, css_x, css_y)
 }
 
-#[cfg(target_os = "windows")]
-fn hover_rect_at_css(
-    origin: (i32, i32),
-    window_scale: f64,
-    css_x: f64,
-    css_y: f64,
-) -> Option<SelectionRect> {
-    let scale = window_scale.max(1.0);
-    let screen_x = origin.0 + (css_x * scale).round() as i32;
-    let screen_y = origin.1 + (css_y * scale).round() as i32;
-    let (x, y, width, height) =
-        crate::win32::window_rect_under_point(screen_x, screen_y, std::process::id())?;
-    Some(SelectionRect {
-        x: (x - origin.0) as f64 / scale,
-        y: (y - origin.1) as f64 / scale,
-        width: width as f64 / scale,
-        height: height as f64 / scale,
-    })
-}
-
-#[cfg(target_os = "macos")]
-fn hover_rect_at_css(
-    origin: (i32, i32),
-    window_scale: f64,
-    css_x: f64,
-    css_y: f64,
-) -> Option<SelectionRect> {
-    let scale = window_scale.max(1.0);
-    let origin_x = origin.0 as f64 / scale;
-    let origin_y = origin.1 as f64 / scale;
-    let (x, y, width, height) = crate::macos::window_rect_under_point(
-        origin_x + css_x,
-        origin_y + css_y,
-        std::process::id() as i32,
-    )?;
-    Some(SelectionRect {
-        x: x - origin_x,
-        y: y - origin_y,
-        width,
-        height,
+/// First frozen window (front to back) containing the point.
+fn frozen_rect_at(bounds: &[SelectionRect], x: f64, y: f64) -> Option<SelectionRect> {
+    bounds.iter().copied().find(|rect| {
+        x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height
     })
 }
 
@@ -1663,6 +1785,8 @@ mod tests {
                     width: 100.0,
                     height: 100.0,
                 },
+                window_bounds: Vec::new(),
+                focus_target: None,
                 bake_ink: mode != OverlayMode::Hidden,
             });
             assert!(state.take_for_finish(generation - 1).is_none());
@@ -1677,6 +1801,29 @@ mod tests {
             assert!(session.toolbar_was_visible);
             assert!(state.take_for_finish(generation).is_none());
         }
+    }
+
+    #[test]
+    fn frozen_window_hit_test_prefers_the_frontmost_rect() {
+        let bounds = vec![
+            SelectionRect {
+                x: 0.0,
+                y: 0.0,
+                width: 400.0,
+                height: 300.0,
+            },
+            SelectionRect {
+                x: 200.0,
+                y: 100.0,
+                width: 400.0,
+                height: 300.0,
+            },
+        ];
+        let front = frozen_rect_at(&bounds, 250.0, 150.0).unwrap();
+        assert_eq!((front.x, front.width), (0.0, 400.0));
+        let back_only = frozen_rect_at(&bounds, 450.0, 350.0).unwrap();
+        assert_eq!((back_only.x, back_only.width), (200.0, 400.0));
+        assert!(frozen_rect_at(&bounds, 900.0, 700.0).is_none());
     }
 
     #[test]

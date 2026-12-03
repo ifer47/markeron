@@ -78,41 +78,32 @@ const SHELL_WINDOW_CLASSES: &[&str] = &[
     "Windows.UI.Core.CoreWindow",
 ];
 
-/// Top-level window under a physical screen point, for the screenshot hover
-/// selection. Returns the DWM extended frame bounds (visible frame, no shadow).
+/// Snapshot the visible top-level windows in z-order (front to back).
 ///
-/// The capture overlay covers the screen and is excluded from the desktop
-/// bitmap; when it receives hit tests we walk the z-order below it. Desktop and
-/// taskbar windows are ignored so the caller can fall back to the work area.
-pub fn window_rect_under_point(x: i32, y: i32, exclude_pid: u32) -> Option<(i32, i32, u32, u32)> {
-    use windows_sys::Win32::Foundation::POINT;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetAncestor, GetWindow, WindowFromPoint, GA_ROOT, GW_HWNDNEXT,
-    };
+/// The freeze frame is taken once; later hit tests must use the windows that
+/// were on screen at that moment, not their live positions. Otherwise a window
+/// that moves or closes after the freeze can make the selection expand to the
+/// whole work area while the crop still comes from the old bitmap.
+pub fn window_rects_topmost_first(exclude_pid: u32) -> Vec<(i32, i32, u32, u32)> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetTopWindow, GetWindow, GW_HWNDNEXT};
 
-    let point = POINT { x, y };
-    let mut hwnd = unsafe { WindowFromPoint(point) };
-    if hwnd.is_null() {
-        return None;
-    }
-    hwnd = unsafe { GetAncestor(hwnd, GA_ROOT) };
-    // Bound the z-order walk; the list can be long but never this long in
-    // practice, and a corrupted chain must not hang the capture UI.
+    let mut rects = Vec::new();
+    let mut hwnd = unsafe { GetTopWindow(std::ptr::null_mut()) };
+    // Same bound as the point walk: a corrupted z-order chain must not hang.
     for _ in 0..4096 {
         if hwnd.is_null() {
-            return None;
+            break;
         }
-        if let Some(rect) = candidate_window_rect(hwnd, point, exclude_pid) {
-            return Some(rect);
+        if let Some(rect) = candidate_window_rect(hwnd, exclude_pid) {
+            rects.push(rect);
         }
         hwnd = unsafe { GetWindow(hwnd, GW_HWNDNEXT) };
     }
-    None
+    rects
 }
 
 fn candidate_window_rect(
     hwnd: windows_sys::Win32::Foundation::HWND,
-    point: windows_sys::Win32::Foundation::POINT,
     exclude_pid: u32,
 ) -> Option<(i32, i32, u32, u32)> {
     use windows_sys::Win32::Foundation::RECT;
@@ -172,13 +163,6 @@ fn candidate_window_rect(
         let width = (rect.right - rect.left).max(0) as u32;
         let height = (rect.bottom - rect.top).max(0) as u32;
         if width < 2 || height < 2 {
-            return None;
-        }
-        if point.x < rect.left
-            || point.x >= rect.right
-            || point.y < rect.top
-            || point.y >= rect.bottom
-        {
             return None;
         }
         Some((rect.left, rect.top, width, height))
@@ -368,6 +352,35 @@ pub fn fullscreen_foreground_window(x: i32, y: i32, width: u32, height: u32) -> 
             return None;
         }
         rect_covers(&rc, x, y, width, height).then_some(hwnd as isize)
+    }
+}
+
+/// Foreground window that is not one of MarkerOn's own windows.
+///
+/// Captured before the screenshot overlay takes focus so a cancelled capture in
+/// click-through (penetration / preserved) mode can hand keyboard ownership back
+/// to the app the user was typing in.
+pub fn foreground_window_excluding_own_process() -> Option<isize> {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+    };
+
+    unsafe {
+        let hwnd: HWND = GetForegroundWindow();
+        if hwnd.is_null() {
+            return None;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid == 0 || pid == GetCurrentProcessId() {
+            return None;
+        }
+        if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+            return None;
+        }
+        Some(hwnd as isize)
     }
 }
 

@@ -91,7 +91,7 @@ function configurePin(payload: PinPayload) {
   void loadPinImage(payload)
 }
 
-/** Prefer IPC data URL so pin webviews never depend on marketon BMP decode. */
+/** Prefer IPC data URL so pin webviews never depend on markeron BMP decode. */
 async function loadPinImage(payload: PinPayload) {
   if (warmSealed) return
   try {
@@ -100,14 +100,14 @@ async function loadPinImage(payload: PinPayload) {
     imageUrl.value = dataUrl
     return
   } catch (err) {
-    console.error('get_pin_data_url failed, falling back to marketon:', err)
+    console.error('get_pin_data_url failed, falling back to markeron:', err)
   }
   if (!payload.path) {
     error.value = t('pin.failed')
     void showPinWindow()
     return
   }
-  imageUrl.value = convertFileSrc(payload.path, 'marketon')
+  imageUrl.value = convertFileSrc(payload.path, 'markeron')
 }
 
 function sealWarmPin() {
@@ -120,7 +120,7 @@ async function showPinWindow() {
   if (pinShown) return
   pinShown = true
   // Seal only after we are about to show (successful @load or final failure),
-  // so a transient marketon 404 can still retry before the window is locked.
+  // so a transient markeron 404 can still retry before the window is locked.
   sealWarmPin()
   if (showTimer) {
     clearTimeout(showTimer)
@@ -136,7 +136,7 @@ async function showPinWindow() {
 }
 
 function onImageError() {
-  // Retry once via IPC data URL when the first src was a marketon/file URL.
+  // Retry once via IPC data URL when the first src was a markeron/file URL.
   if (!warmSealed && !imageUrl.value.startsWith('data:')) {
     void invoke<string>('get_pin_data_url')
       .then((dataUrl) => {

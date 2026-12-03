@@ -324,6 +324,7 @@ pub fn run() {
             capture::get_capture_generation,
             capture::submit_capture_ink,
             capture::get_capture_default_rect,
+            capture::get_capture_window_rects,
             capture::capture_hover_rect,
             capture::capture_hover_rect_at_cursor,
             capture::get_capture_preview,
@@ -461,7 +462,16 @@ pub fn run() {
                 if window.label() == "overlay" || window.label() == "toolbar" =>
             {
                 api.prevent_close();
-                window.hide().ok();
+                let app = window.app_handle();
+                if window.label() == "overlay" && capture::is_capture_active(app) {
+                    // Alt+F4 during a capture must end the session like Esc.
+                    // Hiding only the window would leave an invisible drawing
+                    // session that the next Alt+S tries to "cancel" back into.
+                    let state = app.state::<capture::CaptureState>();
+                    capture::cancel_capture(app, &state);
+                } else {
+                    window.hide().ok();
+                }
             }
             tauri::WindowEvent::Focused(false) if window.label() == "overlay" => {
                 let app = window.app_handle();

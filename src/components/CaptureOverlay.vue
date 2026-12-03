@@ -52,6 +52,9 @@ const error = ref('')
 /** Resting selection follows the window under the pointer until the first press. */
 const hoverResting = ref(false)
 const defaultRect = ref<Rect | null>(null)
+/** Frozen top-level window bounds (front to back) for local hover hit testing. */
+const frozenWindows = ref<Rect[]>([])
+const frozenWindowsLoaded = ref(false)
 const previewUrl = ref('')
 /** Token guards load/error events from a previous freeze preview. */
 const previewToken = ref(0)
@@ -61,6 +64,8 @@ const previewPixels = ref<{ width: number; height: number } | null>(null)
 const previewVisible = ref(false)
 /** CaptureResult published (ink baked) — Alt+D can proceed before preview encodes. */
 const bufferReady = ref(false)
+/** Configured pin shortcut shown on the toolbar (Alt+D by default). */
+const pinShortcut = ref('Alt+D')
 
 const hasSelection = computed(() => {
   const rect = selection.value
@@ -189,6 +194,25 @@ function pointOf(event: PointerEvent): Point {
   return { x: event.clientX, y: event.clientY }
 }
 
+/** First frozen window (front to back) containing the point, clamped to the viewport. */
+function frozenWindowAt(p: Point): Rect | null {
+  for (const rect of frozenWindows.value) {
+    if (p.x >= rect.x && p.x < rect.x + rect.width && p.y >= rect.y && p.y < rect.y + rect.height) {
+      return clampRect(rect, viewportWidth.value, viewportHeight.value)
+    }
+  }
+  return null
+}
+
+/** Final hover hit test for a press: the frozen snapshot is synchronous, so a
+ * fast move A→B cannot lock the throttled query's stale A. */
+function hoverRectAt(p: Point): Rect | null {
+  const hit = frozenWindowAt(p)
+  if (hit) return hit
+  // A miss means desktop/taskbar, or a snapshot that failed to load.
+  return frozenWindowsLoaded.value ? defaultSelectionRect() : null
+}
+
 function updateViewport() {
   viewportWidth.value = window.innerWidth
   viewportHeight.value = window.innerHeight
@@ -205,6 +229,10 @@ function onPointerDown(event: PointerEvent) {
   if (hoverResting.value) {
     // The hover selection is a preview, not a movable object: a click locks it
     // in place, while a drag starts a fresh region from the press point.
+    // Re-hit synchronously at the actual press point so a fast move to another
+    // window cannot keep the previous throttled hover rect.
+    const locked = hoverRectAt(p)
+    if (locked) selection.value = locked
     hoverResting.value = false
     drag.value = { type: 'new', start: p, keepIfUnmoved: true, moved: false }
   } else if (rect) {
@@ -328,10 +356,14 @@ async function runHover() {
   const seq = ++hoverSeq
   lastHoverAt = performance.now()
   let rect: Rect | null = null
-  try {
-    rect = await invoke<Rect | null>('capture_hover_rect', { x: p.x, y: p.y })
-  } catch {
-    rect = null
+  if (frozenWindowsLoaded.value) {
+    rect = frozenWindowAt(p)
+  } else {
+    try {
+      rect = await invoke<Rect | null>('capture_hover_rect', { x: p.x, y: p.y })
+    } catch {
+      rect = null
+    }
   }
   if (seq !== hoverSeq || epoch !== captureUiEpoch || !hoverResting.value || drag.value || busy.value) return
   // A miss (desktop, taskbar, bake-ink) falls back to the work area.
@@ -481,8 +513,12 @@ let previewRequest = 0
 let previewPath = ''
 let previewInDataUrl = false
 
-function showPreview(path: string) {
+function showPreview(path: string, generation?: number) {
   if (!path) return
+  if (generation !== undefined && generation !== captureUiGeneration) return
+  // The start query and the event often deliver the same path. Re-arming the
+  // <img> would hide the already-painted freeze for a frame.
+  if (path === previewPath && previewUrl.value) return
   previewVisible.value = false
   previewPixels.value = null
   previewPath = path
@@ -492,7 +528,7 @@ function showPreview(path: string) {
   // Stream the full-resolution PNG through the temp-file protocol instead of
   // base64-ing it over IPC. At native resolution that string can be tens of MB
   // on a 4K/5K display. `onPreviewError` falls back to a data URL once.
-  previewUrl.value = convertFileSrc(path, 'marketon')
+  previewUrl.value = convertFileSrc(path, 'markeron')
   flushPendingOutput()
 }
 
@@ -546,10 +582,13 @@ async function onPreviewError(event: Event) {
   }
 }
 
-async function syncPreview() {
+async function syncPreview(epoch: number) {
   try {
     const path = await invoke<string | null>('get_capture_preview')
-    if (path) showPreview(path)
+    // A newer capture may have started while this invoke was in flight; its
+    // preview must not be replaced by this session's late answer.
+    if (epoch !== captureUiEpoch) return
+    if (path) showPreview(path, captureUiGeneration)
   } catch {
     /* preview not ready yet; the event will deliver it */
   }
@@ -631,11 +670,15 @@ async function startCaptureUi(generation: number) {
     clearTimeout(hoverTimer)
     hoverTimer = null
   }
+  frozenWindows.value = []
+  frozenWindowsLoaded.value = false
   previewUrl.value = ''
   previewPixels.value = null
   previewVisible.value = false
   previewPath = ''
   previewInDataUrl = false
+  ++previewRequest
+  previewToken.value += 1
   bufferReady.value = false
   busy.value = false
   error.value = ''
@@ -651,6 +694,24 @@ async function startCaptureUi(generation: number) {
   } catch {
     if (epoch !== captureUiEpoch) return
     defaultRect.value = null
+  }
+  // Freeze-time window snapshot: the crop and the hit test must refer to the
+  // same moment, so a window that moves or closes afterwards cannot widen the
+  // selection to the whole work area.
+  try {
+    const rects = await invoke<Rect[] | null>('get_capture_window_rects')
+    if (epoch !== captureUiEpoch) return
+    if (Array.isArray(rects)) {
+      frozenWindows.value = rects.filter((rect) => rect && rect.width >= 2 && rect.height >= 2)
+      frozenWindowsLoaded.value = true
+    } else {
+      frozenWindows.value = []
+      frozenWindowsLoaded.value = false
+    }
+  } catch {
+    if (epoch !== captureUiEpoch) return
+    frozenWindows.value = []
+    frozenWindowsLoaded.value = false
   }
   // Resolve the window under the cursor before the overlay paints so the first
   // frame already shows the hovered window instead of the work area.
@@ -668,7 +729,7 @@ async function startCaptureUi(generation: number) {
   try {
     await invoke('show_capture_window', { generation })
     if (epoch === captureUiEpoch) {
-      await syncPreview()
+      await syncPreview(epoch)
       // Live-desktop captures have no freeze img — release the drawing hold now.
       // Bake-ink captures must wait for the preview <img> load (or keep holding).
       if (!previewUrl.value && !props.expectFreeze) {
@@ -697,10 +758,22 @@ function requestPinFromShortcut() {
   void runAction('pin')
 }
 
+/** The pin shortcut is user-configurable; the toolbar must show the live value. */
+async function syncPinShortcut() {
+  try {
+    const config = await invoke<{ shortcuts?: { pinFromClipboard?: string } }>('get_config')
+    const value = config?.shortcuts?.pinFromClipboard?.trim()
+    if (value) pinShortcut.value = value
+  } catch {
+    /* keep the platform default label */
+  }
+}
+
 async function init() {
   updateViewport()
   window.addEventListener('resize', updateViewport)
   window.addEventListener('keydown', onKeyDown, true)
+  void syncPinShortcut()
   const stopCapture = await listen<{ generation: number } | number>('capture-started', (event) => {
     const payload = event.payload
     const generation = typeof payload === 'number' ? payload : payload?.generation
@@ -715,12 +788,14 @@ async function init() {
     if (!Number.isFinite(generation)) return
     void startCaptureUi(generation)
   }
-  window.addEventListener('markeron-capture-started', onDomCaptureStarted)
+  window.addEventListener('marketon-capture-started', onDomCaptureStarted)
   cleanups.push(() => {
-    window.removeEventListener('markeron-capture-started', onDomCaptureStarted)
+    window.removeEventListener('marketon-capture-started', onDomCaptureStarted)
   })
-  const stopPreview = await listen<string>('capture-preview-ready', (event) => {
-    showPreview(event.payload)
+  const stopPreview = await listen<string | { path: string; generation?: number }>('capture-preview-ready', (event) => {
+    const payload = event.payload
+    if (typeof payload === 'string') showPreview(payload)
+    else if (payload?.path) showPreview(payload.path, payload.generation)
   })
   if (!keepListener(stopPreview)) return
   const stopBufferReady = await listen('capture-buffer-ready', () => {
@@ -867,7 +942,7 @@ onUnmounted(() => {
               <path d="M12 14v7" />
             </svg>
             <span>{{ t('capture.pin') }}</span>
-            <kbd>Alt+D</kbd>
+            <kbd>{{ pinShortcut }}</kbd>
           </button>
           <span class="capture-divider" />
           <button type="button" class="capture-cancel" @click.stop="cancelCapture">

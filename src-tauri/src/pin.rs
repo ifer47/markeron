@@ -278,6 +278,31 @@ fn raise_pin_window(window: &WebviewWindow) {
     }
 }
 
+/// A pin is a passive result until the user clicks it. Showing a hidden webview
+/// can activate it even though its builder used focused(false).
+fn show_capture_pin(app: &AppHandle, window: &WebviewWindow) -> Result<(), String> {
+    let drawing = crate::overlay::current_mode(&app.state::<crate::config::AppState>())
+        == crate::overlay::OverlayMode::Drawing;
+    let previous = app
+        .get_webview_window(crate::capture::OVERLAY_LABEL)
+        .filter(|overlay| drawing && overlay.is_focused().unwrap_or(false));
+    if !window.is_visible().unwrap_or(false) {
+        window.show().map_err(|e| e.to_string())?;
+    }
+    if let Some(overlay) = previous {
+        if window.is_focused().unwrap_or(false) {
+            overlay.set_focus().map_err(|e| e.to_string())?;
+        }
+    }
+    #[cfg(windows)]
+    if let Ok(hwnd) = window.hwnd() {
+        crate::win32::raise_window_topmost_no_activate(hwnd.0 as isize);
+    }
+    #[cfg(target_os = "macos")]
+    crate::macos::order_pin_front_without_focus(window);
+    Ok(())
+}
+
 /// Prepare existing pins for a capture selection session.
 ///
 /// Pins stay visible (and above the freeze overlay) so Alt+S does not make them
@@ -357,8 +382,7 @@ pub fn restore_pins_after_capture(app: &AppHandle, generation: u64) {
             continue;
         };
         let _ = window.set_ignore_cursor_events(false);
-        let _ = window.show();
-        raise_pin_window(&window);
+        let _ = show_capture_pin(app, &window);
     }
 }
 
@@ -839,12 +863,7 @@ pub fn schedule_ensure_pin_visible(app: AppHandle, label: String, generation: u6
                 if defer_pin_show_if_capture_active(&app, &label) {
                     continue;
                 }
-                let _ = window.show();
-                let _ = window.set_always_on_top(true);
-                #[cfg(windows)]
-                if let Ok(hwnd) = window.hwnd() {
-                    crate::win32::raise_window_topmost_no_activate(hwnd.0 as isize);
-                }
+                let _ = show_capture_pin(&app, &window);
                 return;
             }
         })
@@ -1044,8 +1063,11 @@ pub fn show_pin_window(app: AppHandle, window: WebviewWindow) -> Result<(), Stri
     // white background on screen. It is shown only after the image has decoded.
     // `always_on_top` is already set on the builder; re-applying it here only
     // adds another main-thread round trip.
-    window.show().map_err(|e| e.to_string())?;
-    Ok(())
+    if image.generation == 0 {
+        window.show().map_err(|e| e.to_string())
+    } else {
+        show_capture_pin(&app, &window)
+    }
 }
 
 fn window_image(app: &AppHandle, window: &WebviewWindow) -> Result<Arc<PinImage>, String> {

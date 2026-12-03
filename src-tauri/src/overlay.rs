@@ -18,12 +18,12 @@ static COVERED_FULLSCREEN_APP: AtomicIsize = AtomicIsize::new(0);
 static LAST_OVERLAY_SETUP_RECT: std::sync::Mutex<Option<(i32, i32, u32, u32)>> =
     std::sync::Mutex::new(None);
 
-/// Serializes preserved-layer Esc registration so stale workers cannot leak the binding.
+/// Serializes click-through Esc registration so stale workers cannot leak the binding.
 static PRESERVED_ESCAPE_SYNC: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Esc normally reaches the overlay webview only while it owns keyboard focus. Preserved ink
 /// is click-through, so once the user clicks another app the second Esc never arrives.
-/// Bind Esc globally for the lifetime of the preserved layer and release it on hide.
+/// Bind Esc while preserved or penetrating and release it on return to drawing.
 const PRESERVED_ESCAPE_ACCEL: &str = "Esc";
 
 fn set_ignore_cursor_events(window: &WebviewWindow, ignore: bool) {
@@ -648,8 +648,22 @@ fn is_settings_focused(app: &AppHandle) -> bool {
 
 /// Global Esc is only for the click-through layer over other apps. The settings webview has
 /// its own Esc semantics (close dialogs, leave a tab); never swallow it there.
-fn preserved_escape_should_bind(app: &AppHandle) -> bool {
-    current_mode(&app.state::<AppState>()) == OverlayMode::Preserved && !is_settings_focused(app)
+fn focused_pin(app: &AppHandle) -> Option<WebviewWindow> {
+    app.webview_windows()
+        .into_iter()
+        .find_map(|(label, window)| {
+            (label.starts_with("pin-") && window.is_focused().unwrap_or(false)).then_some(window)
+        })
+}
+
+fn click_through_escape_mode(mode: OverlayMode) -> bool {
+    matches!(mode, OverlayMode::Preserved | OverlayMode::Penetration)
+}
+
+fn click_through_escape_should_bind(app: &AppHandle) -> bool {
+    click_through_escape_mode(current_mode(&app.state::<AppState>()))
+        && !is_settings_focused(app)
+        && focused_pin(app).is_none()
 }
 
 /// Esc is also a legal user-configured shortcut; never steal or release that binding.
@@ -663,6 +677,8 @@ fn is_escape_configured(app: &AppHandle) -> bool {
         &config.shortcuts.toggle_drawing,
         &config.shortcuts.clear_drawing,
         &config.shortcuts.toggle_penetration,
+        &config.shortcuts.screenshot,
+        &config.shortcuts.pin_from_clipboard,
     ]
     .iter()
     .filter_map(|accel| crate::shortcuts::parse_shortcut(accel))
@@ -688,16 +704,26 @@ fn register_preserved_escape(app: &AppHandle) {
         }
         // The plugin holds its shortcut-map lock while invoking this handler, so only
         // spawn/branch from here; `sync_preserved_escape` never touches that lock inline.
-        let capture = handle.state::<crate::capture::CaptureState>();
-        if capture.is_active() {
-            crate::capture::cancel_capture(&handle, &capture);
-            return;
-        }
         let state = handle.state::<AppState>();
         // A stale binding can fire just as settings takes focus; let settings keep its own
         // Esc and reconcile the binding instead of collapsing the ink underneath it.
         if is_settings_focused(&handle) {
             sync_preserved_escape(&handle);
+            return;
+        }
+        // Focus may have reached a pin before the global binding was released.
+        // The OS swallowed this press, so perform the pin's normal local Esc.
+        if let Some(pin) = focused_pin(&handle) {
+            crate::pin::pin_close(handle.clone(), pin);
+            return;
+        }
+        let capture = handle.state::<crate::capture::CaptureState>();
+        if capture.is_active() {
+            crate::capture::cancel_capture(&handle, &capture);
+            return;
+        }
+        if current_mode(&state) == OverlayMode::Penetration {
+            exit_penetration_mode(&handle, &state);
             return;
         }
         if current_mode(&state) == OverlayMode::Preserved {
@@ -747,7 +773,7 @@ pub(crate) fn sync_preserved_escape(app: &AppHandle) {
         let _guard = PRESERVED_ESCAPE_SYNC
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if preserved_escape_should_bind(&app) {
+        if click_through_escape_should_bind(&app) {
             register_preserved_escape(&app);
         } else {
             unregister_preserved_escape(&app);
@@ -983,14 +1009,16 @@ pub fn enter_penetration_mode(app: &AppHandle, state: &AppState) {
     // hide a space-popup (always-on=false) or re-clamp a pinned panel.
     raise_toolbar_above_overlay(app);
     emit_mode(app, OverlayMode::Penetration);
+    sync_preserved_escape(app);
 }
 
 pub fn exit_penetration_mode(app: &AppHandle, state: &AppState) {
-    if current_mode(state) != OverlayMode::Penetration {
+    if crate::capture::is_capture_active(app) || current_mode(state) != OverlayMode::Penetration {
         return;
     }
 
     set_mode(state, OverlayMode::Drawing);
+    begin_activation_guard(state);
 
     if let Some(window) = app.get_webview_window("overlay") {
         set_ignore_cursor_events(&window, false);
@@ -1001,6 +1029,7 @@ pub fn exit_penetration_mode(app: &AppHandle, state: &AppState) {
     raise_toolbar_above_overlay(app);
     monitor::apply_drawing_cursor_clip();
     emit_mode(app, OverlayMode::Drawing);
+    sync_preserved_escape(app);
 }
 
 pub fn toggle_penetration_mode(app: &AppHandle, state: &AppState) {
@@ -1009,7 +1038,9 @@ pub fn toggle_penetration_mode(app: &AppHandle, state: &AppState) {
     }
     match current_mode(state) {
         OverlayMode::Drawing => enter_penetration_mode(app, state),
-        OverlayMode::Penetration => exit_penetration_mode(app, state),
+        OverlayMode::Penetration => {
+            exit_penetration_mode(app, state);
+        }
         // No annotation session to click through; the drawing shortcut resumes on top of the ink.
         OverlayMode::Preserved | OverlayMode::Hidden => {}
     }
@@ -1027,12 +1058,18 @@ pub fn toggle_drawing(app: &AppHandle) {
         // Click-through is a sub-state of a live session, not an exit: the "start annotating"
         // shortcut resumes drawing on top of the ink. Ctrl+Shift+X (or the toolbar) toggles
         // back, and Esc / the toolbar exit still end the session.
-        OverlayMode::Penetration => exit_penetration_mode(app, &state),
+        OverlayMode::Penetration => {
+            exit_penetration_mode(app, &state);
+        }
         OverlayMode::Drawing => deactivate_drawing(app, &state),
     }
 }
 
 pub fn clear_drawing(app: &AppHandle, state: &AppState) {
+    // Global shortcuts bypass the webview's keyboard routing.
+    if crate::capture::is_capture_active(app) {
+        return;
+    }
     match current_mode(state) {
         OverlayMode::Hidden => return,
         OverlayMode::Preserved => {
@@ -1076,6 +1113,14 @@ pub fn on_overlay_focus_lost(app: &AppHandle, state: &AppState) {
             if current_mode(&state) != OverlayMode::Drawing {
                 return;
             }
+            // Showing a pin may have handed focus away and back within this
+            // delay. Only a *current* focus loss should enable click-through.
+            if app_for_thread
+                .get_webview_window("overlay")
+                .is_some_and(|w| w.is_focused().unwrap_or(false))
+            {
+                return;
+            }
             if should_suppress_penetration(&state) || is_toolbar_focused(&app_for_thread) {
                 return;
             }
@@ -1093,6 +1138,15 @@ pub fn on_overlay_focus_lost(app: &AppHandle, state: &AppState) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn global_escape_is_limited_to_click_through_modes() {
+        use super::{click_through_escape_mode, OverlayMode::*};
+        assert!(click_through_escape_mode(Penetration));
+        assert!(click_through_escape_mode(Preserved));
+        assert!(!click_through_escape_mode(Drawing));
+        assert!(!click_through_escape_mode(Hidden));
+    }
+
     /// Regression guard for cross-platform toolbar stacking in `raise_toolbar_above_overlay`.
     ///
     /// macOS must use AppKit `addChildWindow` (`macos.rs`), not the Win32-only

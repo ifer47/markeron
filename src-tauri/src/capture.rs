@@ -26,39 +26,6 @@ const CAPTURE_WAIT_TIMEOUT: Duration = Duration::from_secs(10);
 
 type MonitorRect = (i32, i32, u32, u32);
 
-struct ChromeGuard<'a> {
-    app: &'a AppHandle,
-    restore_settings: bool,
-    restore_toolbar: bool,
-}
-
-impl Drop for ChromeGuard<'_> {
-    fn drop(&mut self) {
-        if self.restore_settings {
-            if let Some(settings) = self.app.get_webview_window("settings") {
-                let _ = settings.show();
-            }
-        }
-        if self.restore_toolbar {
-            crate::set_toolbar_window_visible(self.app, true);
-        }
-    }
-}
-
-/// Clears `active` if start_capture bails after marking the session live.
-struct CaptureActiveGuard<'a> {
-    state: &'a CaptureState,
-    disarm: bool,
-}
-
-impl Drop for CaptureActiveGuard<'_> {
-    fn drop(&mut self) {
-        if !self.disarm {
-            self.state.set_active(false);
-        }
-    }
-}
-
 /// Filled by a background thread so the overlay can appear before the full
 /// monitor bitmap is ready.
 struct CaptureResult {
@@ -491,6 +458,24 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
         cancel_capture(app, &state);
         return Ok(());
     }
+    // Gather the rollback snapshot before changing visibility or hit-testing.
+    let rect = cursor_monitor_rect()?;
+    let overlay = app
+        .get_webview_window(OVERLAY_LABEL)
+        .ok_or_else(|| "Overlay window is missing".to_string())?;
+    let mode = crate::overlay::current_mode(&app.state::<crate::config::AppState>());
+    let include_ink = mode != OverlayMode::Hidden;
+    let resume_overlay = if include_ink {
+        Some(ResumeOverlay {
+            mode,
+            bounds: Some((
+                overlay.outer_position().map_err(|e| e.to_string())?,
+                overlay.inner_size().map_err(|e| e.to_string())?,
+            )),
+        })
+    } else {
+        None
+    };
     state.clear();
 
     // Bump before suppress so pin hide/restore is keyed to this session and a
@@ -500,10 +485,6 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
     // Mark active before chrome teardown so Alt+D routes to the capture UI
     // instead of pin-from-clipboard during the startup gap.
     state.set_active(true);
-    let mut active_guard = CaptureActiveGuard {
-        state: &state,
-        disarm: false,
-    };
 
     // Keep existing pins visible above the freeze, but click-through so they
     // do not steal selection (pins are already excluded from BitBlt/xcap).
@@ -523,8 +504,6 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
     // but exclude it from BitBlt/xcap — WebView2 ink is composited from a PNG the
     // frontend exports. Without ink, tuck the overlay away like a clean desktop
     // capture.
-    let mode = crate::overlay::current_mode(&app.state::<crate::config::AppState>());
-    let include_ink = mode != OverlayMode::Hidden;
     state.clear_ink_overlay();
     if !include_ink {
         if let Some(overlay) = app.get_webview_window(OVERLAY_LABEL) {
@@ -552,30 +531,30 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
     if toolbar_was_visible {
         crate::set_toolbar_window_visible(app, false);
     }
-    // Restore MarkerOn chrome if any step below fails; the session owns the
-    // responsibility once the overlay is up.
-    let mut chrome_guard = ChromeGuard {
-        app,
-        restore_settings: settings_was_visible,
-        restore_toolbar: toolbar_was_visible,
+    let geometry = (|| {
+        apply_overlay_rect(&overlay, rect)?;
+        crate::overlay::reassert_overlay_transparency(app);
+        let scale = overlay
+            .scale_factor()
+            .map_err(|e| format!("Failed to read overlay scale: {e}"))?;
+        let origin = overlay
+            .outer_position()
+            .map_err(|e| format!("Failed to read overlay position: {e}"))?;
+        Ok((scale, origin))
+    })();
+    let (window_scale, origin) = match geometry {
+        Ok(geometry) => geometry,
+        Err(err) => {
+            restore_capture_ui(
+                app,
+                generation,
+                resume_overlay.as_ref(),
+                settings_was_visible,
+                toolbar_was_visible,
+            );
+            return Err(err);
+        }
     };
-
-    let rect = cursor_monitor_rect()?;
-    let overlay = app
-        .get_webview_window(OVERLAY_LABEL)
-        .ok_or_else(|| "Overlay window is missing".to_string())?;
-    let resume_overlay = include_ink.then(|| ResumeOverlay {
-        mode,
-        bounds: overlay.outer_position().ok().zip(overlay.inner_size().ok()),
-    });
-    apply_overlay_rect(&overlay, rect)?;
-    crate::overlay::reassert_overlay_transparency(app);
-    let window_scale = overlay
-        .scale_factor()
-        .map_err(|e| format!("Failed to read overlay scale: {e}"))?;
-    let origin = overlay
-        .outer_position()
-        .map_err(|e| format!("Failed to read overlay position: {e}"))?;
 
     // Always exclude the overlay from GDI/xcap: selection chrome must stay out
     // of the freeze, and drawing ink is baked in via submit_capture_ink instead.
@@ -739,15 +718,9 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
             }
         });
     if let Err(err) = spawn {
-        chrome_guard.restore_settings = false;
-        chrome_guard.restore_toolbar = false;
         finish_capture(app, generation, false);
         return Err(format!("Failed to start capture thread: {err}"));
     }
-
-    chrome_guard.restore_settings = false;
-    chrome_guard.restore_toolbar = false;
-    active_guard.disarm = true;
 
     // Show selection UI immediately. Bake-ink keeps drawing painted until the
     // freeze preview loads (see App.vue holdDrawingForCapture).
@@ -1153,7 +1126,22 @@ fn finish_capture(app: &AppHandle, ending_generation: u64, cancelled: bool) {
     if cancelled {
         state.next_generation();
     }
-    let resume = session.resume_overlay.as_ref();
+    restore_capture_ui(
+        app,
+        ending_generation,
+        session.resume_overlay.as_ref(),
+        session.settings_was_visible,
+        session.toolbar_was_visible,
+    );
+}
+
+fn restore_capture_ui(
+    app: &AppHandle,
+    ending_generation: u64,
+    resume: Option<&ResumeOverlay>,
+    settings_was_visible: bool,
+    toolbar_was_visible: bool,
+) {
     crate::pin::destroy_unused_warm(app);
     if let Some(overlay) = app.get_webview_window(OVERLAY_LABEL) {
         if let Some(resume) = resume {
@@ -1164,13 +1152,6 @@ fn finish_capture(app: &AppHandle, ending_generation: u64, cancelled: bool) {
                 let _ = overlay.set_size(size);
             }
             let drawing = resume.mode == OverlayMode::Drawing;
-            if drawing {
-                crate::overlay::suppress_penetration_for(
-                    &app.state::<crate::config::AppState>(),
-                    600,
-                );
-                let _ = overlay.set_focus();
-            }
             let _ = overlay.set_ignore_cursor_events(!drawing);
             crate::overlay::notify_overlay_geometry_changed(app);
         } else {
@@ -1186,8 +1167,17 @@ fn finish_capture(app: &AppHandle, ending_generation: u64, cancelled: bool) {
         }
     }
     let _ = app.emit_to(OVERLAY_LABEL, "capture-ended", ());
-    restore_chrome(app, &session);
-    state.set_active(false);
+    restore_chrome(app, settings_was_visible, toolbar_was_visible);
+    // Restoring the toolbar may activate it. Hand keyboard ownership back to
+    // the drawing surface before re-stacking pins, unless settings owns focus.
+    if resume.is_some_and(|s| s.mode == OverlayMode::Drawing) && !settings_was_visible {
+        crate::overlay::suppress_penetration_for(&app.state::<crate::config::AppState>(), 600);
+        if let Some(overlay) = app.get_webview_window(OVERLAY_LABEL) {
+            let _ = overlay.set_focus();
+        }
+        crate::overlay::raise_toolbar_above_overlay(app);
+    }
+    app.state::<CaptureState>().set_active(false);
     crate::pin::restore_pins_after_capture(app, ending_generation);
 }
 
@@ -1196,13 +1186,13 @@ pub fn hide_capture_window(app: AppHandle, generation: u64) {
     finish_capture(&app, generation, false);
 }
 
-fn restore_chrome(app: &AppHandle, session: &CaptureSession) {
-    if session.settings_was_visible {
+fn restore_chrome(app: &AppHandle, settings_was_visible: bool, toolbar_was_visible: bool) {
+    if settings_was_visible {
         if let Some(settings) = app.get_webview_window("settings") {
             let _ = settings.show();
         }
     }
-    if session.toolbar_was_visible {
+    if toolbar_was_visible {
         crate::set_toolbar_window_visible(app, true);
     }
 }
@@ -1426,8 +1416,8 @@ pub(crate) fn cancel_capture(app: &AppHandle, state: &CaptureState) {
 }
 
 #[tauri::command]
-pub fn capture_cancel(app: AppHandle, state: tauri::State<'_, CaptureState>) {
-    cancel_capture(&app, &state);
+pub fn capture_cancel(app: AppHandle, generation: u64) {
+    finish_capture(&app, generation, true);
 }
 
 #[tauri::command]
@@ -1466,14 +1456,19 @@ pub async fn capture_copy(
 /// If the pin webview never reports in, release the frozen overlay from a
 /// backend thread. Frontend `invoke('hide_capture_window')` can sit behind a
 /// blocked `capture_pin` IPC and never run.
-fn schedule_pin_overlay_release(app: AppHandle, generation: u64) {
+fn schedule_pin_overlay_release(app: AppHandle, generation: u64) -> Arc<AtomicBool> {
+    let armed = Arc::new(AtomicBool::new(true));
+    let timer = Arc::clone(&armed);
     std::thread::Builder::new()
         .name("markeron-pin-release".into())
         .spawn(move || {
             std::thread::sleep(Duration::from_millis(4000));
-            finish_pin_capture(&app, generation);
+            if timer.swap(false, Ordering::AcqRel) {
+                finish_pin_capture(&app, generation);
+            }
         })
         .ok();
+    armed
 }
 
 #[tauri::command]
@@ -1532,7 +1527,10 @@ pub async fn capture_pin(
         return Err("Capture was cancelled".into());
     }
 
-    let pin_label = crate::pin::present_staged_pin(&app, staged)?;
+    let watchdog = schedule_pin_overlay_release(app.clone(), generation);
+    let pin_label = crate::pin::present_staged_pin(&app, staged).inspect_err(|_| {
+        watchdog.store(false, Ordering::Release);
+    })?;
     if state.generation() != generation {
         // Esc won the race after the pin window was created — drop it.
         if let Some(window) = app.get_webview_window(&pin_label) {
@@ -1542,7 +1540,6 @@ pub async fn capture_pin(
     }
 
     claim.presented = true;
-    schedule_pin_overlay_release(app.clone(), generation);
     crate::pin::schedule_ensure_pin_visible(app.clone(), pin_label, generation);
     Ok(())
 }

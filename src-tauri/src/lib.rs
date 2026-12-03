@@ -501,6 +501,13 @@ pub fn run() {
                 // preserved-layer Esc binding if the ink is still on screen.
                 overlay::sync_preserved_escape(window.app_handle());
             }
+            tauri::WindowEvent::Focused(_) | tauri::WindowEvent::Destroyed
+                if window.label().starts_with("pin-") =>
+            {
+                // Focused pins own Esc. Re-arm on blur/close even if focus
+                // goes straight to another application's window.
+                overlay::sync_preserved_escape(window.app_handle());
+            }
             _ => {}
         })
         .build(tauri::generate_context!())

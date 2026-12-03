@@ -60,7 +60,7 @@ beforeEach(() => {
   mockIPC(
     (command, args) => {
       if (command === 'capture_pin') return pinCalls(args)
-      if (command === 'capture_cancel') return cancelCalls()
+      if (command === 'capture_cancel') return cancelCalls(args)
       if (command === 'capture_copy') return copyCalls(args)
       if (command === 'get_capture_generation') return 1
       if (command === 'get_capture_default_rect') return pending
@@ -178,6 +178,7 @@ it('consumes cancel before the underlying drawing session can handle Escape', as
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
     await flush()
     expect(cancelCalls).toHaveBeenCalledOnce()
+    expect(cancelCalls).toHaveBeenCalledWith({ generation: 1 })
     expect(drawingKeyDown).not.toHaveBeenCalled()
   } finally {
     window.removeEventListener('keydown', drawingKeyDown)

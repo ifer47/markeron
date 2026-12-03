@@ -20,6 +20,7 @@ import { isMacOS } from '../utils/platform'
 
 const props = withDefaults(
   defineProps<{
+    generation?: number
     /** When true, keep the drawing hold until a freeze frame actually paints. */
     expectFreeze?: boolean
   }>(),
@@ -426,6 +427,8 @@ function flushPendingOutput() {
 }
 
 async function cancelCapture() {
+  const generation = captureUiGeneration >= 0 ? captureUiGeneration : props.generation
+  if (generation === undefined) return
   // Pin/copy can block the overlay IPC while "processing"; always allow Esc to
   // dismiss, even if the in-flight command has not returned yet.
   pendingOutput = null
@@ -435,7 +438,7 @@ async function cancelCapture() {
     pinReleaseTimer = null
   }
   busy.value = false
-  await invoke('capture_cancel').catch(() => {})
+  await invoke('capture_cancel', { generation }).catch(() => {})
 }
 
 function onKeyDown(event: KeyboardEvent) {

@@ -34,6 +34,7 @@ function resolveThemePref(general?: AppConfig['general']): ThemePreference {
 const mode = ref<AppMode>(resolveAppMode())
 const SettingsView = shallowRef<Component | null>(null)
 const captureActive = ref(false)
+const captureGeneration = ref<number>()
 /** Keep drawing pixels visible until the freeze preview has painted (avoids Alt+S flash). */
 const holdDrawingForCapture = ref(false)
 const captureFrameReady = ref(false)
@@ -50,6 +51,7 @@ function setCaptureActive(active: boolean) {
   if (captureActive.value === active) return
   captureActive.value = active
   if (!active) {
+    captureGeneration.value = undefined
     holdDrawingForCapture.value = false
     captureFrameReady.value = false
   }
@@ -57,6 +59,7 @@ function setCaptureActive(active: boolean) {
 
 function beginCaptureUi(payload?: CaptureStartedPayload | number) {
   captureEventRevision++
+  captureGeneration.value = typeof payload === 'number' ? payload : payload?.generation
   const bake = typeof payload === 'object' && payload != null ? !!payload.bakeInk : false
   // Sticky: a later watchdog re-dispatch with bakeInk:false must not clear the hold
   // or the transparent capture layer punches through to the bare desktop.
@@ -195,14 +198,19 @@ onUnmounted(() => {
        freeze preview loads — transparent capture pixels punch through the window to
        the desktop, not to siblings underneath. -->
   <template v-else-if="mode === 'overlay'">
-    <CaptureOverlay v-if="captureActive" :expect-freeze="holdDrawingForCapture" @frame-ready="onCaptureFrameReady" />
+    <CaptureOverlay
+      v-if="captureActive"
+      :generation="captureGeneration"
+      :expect-freeze="holdDrawingForCapture"
+      @frame-ready="onCaptureFrameReady"
+    />
     <div
       v-show="!captureActive || (holdDrawingForCapture && !captureFrameReady)"
       :class="{
         'drawing-capture-hold': captureActive && holdDrawingForCapture && !captureFrameReady,
       }"
     >
-      <DrawingOverlay />
+      <DrawingOverlay :capture-active="captureActive" />
     </div>
   </template>
 </template>

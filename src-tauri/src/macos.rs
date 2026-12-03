@@ -159,6 +159,17 @@ fn run_on_appkit_main(f: impl FnOnce() + Send + 'static) {
     }
 }
 
+pub fn order_pin_front_without_focus(window: &WebviewWindow) {
+    let window = window.clone();
+    run_on_appkit_main(move || {
+        if let Ok(ns) = window.ns_window() {
+            if !ns.is_null() {
+                unsafe { msg_send_void(ns, sel_registerName(c"orderFrontRegardless".as_ptr())) };
+            }
+        }
+    });
+}
+
 fn detach_toolbar_from_parent_now(toolbar: &WebviewWindow) {
     let Ok(toolbar_ns) = toolbar.ns_window() else {
         return;

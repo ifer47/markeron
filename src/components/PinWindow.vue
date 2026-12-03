@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { convertFileSrc, invoke } from '@tauri-apps/api/core'
-import { listen } from '@tauri-apps/api/event'
+import { emitTo, listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { LogicalSize } from '@tauri-apps/api/dpi'
 import { useI18n } from '../i18n'
 import { isMacOS } from '../utils/platform'
+import { PIN_HOVER_EVENT, type PinHover } from '../composables/overlayBridge'
 
 type PinPayload = {
   label?: string
@@ -47,6 +48,13 @@ const aspect = computed(() => imageWidth.value / Math.max(1, imageHeight.value))
 // image instead of fetching one on mount.
 const warmMode = window.location.hash.endsWith('/warm')
 const pinWindow = getCurrentWindow()
+let pointerInside = false
+
+function setPinHover(hovered: boolean) {
+  if (pointerInside === hovered) return
+  pointerInside = hovered
+  void emitTo<PinHover>('overlay', PIN_HOVER_EVENT, { label: pinWindow.label, hovered }).catch(() => {})
+}
 
 function startShowWatchdog() {
   if (showTimer) clearTimeout(showTimer)
@@ -279,11 +287,12 @@ function onResizePointerUp(event: PointerEvent) {
   }
 }
 
-function onKeyDown(event: KeyboardEvent) {
+async function onKeyDown(event: KeyboardEvent) {
   const mod = event.ctrlKey || event.metaKey
   if (event.key === 'Escape') {
     event.preventDefault()
-    void closePin()
+    if (event.repeat) return
+    await closePin()
   } else if (mod && event.key.toLowerCase() === 'c') {
     event.preventDefault()
     void copyImage()
@@ -342,6 +351,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  setPinHover(false)
   window.removeEventListener('pointermove', onResizePointerMove)
   window.removeEventListener('pointerup', onResizePointerUp)
   window.removeEventListener('pointercancel', onResizePointerUp)
@@ -359,6 +369,8 @@ onUnmounted(() => {
 <template>
   <div
     class="pin-root"
+    @pointerenter="setPinHover(true)"
+    @pointerleave="setPinHover(false)"
     :style="{ '--pin-background': pinBackground, '--pin-pad': `${pinPad}px` }"
     @pointerdown="onRootPointerDown"
     @pointermove="onRootPointerMove"

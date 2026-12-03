@@ -182,19 +182,19 @@ pub fn register_shortcuts(app: &AppHandle) {
                     if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
                         // During a capture Alt+D pins the current selection, the
                         // same as the toolbar button; the overlay owns that action.
-                        if crate::capture::is_capture_active(&app_handle) {
+                        if let Some(generation) = crate::capture::active_generation(&app_handle) {
                             let _ = app_handle.emit_to(
                                 crate::capture::OVERLAY_LABEL,
                                 "capture-pin-request",
-                                (),
+                                generation,
                             );
                             // DOM fallback when Tauri listen callbacks were dropped (HMR).
                             if let Some(overlay) =
                                 app_handle.get_webview_window(crate::capture::OVERLAY_LABEL)
                             {
-                                let _ = overlay.eval(
-                                    "window.dispatchEvent(new CustomEvent('markeron-capture-pin'))",
-                                );
+                                let _ = overlay.eval(format!(
+                                    "window.dispatchEvent(new CustomEvent('markeron-capture-pin', {{ detail: {generation} }}))"
+                                ));
                             }
                             return;
                         }

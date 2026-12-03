@@ -12,6 +12,7 @@ let host: HTMLDivElement
 let releaseDefaultRect: (rect: Rect | null) => void
 let hoverAtCursor: Rect | null = null
 let hoverRect: Rect | null = null
+const pinCalls = vi.fn()
 let originalSetPointerCapture: typeof HTMLElement.prototype.setPointerCapture | undefined
 let originalReleasePointerCapture: typeof HTMLElement.prototype.releasePointerCapture | undefined
 let originalRequestAnimationFrame: typeof requestAnimationFrame | undefined
@@ -48,11 +49,13 @@ beforeEach(() => {
   releaseDefaultRect = () => {}
   hoverAtCursor = null
   hoverRect = null
+  pinCalls.mockClear()
   const pending = new Promise<Rect | null>((resolve) => {
     releaseDefaultRect = resolve
   })
   mockIPC(
-    (command) => {
+    (command, args) => {
+      if (command === 'capture_pin') return pinCalls(args)
       if (command === 'get_capture_generation') return 1
       if (command === 'get_capture_default_rect') return pending
       if (command === 'capture_hover_rect_at_cursor') return hoverAtCursor
@@ -156,6 +159,33 @@ describe('capture hover selection', () => {
     expect(box?.style.left).toBe('40px')
     expect(box?.style.width).toBe('500px')
     expect(host.querySelector('.capture-handle')).toBeNull()
+  })
+})
+
+describe('pin shortcut', () => {
+  it('pins only the dragged region once across delayed deliveries and ignores a previous session', async () => {
+    app = createApp(CaptureOverlay)
+    app.mount(host)
+    await flush()
+    releaseDefaultRect({ x: 0, y: 0, width: 1280, height: 800 })
+    await flush()
+    await pointer('pointerdown', 200, 200)
+    await pointer('pointermove', 500, 450)
+    await pointer('pointerup', 500, 450)
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { altKey: true, code: 'KeyD', key: 'd' }))
+    await emit('capture-pin-request', 0)
+    await flush()
+    expect(pinCalls).not.toHaveBeenCalled()
+
+    await emit('capture-pin-request', 1)
+    await flush() // The IPC has returned but the pin webview has not shown itself yet.
+    window.dispatchEvent(new CustomEvent('markeron-capture-pin', { detail: 1 }))
+    await flush()
+    expect(pinCalls).toHaveBeenCalledTimes(1)
+    expect(pinCalls).toHaveBeenCalledWith(
+      expect.objectContaining({ generation: 1, selection: { x: 200, y: 200, width: 300, height: 250 } }),
+    )
   })
 })
 

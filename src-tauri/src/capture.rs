@@ -77,6 +77,15 @@ struct CaptureResult {
 struct CaptureImage {
     data: Mutex<Option<Result<CaptureResult, String>>>,
     ready: Condvar,
+    pin_in_flight: AtomicBool,
+}
+
+struct PinClaim<'a>(&'a AtomicBool);
+
+impl Drop for PinClaim<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
 }
 
 impl CaptureImage {
@@ -84,7 +93,15 @@ impl CaptureImage {
         Self {
             data: Mutex::new(None),
             ready: Condvar::new(),
+            pin_in_flight: AtomicBool::new(false),
         }
+    }
+
+    fn claim_pin(&self) -> Option<PinClaim<'_>> {
+        self.pin_in_flight
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .ok()
+            .map(|_| PinClaim(&self.pin_in_flight))
     }
 
     fn publish(&self, result: Result<CaptureResult, String>) {
@@ -167,6 +184,9 @@ pub struct CaptureState {
     generation: Arc<AtomicU64>,
     /// Set once the capture UI is shown and focused.
     overlay_ready: Arc<AtomicBool>,
+    /// Showing the native window wakes its webview; it does not mean Vue
+    /// received capture-started. Only the frontend can acknowledge that.
+    ui_ack_generation: Arc<AtomicU64>,
     /// Generation for which a warm pin webview was already scheduled. Stops the
     /// UI watchdog from spawning multiple WebView2 instances per Alt+S.
     prewarm_generation: Arc<AtomicU64>,
@@ -603,18 +623,6 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
         bake_ink: include_ink,
     });
 
-    // Start the warm pin webview as soon as the session exists so Alt+D does not
-    // wait on a cold WebView2 create after the user finishes selecting.
-    if state.claim_prewarm(generation) {
-        let app_for_warm = app.clone();
-        std::thread::Builder::new()
-            .name("markeron-pin-prewarm".into())
-            .spawn(move || {
-                crate::pin::prewarm_capture_pin(&app_for_warm);
-            })
-            .ok();
-    }
-
     let capture_image = image.clone();
     let app_for_capture = app.clone();
     let overlay_ready = state.overlay_ready.clone();
@@ -668,40 +676,6 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
             #[cfg(target_os = "windows")]
             crate::win32::hide_shell_popups();
 
-            // GDI preview skips ink compositing — only use it when we are not
-            // baking drawing pixels into the freeze. Encode at the native
-            // monitor resolution: downscaling to CSS pixels makes text soft on
-            // 125% / 150% / Retina displays once the webview scales it back up.
-            let mut preview_path: Option<String> = None;
-            #[cfg(target_os = "windows")]
-            if !include_ink {
-                if let Ok(path) = new_preview_path() {
-                    if crate::win32::capture_preview_png(
-                        rect.0,
-                        rect.1,
-                        rect.2,
-                        rect.3,
-                        &path,
-                    )
-                    .is_some()
-                    {
-                        let path = path.to_string_lossy().into_owned();
-                        preview_path = Some(path.clone());
-                        if capture_session_still_live(&app_for_capture, capture_generation) {
-                            let _ = app_for_capture.emit_to(
-                                OVERLAY_LABEL,
-                                "capture-preview-ready",
-                                path,
-                            );
-                        }
-                    }
-                }
-            }
-
-            if !capture_session_still_live(&app_for_capture, capture_generation) {
-                return;
-            }
-
             let captured = if let Some(join) = desktop_join {
                 match join.join() {
                     Ok(result) => result,
@@ -741,7 +715,7 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
                     let image = Arc::new(image);
                     capture_image.publish(Ok(CaptureResult {
                         image: image.clone(),
-                        preview_path: preview_path.clone(),
+                        preview_path: None,
                     }));
                     if capture_session_still_live(&app_for_capture, capture_generation) {
                         if let Some(overlay) =
@@ -757,7 +731,7 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
                             capture_generation,
                         );
                     }
-                    if preview_path.is_none() {
+                    if capture_session_still_live(&app_for_capture, capture_generation) {
                         match write_preview_png(&image) {
                             Ok(path) => {
                                 if capture_session_still_live(
@@ -797,11 +771,15 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
 
     // Show selection UI immediately. Bake-ink keeps drawing painted until the
     // freeze preview loads (see App.vue holdDrawingForCapture).
+    // Hidden webviews may defer JS until activation. Wake the native window
+    // before asking Vue to mount, not after a round trip through that webview.
+    if let Err(err) = reveal_capture_window(app, generation) {
+        tracing::warn!("Initial capture window show failed (gen={generation}): {err}");
+    }
     dispatch_capture_started(app, generation, include_ink);
     // Vite HMR / a late-loading overlay can drop Tauri `listen` callbacks
-    // (`handlerId` errors). If the frontend never calls `show_capture_window`,
-    // Alt+S looks like a no-op even though the session is active — nudge the
-    // webview via DOM + a forced show when `overlay_ready` stays false.
+    // (`handlerId` errors). Keep redelivering until the frontend acknowledges,
+    // even if the native window was already shown successfully.
     schedule_capture_ui_watchdog(app.clone(), generation);
     Ok(())
 }
@@ -822,16 +800,16 @@ fn schedule_capture_ui_watchdog(app: AppHandle, generation: u64) {
             if !state.is_active() || state.generation() != generation {
                 return;
             }
-            if state.overlay_ready.load(Ordering::SeqCst) {
+            if state.ui_ack_generation.load(Ordering::SeqCst) == generation {
                 return;
             }
             let bake_ink = state.with(|session| session.bake_ink).unwrap_or(false);
-            tracing::warn!("capture UI not ready after 100ms (gen={generation}); forcing show");
+            tracing::debug!("capture UI has not acknowledged gen={generation}; resending start");
             // Preserve bakeInk so the FE does not drop the drawing hold mid-freeze.
             dispatch_capture_started(&app, generation, bake_ink);
-            // Only one forced show: each call would otherwise schedule another
-            // WebView2 prewarm and can crash the shared browser process.
-            let _ = show_capture_window(app.clone(), generation);
+            if !state.overlay_ready.load(Ordering::SeqCst) {
+                let _ = reveal_capture_window(&app, generation);
+            }
 
             for delay_ms in [270_u64, 450] {
                 std::thread::sleep(Duration::from_millis(delay_ms));
@@ -841,7 +819,7 @@ fn schedule_capture_ui_watchdog(app: AppHandle, generation: u64) {
                 if !state.is_active() || state.generation() != generation {
                     return;
                 }
-                if state.overlay_ready.load(Ordering::SeqCst) {
+                if state.ui_ack_generation.load(Ordering::SeqCst) == generation {
                     return;
                 }
                 let bake_ink = state.with(|session| session.bake_ink).unwrap_or(false);
@@ -1423,6 +1401,20 @@ fn preview_file_data_url(path: &std::path::Path) -> Result<String, String> {
 
 #[tauri::command]
 pub fn show_capture_window(app: AppHandle, generation: u64) -> Result<(), String> {
+    let state = app.state::<CaptureState>();
+    if !state.matches_generation(generation) {
+        return Ok(());
+    }
+    if !state.overlay_ready.load(Ordering::SeqCst) {
+        reveal_capture_window(&app, generation)?;
+    }
+    state
+        .ui_ack_generation
+        .fetch_max(generation, Ordering::SeqCst);
+    Ok(())
+}
+
+fn reveal_capture_window(app: &AppHandle, generation: u64) -> Result<(), String> {
     let Some(state) = app.try_state::<CaptureState>() else {
         return Ok(());
     };
@@ -1454,10 +1446,8 @@ pub fn show_capture_window(app: AppHandle, generation: u64) -> Result<(), String
     state.set_overlay_ready(true);
     // Overlay just raised itself — put prepared pins back on top so they stay
     // visible through the freeze (they remain click-through until restore).
-    crate::pin::raise_pins_above_capture(&app);
-    // Prewarm is claimed at capture start. If that thread lost the race (e.g.
-    // capture ended before spawn ran), claim again here without the old 120ms
-    // delay so a late show still arms a warm pin for Alt+D.
+    crate::pin::raise_pins_above_capture(app);
+    // Do not make waking the selection window compete with creating a pin webview.
     if state.claim_prewarm(generation) {
         let app_for_warm = app.clone();
         std::thread::Builder::new()
@@ -1540,6 +1530,7 @@ fn schedule_pin_overlay_release(app: AppHandle, generation: u64) {
 pub async fn capture_pin(
     app: AppHandle,
     state: tauri::State<'_, CaptureState>,
+    generation: u64,
     selection: SelectionRect,
     viewport_width: f64,
     viewport_height: f64,
@@ -1547,7 +1538,17 @@ pub async fn capture_pin(
     let (image, window_origin, window_scale) = state
         .snapshot()
         .ok_or_else(|| "No active capture".to_string())?;
-    let generation = state.generation();
+    let Some(_claim) = image.claim_pin() else {
+        return Ok(());
+    };
+    // Revalidate after acquiring the claim: another request may have already
+    // presented the pin and taken the session while this one held a snapshot.
+    if !state.matches_generation(generation)
+        || state.with(|session| Arc::ptr_eq(&session.image, &image)) != Some(true)
+    {
+        return Err("Capture was cancelled".into());
+    }
+    let image = image.clone();
     // Condvar wait must not block the async IPC worker: the overlay's safety
     // hide and Esc cancel are themselves invokes on the same webview.
     // Crop + warm wait + BMP encode on a blocking pool so the async IPC worker
@@ -1681,6 +1682,15 @@ mod tests {
 
     fn solid(width: u32, height: u32) -> RgbaImage {
         RgbaImage::from_pixel(width, height, Rgba([12, 34, 56, 255]))
+    }
+
+    #[test]
+    fn duplicate_pin_is_excluded_but_a_failed_attempt_can_retry() {
+        let frame = CaptureImage::new();
+        let first = frame.claim_pin().unwrap();
+        assert!(frame.claim_pin().is_none());
+        drop(first);
+        assert!(frame.claim_pin().is_some());
     }
 
     #[test]

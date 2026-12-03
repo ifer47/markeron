@@ -39,6 +39,7 @@ const holdDrawingForCapture = ref(false)
 const captureFrameReady = ref(false)
 const unlisteners: Array<() => void> = []
 let captureSyncTimer: ReturnType<typeof setInterval> | null = null
+let captureEventRevision = 0
 
 if (mode.value === 'settings') {
   document.documentElement.classList.add('settings')
@@ -55,6 +56,7 @@ function setCaptureActive(active: boolean) {
 }
 
 function beginCaptureUi(payload?: CaptureStartedPayload | number) {
+  captureEventRevision++
   const bake = typeof payload === 'object' && payload != null ? !!payload.bakeInk : false
   // Sticky: a later watchdog re-dispatch with bakeInk:false must not clear the hold
   // or the transparent capture layer punches through to the bare desktop.
@@ -78,8 +80,12 @@ function onCaptureFrameReady() {
  * Rising edge belongs to capture-started so we do not hide drawing mid-freeze.
  */
 async function syncCaptureActiveFromBackend(opts?: { allowStart?: boolean }) {
+  const revision = captureEventRevision
   try {
     const active = await invoke<boolean>('capture_is_active')
+    // A reply sampled while hidden must not unmount the selection that the
+    // shortcut just opened (or revive one that Esc has since dismissed).
+    if (revision !== captureEventRevision) return
     if (!active) {
       setCaptureActive(false)
       return
@@ -130,7 +136,10 @@ onMounted(async () => {
         await listen<CaptureStartedPayload>('capture-started', (event) => {
           beginCaptureUi(event.payload)
         }),
-        await listen('capture-ended', () => setCaptureActive(false)),
+        await listen('capture-ended', () => {
+          captureEventRevision++
+          setCaptureActive(false)
+        }),
       )
     } catch (error) {
       console.error('Failed to arm capture listeners:', error)

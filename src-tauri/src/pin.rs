@@ -888,13 +888,10 @@ fn write_pin_bmp_owned(image: RgbaImage, label: &str) -> Result<String, String> 
             image::ExtendedColorType::Rgba8,
         )
         .map_err(|e| format!("Failed to encode pin image: {e}"))?;
+    // The webview reads this temporary file through the OS cache; it needs all
+    // bytes flushed from BufWriter, not a synchronous durable disk commit.
     writer
         .flush()
-        .map_err(|e| format!("Failed to flush pin image: {e}"))?;
-    let file = writer
-        .into_inner()
-        .map_err(|e| format!("Failed to flush pin image: {e}"))?;
-    file.sync_all()
         .map_err(|e| format!("Failed to flush pin image: {e}"))?;
     Ok(path.to_string_lossy().into_owned())
 }

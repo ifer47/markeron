@@ -365,7 +365,7 @@ let pendingOutput: 'copy' | 'pin' | null = null
 let actionInFlight = false
 
 async function runAction(action: 'copy' | 'pin') {
-  if (!hasSelection.value || !selection.value) return
+  if (!ready.value || busy.value || actionInFlight || !hasSelection.value || !selection.value) return
   if (!freezeReadyForOutput()) {
     // Show processing immediately while the freeze/ink buffer catches up.
     pendingOutput = action
@@ -373,7 +373,6 @@ async function runAction(action: 'copy' | 'pin') {
     error.value = ''
     return
   }
-  if (actionInFlight) return
   actionInFlight = true
   pendingOutput = null
   busy.value = true
@@ -403,7 +402,7 @@ async function runAction(action: 'copy' | 'pin') {
       }, 5000)
       // The pin webview hides this overlay only after its image has decoded,
       // so the pinned image appears without a white flash or empty gap.
-      await invoke('capture_pin', payload)
+      await invoke('capture_pin', { ...payload, generation: captureUiGeneration })
     }
   } catch (err) {
     console.error('Screenshot action failed:', err)
@@ -422,6 +421,7 @@ function flushPendingOutput() {
   if (!pendingOutput || !freezeReadyForOutput() || actionInFlight) return
   const action = pendingOutput
   pendingOutput = null
+  busy.value = false
   void runAction(action)
 }
 
@@ -452,17 +452,18 @@ function onKeyDown(event: KeyboardEvent) {
     void runAction('copy')
     return
   }
-  if (!mod && event.altKey && event.code === 'KeyD') {
-    if (!hasSelection.value) return
-    event.preventDefault()
-    void runAction('pin')
-  }
 }
 
-let unlistenCapture: (() => void) | null = null
-let unlistenDomCapture: (() => void) | null = null
-let unlistenPreview: (() => void) | null = null
-let unlistenPinRequest: (() => void) | null = null
+let disposed = false
+const cleanups: (() => void)[] = []
+
+// listen() is asynchronous. A quick cancel/remount must not leave the old
+// component listening with its own (often work-area-sized) selection.
+function keepListener(stop: () => void) {
+  if (disposed) stop()
+  else cleanups.push(stop)
+  return !disposed
+}
 let pinReleaseTimer: ReturnType<typeof setTimeout> | null = null
 /** Bumped on each start/unmount so a stalled show_capture_window cannot block later captures. */
 let captureUiEpoch = 0
@@ -600,7 +601,7 @@ async function settleCaptureViewport(staleKey: string, epoch: number) {
 }
 
 async function startCaptureUi(generation: number) {
-  if (!Number.isFinite(generation)) return
+  if (disposed || !Number.isFinite(generation)) return
   // The DOM event, the Tauri listener, and the show watchdog all deliver the
   // same generation. Rebuilding the selection flashes the rect already on screen.
   if (generation === captureUiGeneration) return
@@ -693,12 +694,13 @@ async function init() {
   updateViewport()
   window.addEventListener('resize', updateViewport)
   window.addEventListener('keydown', onKeyDown)
-  unlistenCapture = await listen<{ generation: number } | number>('capture-started', (event) => {
+  const stopCapture = await listen<{ generation: number } | number>('capture-started', (event) => {
     const payload = event.payload
     const generation = typeof payload === 'number' ? payload : payload?.generation
     if (!Number.isFinite(generation)) return
     void startCaptureUi(generation as number)
   })
+  if (!keepListener(stopCapture)) return
   // Same DOM path the Rust watchdog uses when Tauri listen callbacks die after HMR.
   const onDomCaptureStarted = (event: Event) => {
     const detail = (event as CustomEvent<{ generation: number } | number>).detail
@@ -707,36 +709,33 @@ async function init() {
     void startCaptureUi(generation)
   }
   window.addEventListener('markeron-capture-started', onDomCaptureStarted)
-  unlistenDomCapture = () => {
+  cleanups.push(() => {
     window.removeEventListener('markeron-capture-started', onDomCaptureStarted)
-  }
-  unlistenPreview = await listen<string>('capture-preview-ready', (event) => {
+  })
+  const stopPreview = await listen<string>('capture-preview-ready', (event) => {
     showPreview(event.payload)
   })
+  if (!keepListener(stopPreview)) return
   const stopBufferReady = await listen('capture-buffer-ready', () => {
     markBufferReady()
   })
+  if (!keepListener(stopBufferReady)) return
   const onDomBufferReady = () => markBufferReady()
   window.addEventListener('marketon-capture-buffer-ready', onDomBufferReady)
-  const previousUnlistenPreview = unlistenPreview
-  unlistenPreview = () => {
+  cleanups.push(() => {
     window.removeEventListener('marketon-capture-buffer-ready', onDomBufferReady)
-    stopBufferReady()
-    previousUnlistenPreview?.()
-  }
+  })
   // The global Alt+D is swallowed by the OS while it is registered, so the
   // backend forwards the press to the overlay as a pin request.
-  unlistenPinRequest = await listen('capture-pin-request', () => {
-    requestPinFromShortcut()
+  const stopPin = await listen<number>('capture-pin-request', ({ payload }) => {
+    if (payload === captureUiGeneration) requestPinFromShortcut()
   })
-  const onDomCapturePin = () => requestPinFromShortcut()
-  window.addEventListener('markeron-capture-pin', onDomCapturePin)
-  const stopDomPin = () => window.removeEventListener('markeron-capture-pin', onDomCapturePin)
-  const previousUnlistenPin = unlistenPinRequest
-  unlistenPinRequest = () => {
-    stopDomPin()
-    previousUnlistenPin?.()
+  if (!keepListener(stopPin)) return
+  const onDomCapturePin = (event: Event) => {
+    if ((event as CustomEvent<number>).detail === captureUiGeneration) requestPinFromShortcut()
   }
+  window.addEventListener('markeron-capture-pin', onDomCapturePin)
+  cleanups.push(() => window.removeEventListener('markeron-capture-pin', onDomCapturePin))
   // The event may have fired before this component mounted; show the pending session now.
   try {
     const generation = await invoke<number>('get_capture_generation')
@@ -751,17 +750,12 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  disposed = true
+  ready.value = false
   captureUiEpoch += 1
   window.removeEventListener('resize', updateViewport)
   window.removeEventListener('keydown', onKeyDown)
-  unlistenDomCapture?.()
-  unlistenDomCapture = null
-  unlistenCapture?.()
-  unlistenCapture = null
-  unlistenPreview?.()
-  unlistenPreview = null
-  unlistenPinRequest?.()
-  unlistenPinRequest = null
+  cleanups.splice(0).forEach((stop) => stop())
   if (hoverTimer) {
     clearTimeout(hoverTimer)
     hoverTimer = null

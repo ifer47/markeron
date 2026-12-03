@@ -1,6 +1,7 @@
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 compile_error!("MarkerOn only supports Windows and macOS.");
 
+mod capture;
 mod clipboard;
 mod commands;
 mod config;
@@ -13,6 +14,7 @@ mod macos;
 mod macos_cursor;
 mod monitor;
 mod overlay;
+mod pin;
 mod portable;
 mod shortcuts;
 #[cfg(target_os = "windows")]
@@ -27,7 +29,7 @@ use std::sync::Mutex;
 use tauri::{
     menu::{MenuBuilder, MenuItemBuilder},
     tray::{TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder,
+    AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder,
 };
 use tracing::{info, warn};
 
@@ -39,14 +41,94 @@ pub use overlay::{
     setup_overlay_size, toggle_drawing, toggle_penetration_mode,
 };
 
+/// Serve frozen-screen previews and pinned images from MarkerOn's temp directory.
+///
+/// The asset protocol's scope rules were unreliable here, so this tiny custom
+/// protocol is limited to `%TEMP%/MarkerOn` and only serves files we wrote.
+/// True when `path` resolves under the MarkerOn temp dir.
+///
+/// WebView2 can rewrite drive/path casing in the request URL; Rust's
+/// `Path::starts_with` is case-sensitive even on Windows, so also accept an
+/// ASCII-case-insensitive prefix match on the normalized string form.
+pub(crate) fn is_marketon_temp_bmp(path: &std::path::Path, dir: &std::path::Path) -> bool {
+    let allowed_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| {
+            let pin_or_preview = name.starts_with("capture-preview-") || name.starts_with("pin-");
+            let ext_ok = name.ends_with(".bmp") || name.ends_with(".png");
+            pin_or_preview && ext_ok
+        });
+    if !allowed_name {
+        return false;
+    }
+    if path
+        .components()
+        .any(|part| matches!(part, std::path::Component::ParentDir))
+    {
+        return false;
+    }
+    if path.starts_with(dir) {
+        return true;
+    }
+    let req = path.to_string_lossy().replace('/', "\\");
+    let base = dir.to_string_lossy().replace('/', "\\");
+    req.len() > base.len()
+        && req.as_bytes()[..base.len()].eq_ignore_ascii_case(base.as_bytes())
+        && req.as_bytes().get(base.len()) == Some(&b'\\')
+}
+
+fn serve_temp_bmp(
+    _ctx: tauri::UriSchemeContext<'_, tauri::Wry>,
+    request: tauri::http::Request<Vec<u8>>,
+) -> tauri::http::Response<Vec<u8>> {
+    use tauri::http::{Response, StatusCode};
+
+    let raw = percent_encoding::percent_decode_str(request.uri().path().trim_start_matches('/'))
+        .decode_utf8_lossy()
+        .to_string();
+    let path = std::path::PathBuf::from(&raw);
+    let dir = std::env::temp_dir().join("MarkerOn");
+
+    let not_found = || {
+        Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .body(Vec::new())
+            .unwrap()
+    };
+    if !is_marketon_temp_bmp(&path, &dir) {
+        return Response::builder()
+            .status(StatusCode::FORBIDDEN)
+            .body(Vec::new())
+            .unwrap();
+    }
+    let content_type = if path.extension().and_then(|e| e.to_str()) == Some("png") {
+        "image/png"
+    } else {
+        "image/bmp"
+    };
+    match std::fs::read(&path) {
+        Ok(bytes) => Response::builder()
+            .status(StatusCode::OK)
+            .header("Content-Type", content_type)
+            .header("Cache-Control", "no-store")
+            .body(bytes)
+            .unwrap(),
+        Err(_) => not_found(),
+    }
+}
+
 pub fn rebuild_tray_menu(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let s = i18n::strings();
     if let Some(tray) = app.tray_by_id("main") {
+        let screenshot_item = MenuItemBuilder::with_id("screenshot", s.screenshot).build(app)?;
         let settings_item = MenuItemBuilder::with_id("settings", s.settings).build(app)?;
         let help_item = MenuItemBuilder::with_id("help", s.help).build(app)?;
         let about_item = MenuItemBuilder::with_id("about", s.about).build(app)?;
         let quit_item = MenuItemBuilder::with_id("quit", s.quit).build(app)?;
         let menu = MenuBuilder::new(app)
+            .item(&screenshot_item)
+            .separator()
             .item(&settings_item)
             .item(&help_item)
             .item(&about_item)
@@ -68,6 +150,20 @@ fn install_main_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> 
         .show_menu_on_left_click(false)
         .build(app)?;
     Ok(())
+}
+
+/// Hide the tray icon before the process goes away. Abrupt console stops (and
+/// Windows shell caching) otherwise leave a ghost MarkerOn icon until hover.
+fn remove_main_tray(app: &AppHandle) {
+    if let Some(tray) = app.tray_by_id("main") {
+        let _ = tray.set_visible(false);
+    }
+}
+
+fn shutdown_from_console(app: &AppHandle) {
+    crate::monitor::release_drawing_cursor_clip();
+    remove_main_tray(app);
+    app.exit(0);
 }
 
 fn open_settings(app: &AppHandle) {
@@ -182,6 +278,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .register_uri_scheme_protocol("markeron", serve_temp_bmp)
         .manage(AppState {
             config: Mutex::new(AppConfig::default()),
             overlay_mode: Mutex::new(overlay::OverlayMode::Hidden),
@@ -189,6 +286,8 @@ pub fn run() {
             whiteboard_mode: Mutex::new(false),
             diagnostic_events: Mutex::new(diagnostics::DiagnosticBuffer::default()),
         })
+        .manage(capture::CaptureState::default())
+        .manage(pin::PinManager::default())
         .invoke_handler(tauri::generate_handler![
             commands::get_config,
             commands::get_overlay_pointer_position,
@@ -221,6 +320,27 @@ pub fn run() {
             diagnostics::reveal_diagnostics_file,
             clipboard::copy_screen,
             clipboard::copy_whiteboard,
+            capture::capture_is_active,
+            capture::get_capture_generation,
+            capture::submit_capture_ink,
+            capture::get_capture_default_rect,
+            capture::get_capture_window_rects,
+            capture::capture_hover_rect,
+            capture::capture_hover_rect_at_cursor,
+            capture::get_capture_preview,
+            capture::capture_preview_data_url,
+            capture::show_capture_window,
+            capture::hide_capture_window,
+            capture::capture_copy,
+            capture::capture_pin,
+            capture::capture_cancel,
+            pin::get_pin_image,
+            pin::get_pin_data_url,
+            pin::pin_warm_ready,
+            pin::show_pin_window,
+            pin::pin_copy,
+            pin::pin_save,
+            pin::pin_close,
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -252,9 +372,15 @@ pub fn run() {
 
             install_main_tray(&handle)?;
             rebuild_tray_menu(&handle).ok();
+            crate::pin::cleanup_stale_pin_files();
 
             if let Some(tray) = app.tray_by_id("main") {
                 tray.on_menu_event(move |app, event| match event.id().as_ref() {
+                    "screenshot" => {
+                        if let Err(err) = capture::start_capture_from_tray(app) {
+                            warn!("Screenshot failed: {err}");
+                        }
+                    }
                     "settings" => open_settings(app),
                     "help" => open_settings_tab(app, Some("help")),
                     "about" => open_settings_tab(app, Some("about")),
@@ -307,10 +433,27 @@ pub fn run() {
 
             let ctrlc_handle = handle.clone();
             ctrlc::set_handler(move || {
-                crate::monitor::release_drawing_cursor_clip();
-                ctrlc_handle.exit(0);
+                shutdown_from_console(&ctrlc_handle);
+                // Git Bash / tauri may tear down the console before the event
+                // loop drains; force-exit so we never leave a tray orphan.
+                std::thread::spawn(|| {
+                    std::thread::sleep(std::time::Duration::from_millis(750));
+                    std::process::exit(0);
+                });
             })
             .ok();
+
+            #[cfg(target_os = "windows")]
+            {
+                let host_handle = handle.clone();
+                win32::watch_cargo_host_then(move || {
+                    shutdown_from_console(&host_handle);
+                    std::thread::spawn(|| {
+                        std::thread::sleep(std::time::Duration::from_millis(750));
+                        std::process::exit(0);
+                    });
+                });
+            }
 
             Ok(())
         })
@@ -319,12 +462,25 @@ pub fn run() {
                 if window.label() == "overlay" || window.label() == "toolbar" =>
             {
                 api.prevent_close();
-                window.hide().ok();
+                let app = window.app_handle();
+                if window.label() == "overlay" && capture::is_capture_active(app) {
+                    // Alt+F4 during a capture must end the session like Esc.
+                    // Hiding only the window would leave an invisible drawing
+                    // session that the next Alt+S tries to "cancel" back into.
+                    let state = app.state::<capture::CaptureState>();
+                    capture::cancel_capture(app, &state);
+                } else {
+                    window.hide().ok();
+                }
             }
             tauri::WindowEvent::Focused(false) if window.label() == "overlay" => {
                 let app = window.app_handle();
-                let state = app.state::<AppState>();
-                overlay::on_overlay_focus_lost(app, &state);
+                // During screenshot capture the overlay may briefly lose focus to
+                // its own pin/dialog; do not treat that as an annotation exit.
+                if !capture::is_capture_active(app) {
+                    let state = app.state::<AppState>();
+                    overlay::on_overlay_focus_lost(app, &state);
+                }
             }
             // WebView2 can lose the transparent clear color after long idle /
             // GPU recycle and repaint opaque black once it regains focus.
@@ -355,8 +511,48 @@ pub fn run() {
                 // preserved-layer Esc binding if the ink is still on screen.
                 overlay::sync_preserved_escape(window.app_handle());
             }
+            tauri::WindowEvent::Focused(_) | tauri::WindowEvent::Destroyed
+                if window.label().starts_with("pin-") =>
+            {
+                // Focused pins own Esc. Re-arm on blur/close even if focus
+                // goes straight to another application's window.
+                overlay::sync_preserved_escape(window.app_handle());
+            }
             _ => {}
         })
-        .run(tauri::generate_context!())
-        .expect("error while running MarkerOn");
+        .build(tauri::generate_context!())
+        .expect("error while building MarkerOn")
+        .run(|app_handle, event| {
+            if matches!(event, RunEvent::ExitRequested { .. } | RunEvent::Exit) {
+                remove_main_tray(app_handle);
+                crate::monitor::release_drawing_cursor_clip();
+            }
+        });
+}
+
+#[cfg(test)]
+mod marketon_protocol_tests {
+    use super::is_marketon_temp_bmp;
+    use std::path::PathBuf;
+
+    #[test]
+    fn marketon_temp_bmp_allows_case_insensitive_prefix() {
+        let dir = PathBuf::from(r"C:\Users\demo\AppData\Local\Temp\MarkerOn");
+        let path = PathBuf::from(r"c:\users\demo\AppData\Local\Temp\MarkerOn\pin-1.bmp");
+        assert!(is_marketon_temp_bmp(&path, &dir));
+    }
+
+    #[test]
+    fn marketon_temp_bmp_rejects_escape() {
+        let dir = PathBuf::from(r"C:\Users\demo\AppData\Local\Temp\MarkerOn");
+        let path = PathBuf::from(r"C:\Users\demo\AppData\Local\Temp\MarkerOn\..\pin-1.bmp");
+        assert!(!is_marketon_temp_bmp(&path, &dir));
+    }
+
+    #[test]
+    fn marketon_temp_bmp_rejects_other_names() {
+        let dir = PathBuf::from(r"C:\Users\demo\AppData\Local\Temp\MarkerOn");
+        let path = PathBuf::from(r"C:\Users\demo\AppData\Local\Temp\MarkerOn\secret.bmp");
+        assert!(!is_marketon_temp_bmp(&path, &dir));
+    }
 }

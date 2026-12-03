@@ -20,6 +20,8 @@ import {
   OVERLAY_STATE_REQUEST_EVENT,
   TOOLBAR_DRAGGING_EVENT,
   TOOLBAR_PANEL_HOVER_EVENT,
+  PIN_HOVER_EVENT,
+  type PinHover,
   TOOLBAR_POINTER_UP_EVENT,
   TOOLBAR_PANEL_HEIGHT_EVENT,
   OVERLAY_POINTER_SCREEN_EVENT,
@@ -126,9 +128,11 @@ const toolbarVisibility = ref<ToolbarVisibility>('space')
 const toolbarPinned = computed(() => isToolbarPinned(toolbarVisibility.value))
 const showToolbarPopup = ref(false)
 const toolbarPanelHovered = ref(false)
+const hoveredPin = ref<string | null>(null)
 const toolbarPanelDragging = ref(false)
 /** Hide overlay chrome during screen capture so panels are not in the clipboard image. */
 const hideUiForCapture = ref(false)
+const props = defineProps<{ captureActive?: boolean }>()
 const sessionActive = computed(() => active.value || penetrationMode.value)
 /** No pointer/keyboard interaction: the overlay is only a layer of ink over the desktop. */
 const pointerThrough = computed(() => penetrationMode.value || preservedMode.value)
@@ -407,6 +411,7 @@ const {
   canClear,
   clearAll,
   exportAsDataURL,
+  exportCaptureInkLayer,
   hardReset,
   redrawAll,
   beginDrag,
@@ -870,6 +875,9 @@ function onGlobalPointerUp(e: PointerEvent) {
 }
 
 function onGlobalPointerMove(e: PointerEvent) {
+  // A real overlay event proves the pointer returned, even if a pin was
+  // destroyed without sending leave. An OS cursor poll does not prove that.
+  hoveredPin.value = null
   lastPointerX = e.clientX
   lastPointerY = e.clientY
   lastScreenX = e.screenX
@@ -1972,7 +1980,7 @@ function placeStampAt(x: number, y: number) {
   logActionEvent('stamp placed', { kind: getStampKind(), label })
 }
 
-const onKeyDown = createKeyDownHandler(
+const handleDrawingKeyDown = createKeyDownHandler(
   {
     active,
     penetrationMode,
@@ -2023,6 +2031,7 @@ const onKeyDown = createKeyDownHandler(
       clearSelectionHover()
     },
     togglePenetrationMode,
+    exitPenetrationMode: () => invoke('exit_penetration_mode'),
     enterWhiteboardMode,
     exitWhiteboardMode,
     copyScreen: () => {
@@ -2127,11 +2136,11 @@ const canvasCursor = computed(() => {
   if (currentTool.value === 'stamp') return 'crosshair'
   if (currentTool.value === 'select') return 'default'
   if (showQuickColors.value) return 'default'
-  if (wantsCustomCursor.value) return isMacOS() ? MAC_HIDDEN_CURSOR : 'none'
+  if (showCustomCursor.value) return isMacOS() ? MAC_HIDDEN_CURSOR : 'none'
   return 'default'
 })
 
-const showCustomCursor = computed(() => wantsCustomCursor.value)
+const showCustomCursor = computed(() => wantsCustomCursor.value && hoveredPin.value === null)
 
 // Fix cursor offset when switching tools/colors via shortcut while pointer is stationary
 watch([currentTool, currentColor, penCursorStyle, crosshairCursorStyle], () => {
@@ -2145,21 +2154,18 @@ watch(eraserCursorSize, () => {
   }
 })
 
-watch(showCustomCursor, (visible, wasVisible) => {
+watch(showCustomCursor, (visible) => {
   setMacOverlaySystemCursorHidden(visible)
-  if (visible) {
-    void (async () => {
-      // Re-focus overlay when resuming the custom pen (matches drawing-mode entry).
-      if (isMacOS() && !wasVisible) {
-        try {
-          await getCurrentWindow().setFocus()
-        } catch {
-          // non-fatal
-        }
-      }
-      await refreshCustomCursorPosition()
-    })()
-  }
+  if (visible) void refreshCustomCursorPosition()
+})
+
+// Keep the existing drawing-mode focus handoff, but never activate the
+// overlay just because the pointer moved out of a pin.
+watch(wantsCustomCursor, (wanted) => {
+  if (wanted && isMacOS() && hoveredPin.value === null)
+    void getCurrentWindow()
+      .setFocus()
+      .catch(() => {})
 })
 
 /** Let the toolbar receive hover/clicks while the cursor is over the panel (macOS). */
@@ -2362,6 +2368,13 @@ watch(
   () => syncOverlayStateToToolbar(),
 )
 
+function onKeyDown(e: KeyboardEvent) {
+  if (props.captureActive || hideUiForCapture.value) return
+  syncPointerModFromKey(e)
+  syncReshapeConstraintFromKey(e)
+  handleDrawingKeyDown(e)
+}
+
 function syncPointerModFromKey(e: KeyboardEvent) {
   if (e.key === 'Control' || e.key === 'Meta' || modDown(e)) {
     pointerModDown.value = modDown(e)
@@ -2385,7 +2398,7 @@ function onKeyUp(e: KeyboardEvent) {
   if (e.key === 'Control' || e.key === 'Meta') {
     pointerModDown.value = false
   }
-  syncReshapeConstraintFromKey(e)
+  if (!props.captureActive && !hideUiForCapture.value) syncReshapeConstraintFromKey(e)
 }
 
 const unlisteners: UnlistenFn[] = []
@@ -2400,8 +2413,6 @@ function resolveThemePref(general?: AppConfig['general']): ThemePreference {
 onMounted(async () => {
   void scheduleOverlayResize()
   window.addEventListener('resize', debouncedResize)
-  window.addEventListener('keydown', syncPointerModFromKey)
-  window.addEventListener('keydown', syncReshapeConstraintFromKey)
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('keyup', onKeyUp)
   watchDpr()
@@ -2477,6 +2488,82 @@ onMounted(async () => {
   unlisteners.push(
     await listen(OVERLAY_STATE_REQUEST_EVENT, () => {
       syncOverlayStateToToolbar()
+    }),
+  )
+
+  // Alt+S: hide pen chrome, export the canvas PNG for software compositing
+  // (BitBlt cannot reliably capture WebView2 ink), then let Rust bake it in.
+  let capturePrepareInFlight = false
+  const submitCaptureInk = async () => {
+    if (capturePrepareInFlight) return
+    capturePrepareInFlight = true
+    try {
+      hideUiForCapture.value = true
+      commitCurrentTextBox()
+      // Finish (do not drop) an in-progress stroke so Alt+D includes it.
+      finishActivePointerInteraction()
+      cancelSelectGestures()
+      clearSelection()
+      textBoxPos.value = null
+      showQuickColors.value = false
+      disposeTooltip()
+      // Overlay is excluded from BitBlt — export a tight ink bounds payload
+      // immediately so Rust can publish the pin buffer without a full-screen PNG.
+      let payload: {
+        pngBase64?: string | null
+        rgbaBase64?: string | null
+        width?: number
+        height?: number
+        offsetX?: number
+        offsetY?: number
+      } = { pngBase64: null }
+      try {
+        const layer = exportCaptureInkLayer(whiteboardMode.value ? whiteboardBgColor.value : undefined)
+        if (layer) {
+          payload = {
+            pngBase64: layer.pngBase64 ?? null,
+            rgbaBase64: layer.rgbaBase64 ?? null,
+            width: layer.width,
+            height: layer.height,
+            offsetX: layer.offsetX,
+            offsetY: layer.offsetY,
+          }
+        }
+      } catch (err) {
+        console.error('Failed to export capture ink:', err)
+      }
+      // Never submit an explicit empty layer on IPC failure: that unblocks Rust
+      // with "confirmed empty" and Alt+D pins a bare desktop while the hold
+      // still shows live ink. Retry once; if both fail, let the wait time out.
+      try {
+        await invoke('submit_capture_ink', payload)
+      } catch (err) {
+        console.error('Failed to submit capture ink:', err)
+        try {
+          await invoke('submit_capture_ink', payload)
+        } catch (retryErr) {
+          console.error('Retry submit capture ink failed:', retryErr)
+        }
+      }
+    } finally {
+      capturePrepareInFlight = false
+    }
+  }
+  unlisteners.push(
+    await listen('capture-prepare', () => {
+      void submitCaptureInk()
+    }),
+  )
+  const onDomCapturePrepare = () => {
+    void submitCaptureInk()
+  }
+  window.addEventListener('marketon-capture-prepare', onDomCapturePrepare)
+  unlisteners.push(() => {
+    window.removeEventListener('marketon-capture-prepare', onDomCapturePrepare)
+  })
+  unlisteners.push(
+    await listen('capture-ended', () => {
+      hideUiForCapture.value = false
     }),
   )
 
@@ -2597,6 +2684,13 @@ onMounted(async () => {
   )
 
   unlisteners.push(
+    await listen<PinHover>(PIN_HOVER_EVENT, ({ payload: { label, hovered } }) => {
+      if (hovered) hoveredPin.value = label
+      else if (hoveredPin.value === label) hoveredPin.value = null
+    }),
+  )
+
+  unlisteners.push(
     await listen<boolean>(TOOLBAR_PANEL_HOVER_EVENT, (event) => {
       if (isMacOS()) return
       if (!event.payload && toolbarPanelDragging.value) return
@@ -2646,8 +2740,6 @@ onUnmounted(() => {
   flushPersistLineWidths()
   dprMediaQuery?.removeEventListener('change', onDprChange)
   dprMediaQuery = null
-  window.removeEventListener('keydown', syncPointerModFromKey)
-  window.removeEventListener('keydown', syncReshapeConstraintFromKey)
   window.removeEventListener('keydown', onKeyDown)
   window.removeEventListener('keyup', onKeyUp)
   if (hoverRafId !== null) {

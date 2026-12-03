@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createApp, nextTick, type App } from 'vue'
+import { createApp, h, nextTick, ref, type App } from 'vue'
 import { emit, listen } from '@tauri-apps/api/event'
 import { clearMocks, mockIPC, mockWindows } from '@tauri-apps/api/mocks'
 import DrawingOverlay from './DrawingOverlay.vue'
@@ -9,6 +9,7 @@ import type { Tool } from '../composables/drawingTypes'
 import {
   OVERLAY_STATE_EVENT,
   OVERLAY_STATE_REQUEST_EVENT,
+  PIN_HOVER_EVENT,
   TOOLBAR_ACTION_EVENT,
   type OverlayStateSync,
 } from '../composables/overlayBridge'
@@ -23,6 +24,8 @@ const native = {
       toggleDrawing: 'Control+Shift+D',
       clearDrawing: 'Control+Shift+C',
       togglePenetration: 'Control+Shift+P',
+      screenshot: 'Alt+S',
+      pinFromClipboard: 'Alt+D',
     },
     general: {
       preserveDrawings: false,
@@ -45,8 +48,8 @@ async function sendEvent(name: string, payload?: unknown) {
   await settle()
 }
 
-async function mountOverlay() {
-  app = createApp(DrawingOverlay)
+async function mountOverlay(captureActive = ref(false)) {
+  app = createApp({ render: () => h(DrawingOverlay, { captureActive: captureActive.value }) })
   app.mount(host)
   await settle()
   for (const canvas of host.querySelectorAll('canvas')) {
@@ -188,6 +191,25 @@ beforeEach(async () => {
   document.body.append(host)
 })
 
+it('suspends drawing shortcuts during capture and resumes undo on the same canvas', async () => {
+  const captureActive = ref(false)
+  await mountOverlay(captureActive)
+  await sendEvent('overlay-mode-changed', 'drawing')
+  await drawStroke()
+  expect(native.state?.canUndo).toBe(true)
+  const undo = () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true }))
+  captureActive.value = true
+  await nextTick()
+  undo()
+  await settle()
+  expect(native.state?.canUndo).toBe(true)
+  captureActive.value = false
+  await nextTick()
+  undo()
+  await settle()
+  expect(native.state?.canUndo).toBe(false)
+})
+
 afterEach(async () => {
   app?.unmount()
   app = null
@@ -197,6 +219,28 @@ afterEach(async () => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   vi.useRealTimers()
+})
+
+it('hides the pen over pins and restores it at the next canvas position without changing tools', async () => {
+  await mountOverlay()
+  await sendEvent('overlay-mode-changed', 'drawing')
+  const canvas = host.querySelectorAll('canvas')[1]
+  const cursor = canvas.nextElementSibling as HTMLElement
+  await pointerMove({ clientX: 120, clientY: 90 })
+  expect(cursor.style.display).not.toBe('none')
+  await sendEvent(PIN_HOVER_EVENT, { label: 'pin-1', hovered: true })
+  expect(cursor.style.display).toBe('none')
+  expect(canvas.style.cursor).toBe('default')
+  await sendEvent(PIN_HOVER_EVENT, { label: 'pin-2', hovered: true })
+  await sendEvent(PIN_HOVER_EVENT, { label: 'pin-1', hovered: false })
+  expect(cursor.style.display).toBe('none')
+
+  // Even a closed pin that missed pointerleave must not strand the cursor.
+  await pointerMove({ clientX: 300, clientY: 200 })
+  expect(cursor.style.display).not.toBe('none')
+  expect(cursor.style.transform).toBe('translate(288px, 174px)')
+  expect(native.state?.currentTool).toBe('pen')
+  expect(native.state?.penetrationMode).toBe(false)
 })
 
 describe('overlay tool selection across sessions', () => {

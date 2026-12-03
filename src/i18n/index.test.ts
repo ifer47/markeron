@@ -96,6 +96,14 @@ describe('useI18n', () => {
       expect(t('settings.shortcutsSavedPartial', { keys: '清除标注: Ctrl+C' })).toContain('已保存')
     })
 
+    it('describes a second screenshot shortcut as cancel', () => {
+      const { locale, t } = useI18n()
+      locale.locale = 'en'
+      expect(t('help.tips.screenshot')).toContain('Press the shortcut again to cancel')
+      locale.locale = 'zh-CN'
+      expect(t('help.tips.screenshot')).toContain('再按一次取消')
+    })
+
     it('exposes autostart failure copy in both locales', () => {
       const { locale, t } = useI18n()
       locale.locale = 'en'

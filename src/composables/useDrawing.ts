@@ -3336,6 +3336,108 @@ export function useDrawing(
     return exportCanvas.toDataURL('image/png')
   }
 
+  /** Pack the canvas pixel buffer to base64 without spreading a giant arg list. */
+  function bytesToBase64(bytes: Uint8Array | Uint8ClampedArray) {
+    let binary = ''
+    const chunk = 0x8000
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunk))
+    }
+    return btoa(binary)
+  }
+
+  /**
+   * Export only the non-transparent ink bounds for bake-ink Alt+S.
+   * Sparse strokes become a tiny RGBA payload (no full-screen PNG encode).
+   */
+  function exportCaptureInkLayer(backgroundColor?: string): {
+    rgbaBase64?: string
+    pngBase64?: string
+    width: number
+    height: number
+    offsetX: number
+    offsetY: number
+  } | null {
+    const canvas = historyCanvasRef.value
+    if (!canvas || canvas.width < 1 || canvas.height < 1) return null
+
+    const exportCanvas = document.createElement('canvas')
+    exportCanvas.width = canvas.width
+    exportCanvas.height = canvas.height
+    const ctx = exportCanvas.getContext('2d', { willReadFrequently: true })
+    if (!ctx) return null
+
+    if (backgroundColor) {
+      ctx.fillStyle = backgroundColor
+      ctx.fillRect(0, 0, exportCanvas.width, exportCanvas.height)
+    }
+    ctx.drawImage(canvas, 0, 0)
+    if (laserStrokes.length > 0) {
+      const dpr = getEffectiveDpr()
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      drawLaserStrokes(ctx)
+      ctx.setTransform(1, 0, 0, 1, 0, 0)
+    }
+
+    const { width, height } = exportCanvas
+    const imageData = ctx.getImageData(0, 0, width, height)
+    const data = imageData.data
+    let minX = width
+    let minY = height
+    let maxX = -1
+    let maxY = -1
+    for (let y = 0; y < height; y++) {
+      const row = y * width * 4
+      for (let x = 0; x < width; x++) {
+        if (data[row + x * 4 + 3]! === 0) continue
+        if (x < minX) minX = x
+        if (y < minY) minY = y
+        if (x > maxX) maxX = x
+        if (y > maxY) maxY = y
+      }
+    }
+    if (maxX < 0 || maxY < 0) return null
+
+    // Pad for antialiased stroke edges.
+    minX = Math.max(0, minX - 2)
+    minY = Math.max(0, minY - 2)
+    maxX = Math.min(width - 1, maxX + 2)
+    maxY = Math.min(height - 1, maxY + 2)
+    const cropW = maxX - minX + 1
+    const cropH = maxY - minY + 1
+    const crop = ctx.getImageData(minX, minY, cropW, cropH)
+    const area = width * height
+    const cropArea = cropW * cropH
+    // Dense fills (whiteboard / huge marks): PNG compresses better than raw IPC.
+    if (backgroundColor || cropArea > area * 0.35) {
+      const croppedCanvas = document.createElement('canvas')
+      croppedCanvas.width = cropW
+      croppedCanvas.height = cropH
+      const croppedCtx = croppedCanvas.getContext('2d')
+      if (!croppedCtx) return null
+      croppedCtx.putImageData(crop, 0, 0)
+      const dataUrl = croppedCanvas.toDataURL('image/png')
+      const marker = 'base64,'
+      const idx = dataUrl.indexOf(marker)
+      if (idx < 0) return null
+      return {
+        pngBase64: dataUrl.slice(idx + marker.length),
+        width: cropW,
+        height: cropH,
+        offsetX: minX,
+        offsetY: minY,
+      }
+    }
+
+    return {
+      rgbaBase64: bytesToBase64(crop.data),
+      width: cropW,
+      height: cropH,
+      offsetX: minX,
+      offsetY: minY,
+    }
+  }
+
   function hardReset() {
     historyIndexDirty = true
     // Keep the vector clipboard (like an OS clipboard) but restart the cascade so
@@ -3526,6 +3628,7 @@ export function useDrawing(
     canClear,
     clearAll,
     exportAsDataURL,
+    exportCaptureInkLayer,
     hardReset,
     redrawAll,
     beginDrag,

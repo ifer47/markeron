@@ -12,6 +12,8 @@ export interface AppConfig {
     toggleDrawing: string
     clearDrawing: string
     togglePenetration: string
+    screenshot: string
+    pinFromClipboard: string
   }
   general: {
     dragMode?: DragMode

@@ -66,6 +66,10 @@ NUL
 .worktrees/
 .tmp-review/
 
+# Local agent E2E scratch (SendInput scripts + screenshots)
+scripts/tmp-e2e-*
+scripts/__pycache__/
+
 # Local GNU-toolchain build: the NSIS installer must ship WebView2Loader.dll
 # next to markeron.exe, otherwise the app dies with "找不到 WebView2Loader.dll".
 src-tauri/WebView2Loader.dll

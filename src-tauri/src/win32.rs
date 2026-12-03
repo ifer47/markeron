@@ -65,6 +65,155 @@ pub fn set_window_exclude_from_capture(hwnd: isize, exclude: bool) -> bool {
     unsafe { SetWindowDisplayAffinity(hwnd, affinity) != 0 }
 }
 
+/// Top-level windows that are desktop chrome rather than content the user would
+/// want to capture as a block. Hovering them falls back to the work-area default.
+const SHELL_WINDOW_CLASSES: &[&str] = &[
+    "Progman",
+    "WorkerW",
+    "Shell_TrayWnd",
+    "Shell_SecondaryTrayWnd",
+    "MultitaskingViewFrame",
+    "ForegroundStaging",
+    "TaskListThumbnailWnd",
+    "Windows.UI.Core.CoreWindow",
+];
+
+/// Snapshot the visible top-level windows in z-order (front to back).
+///
+/// The freeze frame is taken once; later hit tests must use the windows that
+/// were on screen at that moment, not their live positions. Otherwise a window
+/// that moves or closes after the freeze can make the selection expand to the
+/// whole work area while the crop still comes from the old bitmap.
+pub fn window_rects_topmost_first(exclude_pid: u32) -> Vec<(i32, i32, u32, u32)> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetTopWindow, GetWindow, GW_HWNDNEXT};
+
+    let mut rects = Vec::new();
+    let mut hwnd = unsafe { GetTopWindow(std::ptr::null_mut()) };
+    // Same bound as the point walk: a corrupted z-order chain must not hang.
+    for _ in 0..4096 {
+        if hwnd.is_null() {
+            break;
+        }
+        if let Some(rect) = candidate_window_rect(hwnd, exclude_pid) {
+            rects.push(rect);
+        }
+        hwnd = unsafe { GetWindow(hwnd, GW_HWNDNEXT) };
+    }
+    rects
+}
+
+fn candidate_window_rect(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    exclude_pid: u32,
+) -> Option<(i32, i32, u32, u32)> {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::Graphics::Dwm::{
+        DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+        GWL_EXSTYLE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+    };
+
+    if hwnd.is_null() {
+        return None;
+    }
+    unsafe {
+        if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+            return None;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid == exclude_pid {
+            return None;
+        }
+        let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        if ex_style & WS_EX_TRANSPARENT != 0 || ex_style & WS_EX_TOOLWINDOW != 0 {
+            return None;
+        }
+        if SHELL_WINDOW_CLASSES.contains(&window_class_name(hwnd)?.as_str()) {
+            return None;
+        }
+        let mut cloaked = 0u32;
+        let hr = DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED as u32,
+            (&mut cloaked as *mut u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
+        if hr == 0 && cloaked != 0 {
+            return None;
+        }
+
+        let mut rect = std::mem::zeroed::<RECT>();
+        let mut frame_ok = DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_EXTENDED_FRAME_BOUNDS as u32,
+            (&mut rect as *mut RECT).cast(),
+            std::mem::size_of::<RECT>() as u32,
+        ) == 0
+            && rect.right > rect.left
+            && rect.bottom > rect.top;
+        if !frame_ok {
+            frame_ok = GetWindowRect(hwnd, &mut rect) != 0;
+        }
+        if !frame_ok {
+            return None;
+        }
+        let width = (rect.right - rect.left).max(0) as u32;
+        let height = (rect.bottom - rect.top).max(0) as u32;
+        if width < 2 || height < 2 {
+            return None;
+        }
+        Some((rect.left, rect.top, width, height))
+    }
+}
+
+fn window_class_name(hwnd: windows_sys::Win32::Foundation::HWND) -> Option<String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetClassNameW;
+
+    let mut buffer = [0u16; 256];
+    let len = unsafe { GetClassNameW(hwnd, buffer.as_mut_ptr(), buffer.len() as i32) };
+    if len <= 0 {
+        return None;
+    }
+    Some(String::from_utf16_lossy(&buffer[..len as usize]))
+}
+
+/// Hide shell popups that would otherwise be frozen into a capture: the tray
+/// overflow flyout ("show hidden icons") and any visible tooltip window.
+///
+/// Both are explorer-owned and do not reliably close when the capture overlay
+/// takes focus, so a capture started from the tray would include them.
+pub fn hide_shell_popups() {
+    hide_window_class("TopLevelWindowForOverflowXamlIsland");
+    hide_window_class("Xaml_WindowedPopupClass");
+    hide_window_class("tooltips_class32");
+}
+
+fn hide_window_class(class: &str) {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowExW, ShowWindow, SW_HIDE};
+
+    let class: Vec<u16> = class.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let mut after: HWND = std::ptr::null_mut();
+        loop {
+            let hwnd = FindWindowExW(
+                std::ptr::null_mut(),
+                after,
+                class.as_ptr(),
+                std::ptr::null(),
+            );
+            if hwnd.is_null() {
+                break;
+            }
+            ShowWindow(hwnd, SW_HIDE);
+            after = hwnd;
+        }
+    }
+}
+
 /// Raise a window to the top of the topmost group without stealing keyboard focus.
 pub fn raise_window_topmost_no_activate(hwnd: isize) {
     unsafe {
@@ -206,6 +355,35 @@ pub fn fullscreen_foreground_window(x: i32, y: i32, width: u32, height: u32) -> 
     }
 }
 
+/// Foreground window that is not one of MarkerOn's own windows.
+///
+/// Captured before the screenshot overlay takes focus so a cancelled capture in
+/// click-through (penetration / preserved) mode can hand keyboard ownership back
+/// to the app the user was typing in.
+pub fn foreground_window_excluding_own_process() -> Option<isize> {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+    };
+
+    unsafe {
+        let hwnd: HWND = GetForegroundWindow();
+        if hwnd.is_null() {
+            return None;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid == 0 || pid == GetCurrentProcessId() {
+            return None;
+        }
+        if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+            return None;
+        }
+        Some(hwnd as isize)
+    }
+}
+
 /// Hand the foreground back to `hwnd`, but only while one of `holders` (overlay/toolbar)
 /// still has it — never steal focus from another app or from the settings window.
 /// No-op if `hwnd` is gone, hidden or minimized.
@@ -308,6 +486,242 @@ pub fn get_cursor_monitor_rect_win32() -> Option<(i32, i32, u32, u32)> {
 
 pub fn get_monitor_rect_at_point_win32(x: i32, y: i32) -> Option<(i32, i32, u32, u32)> {
     monitor_rect_from_point(x, y)
+}
+
+/// Capture a monitor rect straight from the desktop DC into RGBA.
+///
+/// Uses the same `GetDC(NULL)` + `BitBlt` path as `copy_screen`, which avoids
+/// the slower `GetWindowDC(GetDesktopWindow())` path in xcap on Windows.
+pub fn capture_monitor_rgba(x: i32, y: i32, width: u32, height: u32) -> Option<image::RgbaImage> {
+    if width == 0 || height == 0 {
+        return None;
+    }
+
+    #[allow(clippy::upper_case_acronyms)]
+    #[repr(C)]
+    struct BITMAPINFOHEADER {
+        bi_size: u32,
+        bi_width: i32,
+        bi_height: i32,
+        bi_planes: u16,
+        bi_bit_count: u16,
+        bi_compression: u32,
+        bi_size_image: u32,
+        bi_x_pels_per_meter: i32,
+        bi_y_pels_per_meter: i32,
+        bi_clr_used: u32,
+        bi_clr_important: u32,
+    }
+    #[allow(clippy::upper_case_acronyms)]
+    #[repr(C)]
+    struct BITMAPINFO {
+        header: BITMAPINFOHEADER,
+        _colors: [u32; 1],
+    }
+
+    const SRCCOPY: u32 = 0x00CC0020;
+
+    extern "system" {
+        fn GetDC(hwnd: isize) -> isize;
+        fn CreateCompatibleDC(hdc: isize) -> isize;
+        fn CreateCompatibleBitmap(hdc: isize, w: i32, h: i32) -> isize;
+        fn SelectObject(hdc: isize, obj: isize) -> isize;
+        fn BitBlt(
+            dst: isize,
+            x: i32,
+            y: i32,
+            w: i32,
+            h: i32,
+            src: isize,
+            sx: i32,
+            sy: i32,
+            rop: u32,
+        ) -> i32;
+        fn GetDIBits(
+            hdc: isize,
+            hbm: isize,
+            start: u32,
+            lines: u32,
+            bits: *mut u8,
+            bmi: *mut BITMAPINFO,
+            usage: u32,
+        ) -> i32;
+        fn DeleteObject(h: isize) -> i32;
+        fn DeleteDC(hdc: isize) -> i32;
+        fn ReleaseDC(hwnd: isize, hdc: isize) -> i32;
+    }
+
+    unsafe {
+        let hdc_screen = GetDC(0);
+        if hdc_screen == 0 {
+            return None;
+        }
+        let hdc_mem = CreateCompatibleDC(hdc_screen);
+        if hdc_mem == 0 {
+            ReleaseDC(0, hdc_screen);
+            return None;
+        }
+        let hbm = CreateCompatibleBitmap(hdc_screen, width as i32, height as i32);
+        if hbm == 0 {
+            DeleteDC(hdc_mem);
+            ReleaseDC(0, hdc_screen);
+            return None;
+        }
+        let old_obj = SelectObject(hdc_mem, hbm);
+
+        let blt_ok = BitBlt(
+            hdc_mem,
+            0,
+            0,
+            width as i32,
+            height as i32,
+            hdc_screen,
+            x,
+            y,
+            SRCCOPY,
+        ) != 0;
+
+        let pixel_bytes = (width as usize) * (height as usize) * 4;
+        let header_size = std::mem::size_of::<BITMAPINFOHEADER>();
+        let mut buffer = vec![0u8; pixel_bytes];
+        let mut bmi: BITMAPINFO = std::mem::zeroed();
+        bmi.header.bi_size = header_size as u32;
+        bmi.header.bi_width = width as i32;
+        bmi.header.bi_height = -(height as i32);
+        bmi.header.bi_planes = 1;
+        bmi.header.bi_bit_count = 32;
+        bmi.header.bi_size_image = pixel_bytes as u32;
+
+        let scan_lines = if blt_ok {
+            GetDIBits(hdc_mem, hbm, 0, height, buffer.as_mut_ptr(), &mut bmi, 0)
+        } else {
+            0
+        };
+
+        SelectObject(hdc_mem, old_obj);
+        DeleteObject(hbm);
+        DeleteDC(hdc_mem);
+        ReleaseDC(0, hdc_screen);
+
+        if scan_lines == 0 {
+            return None;
+        }
+
+        for pixel in buffer.chunks_exact_mut(4) {
+            pixel.swap(0, 2);
+            pixel[3] = 255;
+        }
+        image::RgbaImage::from_raw(width, height, buffer)
+    }
+}
+
+/// PID of the process that spawned this one (`None` if the snapshot fails).
+pub fn parent_process_id() -> Option<u32> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+
+    let pid = unsafe { GetCurrentProcessId() };
+    let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if snap == INVALID_HANDLE_VALUE {
+        return None;
+    }
+
+    let mut entry = unsafe { std::mem::zeroed::<PROCESSENTRY32W>() };
+    entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+    let mut parent = None;
+    unsafe {
+        if Process32FirstW(snap, &mut entry) != 0 {
+            loop {
+                if entry.th32ProcessID == pid {
+                    parent = Some(entry.th32ParentProcessID);
+                    break;
+                }
+                if Process32NextW(snap, &mut entry) == 0 {
+                    break;
+                }
+            }
+        }
+        CloseHandle(snap);
+    }
+    parent
+}
+
+fn process_image_file_name(pid: u32) -> Option<String> {
+    use windows_sys::Win32::Foundation::{CloseHandle, BOOL};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if handle.is_null() {
+        return None;
+    }
+    let mut buf = [0u16; 1024];
+    let mut size = buf.len() as u32;
+    let ok: BOOL = unsafe { QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut size) };
+    unsafe {
+        CloseHandle(handle);
+    }
+    if ok == 0 || size == 0 {
+        return None;
+    }
+    let path = String::from_utf16_lossy(&buf[..size as usize]);
+    std::path::Path::new(&path)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_string())
+}
+
+/// When launched via `cargo run` / `tauri dev`, Git Bash Ctrl+C often kills the
+/// terminal pipeline without delivering CTRL_C_EVENT to MarkerOn — leaving a
+/// live process and tray icon. Exit as soon as the hosting `cargo` process dies.
+pub fn watch_cargo_host_then<F>(on_host_gone: F)
+where
+    F: FnOnce() + Send + 'static,
+{
+    use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, WaitForSingleObject, INFINITE, PROCESS_QUERY_LIMITED_INFORMATION,
+        PROCESS_SYNCHRONIZE,
+    };
+
+    let Some(parent_pid) = parent_process_id() else {
+        return;
+    };
+    let Some(name) = process_image_file_name(parent_pid) else {
+        return;
+    };
+    if !name.eq_ignore_ascii_case("cargo.exe") {
+        return;
+    }
+
+    let handle = unsafe {
+        OpenProcess(
+            PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+            0,
+            parent_pid,
+        )
+    };
+    if handle.is_null() {
+        return;
+    }
+    let handle = handle as isize;
+
+    let _ = std::thread::Builder::new()
+        .name("markeron-cargo-watch".into())
+        .spawn(move || {
+            let wait = unsafe { WaitForSingleObject(handle as _, INFINITE) };
+            unsafe {
+                CloseHandle(handle as _);
+            }
+            if wait == WAIT_OBJECT_0 {
+                on_host_gone();
+            }
+        });
 }
 
 #[cfg(test)]

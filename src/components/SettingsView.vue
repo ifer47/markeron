@@ -35,18 +35,22 @@ const defaultShortcutStrings = computed(() =>
         toggleDrawing: 'Command+Shift+D',
         clearDrawing: 'Command+Shift+C',
         togglePenetration: 'Command+Shift+X',
+        screenshot: 'Alt+S',
+        pinFromClipboard: 'Alt+D',
       }
     : {
         toggleDrawing: 'Ctrl+Shift+D',
         clearDrawing: 'Ctrl+Shift+C',
         togglePenetration: 'Ctrl+Shift+X',
+        screenshot: 'Alt+S',
+        pinFromClipboard: 'Alt+D',
       },
 )
 
 const helpGlobalKeys = computed(() =>
   isMacOS()
-    ? { toggle: '⌘+⇧+D', clear: '⌘+⇧+C', through: '⌘+⇧+X' }
-    : { toggle: 'Ctrl+Shift+D', clear: 'Ctrl+Shift+C', through: 'Ctrl+Shift+X' },
+    ? { toggle: '⌘+⇧+D', clear: '⌘+⇧+C', through: '⌘+⇧+X', screenshot: '⌥+S', pin: '⌥+D' }
+    : { toggle: 'Ctrl+Shift+D', clear: 'Ctrl+Shift+C', through: 'Ctrl+Shift+X', screenshot: 'Alt+S', pin: 'Alt+D' },
 )
 
 const helpTools = [
@@ -90,6 +94,8 @@ const helpSections = computed<HelpSectionData[]>(() => {
         { label: t('help.toggleAnnotation'), keys: global.toggle, tip: t('help.tips.toggleAnnotation') },
         { label: t('help.clearAll'), keys: global.clear, tip: t('help.tips.clearAll') },
         { label: t('help.togglePenetration'), keys: global.through, tip: t('help.tips.togglePenetration') },
+        { label: t('help.screenshot'), keys: global.screenshot, tip: t('help.tips.screenshot') },
+        { label: t('help.pin'), keys: global.pin, tip: t('help.tips.pin') },
       ],
     },
     {
@@ -169,12 +175,16 @@ const shortcuts = reactive<AppConfig['shortcuts']>({
   toggleDrawing: '',
   clearDrawing: '',
   togglePenetration: '',
+  screenshot: '',
+  pinFromClipboard: '',
 })
 
 const labels = computed<Record<keyof AppConfig['shortcuts'], string>>(() => ({
   toggleDrawing: t('settings.shortcutLabels.toggleDrawing'),
   clearDrawing: t('settings.shortcutLabels.clearDrawing'),
   togglePenetration: t('settings.shortcutLabels.togglePenetration'),
+  screenshot: t('settings.shortcutLabels.screenshot'),
+  pinFromClipboard: t('settings.shortcutLabels.pinFromClipboard'),
 }))
 
 const capturing = ref<keyof AppConfig['shortcuts'] | null>(null)
@@ -291,12 +301,16 @@ async function resetDefaults() {
       toggleDrawing: d.toggleDrawing,
       clearDrawing: d.clearDrawing,
       togglePenetration: d.togglePenetration,
+      screenshot: d.screenshot,
+      pinFromClipboard: d.pinFromClipboard,
     },
   })
   if (res.ok) {
     shortcuts.toggleDrawing = d.toggleDrawing
     shortcuts.clearDrawing = d.clearDrawing
     shortcuts.togglePenetration = d.togglePenetration
+    shortcuts.screenshot = d.screenshot
+    shortcuts.pinFromClipboard = d.pinFromClipboard
     if (res.failed?.length) {
       message.value = {
         type: 'success',

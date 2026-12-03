@@ -1,0 +1,1309 @@
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+use image::RgbaImage;
+use serde::Serialize;
+use tauri::window::Color;
+use tauri::Emitter;
+use tauri::{
+    AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
+};
+use tauri_plugin_dialog::DialogExt;
+
+use crate::clipboard;
+
+struct PinImage {
+    /// On-disk image for the pin webview / copy-save (PNG).
+    bmp_path: String,
+    width: u32,
+    height: u32,
+    background: Color,
+    /// Transparent margin around the image, in CSS pixels.
+    pad: f64,
+    /// Capture session that produced this pin; used to end only that session.
+    generation: u64,
+}
+
+struct WarmPin {
+    label: String,
+    ready: bool,
+}
+
+#[derive(Default)]
+struct PinInner {
+    next_id: AtomicU64,
+    images: Mutex<HashMap<String, Arc<PinImage>>>,
+    /// Hidden pin webview created when a capture starts.
+    warm: Mutex<Option<WarmPin>>,
+    /// Wakes `take_ready_warm_within` when the warm Vue shell arms its listener.
+    warm_cv: Condvar,
+    /// Existing pin labels prepared for the active capture: kept visible above
+    /// the freeze overlay, but click-through so they do not steal selection.
+    ///
+    /// Tied to a capture `generation` so a late `restore` from an older session
+    /// cannot clobber pins a newer capture already prepared.
+    suppressed_for_capture: Mutex<Option<SuppressedPins>>,
+}
+
+struct SuppressedPins {
+    generation: u64,
+    labels: Vec<String>,
+}
+
+/// Pinned-image windows are independent of capture; closing a capture never
+/// touches them, and multiple pins can coexist.
+#[derive(Clone, Default)]
+pub struct PinManager {
+    inner: Arc<PinInner>,
+}
+
+impl PinManager {
+    fn next_label(&self) -> String {
+        let id = self.inner.next_id.fetch_add(1, Ordering::SeqCst) + 1;
+        format!("pin-{id}")
+    }
+
+    fn insert(&self, label: String, image: Arc<PinImage>) {
+        if let Ok(mut images) = self.inner.images.lock() {
+            images.insert(label, image);
+        }
+    }
+
+    fn get(&self, label: &str) -> Option<Arc<PinImage>> {
+        self.inner.images.lock().ok()?.get(label).cloned()
+    }
+
+    pub(crate) fn remove(&self, label: &str) {
+        if let Ok(mut images) = self.inner.images.lock() {
+            images.remove(label);
+        }
+    }
+
+    fn begin_warm(&self, label: &str) -> bool {
+        let Ok(mut warm) = self.inner.warm.lock() else {
+            return false;
+        };
+        if warm.is_some() {
+            return false;
+        }
+        *warm = Some(WarmPin {
+            label: label.to_string(),
+            ready: false,
+        });
+        true
+    }
+
+    fn mark_warm_ready(&self, label: &str) {
+        if let Ok(mut warm) = self.inner.warm.lock() {
+            if let Some(w) = warm.as_mut() {
+                if w.label == label {
+                    w.ready = true;
+                }
+            }
+        }
+        self.inner.warm_cv.notify_all();
+    }
+
+    /// Prefer a ready warm window; if one is still booting, wait briefly instead
+    /// of falling through to a cold `create_pin` (the expensive Alt+D path).
+    fn take_ready_warm_within(&self, timeout: Duration) -> Option<String> {
+        let Ok(mut warm) = self.inner.warm.lock() else {
+            return None;
+        };
+        let deadline = Instant::now() + timeout;
+        loop {
+            match warm.as_ref() {
+                Some(w) if w.ready => {
+                    let label = w.label.clone();
+                    *warm = None;
+                    return Some(label);
+                }
+                Some(_) => {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        return None;
+                    }
+                    match self.inner.warm_cv.wait_timeout(warm, remaining) {
+                        Ok((guard, wait)) => {
+                            warm = guard;
+                            if wait.timed_out() {
+                                break;
+                            }
+                        }
+                        Err(_) => return None,
+                    }
+                }
+                None => return None,
+            }
+        }
+        match warm.as_ref() {
+            Some(w) if w.ready => {
+                let label = w.label.clone();
+                *warm = None;
+                Some(label)
+            }
+            _ => None,
+        }
+    }
+
+    fn warm_label(&self) -> Option<String> {
+        self.inner
+            .warm
+            .lock()
+            .ok()?
+            .as_ref()
+            .map(|w| w.label.clone())
+    }
+
+    fn is_warm(&self, label: &str) -> bool {
+        self.inner
+            .warm
+            .lock()
+            .ok()
+            .and_then(|w| w.as_ref().map(|w| w.label == label))
+            .unwrap_or(false)
+    }
+
+    fn clear_warm(&self, label: &str) {
+        if let Ok(mut warm) = self.inner.warm.lock() {
+            if warm.as_ref().is_some_and(|w| w.label == label) {
+                *warm = None;
+            }
+        }
+    }
+
+    fn all_image_labels(&self) -> Vec<String> {
+        self.inner
+            .images
+            .lock()
+            .ok()
+            .map(|images| images.keys().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    fn take_suppressed_for_generation(&self, generation: u64) -> Vec<String> {
+        let Ok(mut slot) = self.inner.suppressed_for_capture.lock() else {
+            return Vec::new();
+        };
+        match slot.as_ref() {
+            Some(current) if current.generation == generation => {
+                slot.take().map(|s| s.labels).unwrap_or_default()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Take whatever suppress list is pending, regardless of generation.
+    ///
+    /// Used when a new capture starts so an interrupted session's prepared pins
+    /// are carried forward instead of being orphaned forever.
+    fn take_any_suppressed(&self) -> Vec<String> {
+        self.inner
+            .suppressed_for_capture
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take().map(|s| s.labels))
+            .unwrap_or_default()
+    }
+
+    fn replace_suppressed(&self, generation: u64, labels: Vec<String>) {
+        if let Ok(mut slot) = self.inner.suppressed_for_capture.lock() {
+            *slot = Some(SuppressedPins { generation, labels });
+        }
+    }
+
+    /// Merge labels into the suppress slot for `generation`, creating it if needed.
+    fn merge_suppressed(&self, generation: u64, labels: Vec<String>) {
+        if labels.is_empty() {
+            return;
+        }
+        let Ok(mut slot) = self.inner.suppressed_for_capture.lock() else {
+            return;
+        };
+        match slot.as_mut() {
+            // Never replace a pending list. Cancelling a capture bumps the
+            // generation slightly after restoring; a pin that appears in that
+            // window must join the list still being restored, or it would
+            // orphan the older pins in click-through mode forever.
+            Some(current) => {
+                for label in labels {
+                    if !current.labels.iter().any(|existing| existing == &label) {
+                        current.labels.push(label);
+                    }
+                }
+            }
+            None => {
+                *slot = Some(SuppressedPins { generation, labels });
+            }
+        }
+    }
+
+    fn suppressed_snapshot(&self) -> Option<(u64, Vec<String>)> {
+        self.inner
+            .suppressed_for_capture
+            .lock()
+            .ok()?
+            .as_ref()
+            .map(|s| (s.generation, s.labels.clone()))
+    }
+}
+
+fn iter_existing_pin_labels(
+    app: &AppHandle,
+    manager: &PinManager,
+) -> std::collections::HashSet<String> {
+    let mut labels: std::collections::HashSet<String> = app
+        .webview_windows()
+        .into_keys()
+        .filter(|label| label.starts_with("pin-"))
+        .collect();
+    for label in manager.all_image_labels() {
+        labels.insert(label);
+    }
+    labels
+}
+
+fn raise_pin_window(window: &WebviewWindow) {
+    let _ = window.set_always_on_top(true);
+    #[cfg(windows)]
+    if let Ok(hwnd) = window.hwnd() {
+        crate::win32::raise_window_topmost_no_activate(hwnd.0 as isize);
+    }
+}
+
+/// A pin is a passive result until the user clicks it. Showing a hidden webview
+/// can activate it even though its builder used focused(false).
+fn show_capture_pin(app: &AppHandle, window: &WebviewWindow) -> Result<(), String> {
+    let drawing = crate::overlay::current_mode(&app.state::<crate::config::AppState>())
+        == crate::overlay::OverlayMode::Drawing;
+    let previous = app
+        .get_webview_window(crate::capture::OVERLAY_LABEL)
+        .filter(|overlay| drawing && overlay.is_focused().unwrap_or(false));
+    if !window.is_visible().unwrap_or(false) {
+        window.show().map_err(|e| e.to_string())?;
+    }
+    if let Some(overlay) = previous {
+        if window.is_focused().unwrap_or(false) {
+            overlay.set_focus().map_err(|e| e.to_string())?;
+        }
+    }
+    #[cfg(windows)]
+    if let Ok(hwnd) = window.hwnd() {
+        crate::win32::raise_window_topmost_no_activate(hwnd.0 as isize);
+    }
+    #[cfg(target_os = "macos")]
+    crate::macos::order_pin_front_without_focus(window);
+    Ok(())
+}
+
+/// Prepare existing pins for a capture selection session.
+///
+/// Pins stay visible (and above the freeze overlay) so Alt+S does not make them
+/// vanish. They become click-through for the session so selection still works.
+/// Warm prewarm windows stay hidden.
+pub fn suppress_pins_for_capture(app: &AppHandle, generation: u64) {
+    let manager = app.state::<PinManager>();
+    let warm = manager.warm_label();
+    // Carry forward anything still prepared from a previous generation so a
+    // restore→suppress race (or a mid-pin Alt+S) cannot drop labels forever.
+    let mut suppressed = manager.take_any_suppressed();
+    for label in iter_existing_pin_labels(app, &manager) {
+        if warm.as_ref() == Some(&label) {
+            continue;
+        }
+        let Some(window) = app.get_webview_window(&label) else {
+            continue;
+        };
+        // Keep on screen; clicks fall through to the capture overlay underneath.
+        let _ = window.show();
+        let _ = window.set_ignore_cursor_events(true);
+        raise_pin_window(&window);
+        if !suppressed.iter().any(|existing| existing == &label) {
+            suppressed.push(label);
+        }
+    }
+    manager.replace_suppressed(generation, suppressed);
+}
+
+/// Re-assert prepared pins above the capture overlay after it raises itself.
+pub fn raise_pins_above_capture(app: &AppHandle) {
+    let manager = app.state::<PinManager>().inner().clone();
+    let warm = manager.warm_label();
+    let Some((_, labels)) = manager.suppressed_snapshot() else {
+        return;
+    };
+    for label in labels {
+        if warm.as_ref() == Some(&label) {
+            continue;
+        }
+        let Some(window) = app.get_webview_window(&label) else {
+            continue;
+        };
+        if !window.is_visible().unwrap_or(false) {
+            let _ = window.show();
+        }
+        let _ = window.set_ignore_cursor_events(true);
+        raise_pin_window(&window);
+    }
+}
+
+/// Restore pointer hit-testing on pins after capture ends.
+///
+/// `generation` must be the capture session that performed the matching
+/// `suppress_pins_for_capture`. A newer session's list is left untouched.
+pub fn restore_pins_after_capture(app: &AppHandle, generation: u64) {
+    let manager = app.state::<PinManager>();
+    let labels = manager.take_suppressed_for_generation(generation);
+    if labels.is_empty() {
+        return;
+    }
+    // A newer Alt+S may have started between take and restore; keep click-through
+    // under that session instead of making pins steal selection again.
+    if let Some(active_gen) = crate::capture::active_generation(app) {
+        manager.merge_suppressed(active_gen, labels);
+        return;
+    }
+    let mut pending = labels.into_iter();
+    while let Some(label) = pending.next() {
+        if let Some(active_gen) = crate::capture::active_generation(app) {
+            let mut rest = vec![label];
+            rest.extend(pending);
+            manager.merge_suppressed(active_gen, rest);
+            return;
+        }
+        let Some(window) = app.get_webview_window(&label) else {
+            continue;
+        };
+        let _ = window.set_ignore_cursor_events(false);
+        let _ = show_capture_pin(app, &window);
+    }
+}
+
+/// Keep a brand-new pin tucked away when it would otherwise show above a live
+/// capture UI (slow image decode racing with a later Alt+S). Existing pins stay
+/// visible via `suppress_pins_for_capture`.
+pub fn defer_pin_show_if_capture_active(app: &AppHandle, label: &str) -> bool {
+    let Some(generation) = crate::capture::active_generation(app) else {
+        return false;
+    };
+    if let Some(window) = app.get_webview_window(label) {
+        let _ = window.hide();
+    }
+    app.state::<PinManager>()
+        .merge_suppressed(generation, vec![label.to_string()]);
+    true
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+#[derive(Clone)]
+pub struct PinPayload {
+    /// Tauri window label (`pin-N`). Warm handoff uses this to seal the window
+    /// so a later Alt+D cannot overwrite an earlier pin's image.
+    label: String,
+    /// Absolute path of the BMP the frontend loads through the `markeron:` scheme.
+    path: String,
+    width: u32,
+    height: u32,
+    background: String,
+    /// Transparent margin around the image, in CSS pixels.
+    pad: f64,
+}
+
+pub struct PinRequest {
+    pub image: RgbaImage,
+    pub screen_x: i32,
+    pub screen_y: i32,
+    /// Average colour of the image, used as the pre-paint webview background.
+    pub background: Color,
+    pub generation: u64,
+}
+
+/// Cropped pin bitmap already on disk — window create / warm handoff only.
+pub struct StagedPin {
+    pub label: String,
+    pub used_warm: bool,
+    pub bmp_path: String,
+    pub width: u32,
+    pub height: u32,
+    pub screen_x: i32,
+    pub screen_y: i32,
+    pub background: Color,
+    pub pad_css: f64,
+    pub pad_phys: i32,
+}
+
+/// Transparent margin around a pin for the outer glow, in CSS pixels.
+const PIN_PAD_CSS: f64 = 12.0;
+
+fn pin_scale(app: &AppHandle, screen_x: i32, screen_y: i32, width: u32, height: u32) -> f64 {
+    let cx = screen_x + (width as i32) / 2;
+    let cy = screen_y + (height as i32) / 2;
+    app.monitor_from_point(cx as f64, cy as f64)
+        .ok()
+        .flatten()
+        .map(|monitor| monitor.scale_factor())
+        .unwrap_or(1.0)
+}
+
+fn pin_padding(scale: f64) -> (i32, f64) {
+    let scale = scale.max(1.0);
+    let pad_phys = (PIN_PAD_CSS * scale).round() as i32;
+    (pad_phys, pad_phys as f64 / scale)
+}
+
+/// Create a frameless always-on-top window at the exact physical screen rect.
+pub fn create_pin(app: &AppHandle, request: PinRequest) -> Result<String, String> {
+    let PinRequest {
+        image,
+        screen_x,
+        screen_y,
+        background,
+        generation,
+    } = request;
+    let width = image.width();
+    let height = image.height();
+    if width == 0 || height == 0 {
+        return Err("Pinned image is empty".into());
+    }
+
+    let scale = pin_scale(app, screen_x, screen_y, width, height);
+    let (pad_phys, pad_css) = pin_padding(scale);
+    let manager = app.state::<PinManager>();
+    let label = manager.next_label();
+    let bmp_path = write_pin_bmp_owned(image, &label)?;
+    let entry = Arc::new(PinImage {
+        bmp_path: bmp_path.clone(),
+        width,
+        height,
+        background,
+        pad: pad_css,
+        generation,
+    });
+    manager.insert(label.clone(), entry);
+
+    let window = match WebviewWindowBuilder::new(
+        app,
+        &label,
+        WebviewUrl::App(format!("index.html#pin/{label}").into()),
+    )
+    .title("MarkerOn Pin")
+    .decorations(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .shadow(false)
+    .resizable(false)
+    .focused(false)
+    .transparent(true)
+    .visible(false)
+    .build()
+    {
+        Ok(window) => window,
+        Err(err) => {
+            manager.remove(&label);
+            let _ = std::fs::remove_file(&bmp_path);
+            return Err(format!("Failed to create pin window: {err}"));
+        }
+    };
+
+    if let Err(err) = window.set_position(PhysicalPosition::new(
+        screen_x - pad_phys,
+        screen_y - pad_phys,
+    )) {
+        manager.remove(&label);
+        let _ = std::fs::remove_file(&bmp_path);
+        let _ = window.destroy();
+        return Err(format!("Failed to position pin window: {err}"));
+    }
+    if let Err(err) = window.set_size(PhysicalSize::new(
+        width + (2 * pad_phys) as u32,
+        height + (2 * pad_phys) as u32,
+    )) {
+        manager.remove(&label);
+        let _ = std::fs::remove_file(&bmp_path);
+        let _ = window.destroy();
+        return Err(format!("Failed to size pin window: {err}"));
+    }
+    // Keep pins out of later screenshots (including MarkerOn's own capture).
+    #[cfg(windows)]
+    if let Ok(hwnd) = window.hwnd() {
+        let _ = crate::win32::set_window_exclude_from_capture(hwnd.0 as isize, true);
+    }
+    #[cfg(target_os = "macos")]
+    crate::macos::exclude_window_ns_from_capture(&window);
+
+    let manager = app.state::<PinManager>().inner().clone();
+    let label_for_event = label.clone();
+    let path_for_event = bmp_path.clone();
+    window.on_window_event(move |event| {
+        if matches!(event, tauri::WindowEvent::Destroyed) {
+            manager.remove(&label_for_event);
+            let _ = std::fs::remove_file(&path_for_event);
+        }
+    });
+
+    // Stay hidden until the frontend has decoded the image; otherwise WebView2
+    // paints its default white background before the screenshot appears.
+    Ok(label)
+}
+
+/// Create a hidden pin webview when a capture starts, so Alt+D only has to load
+/// the image instead of creating a window while the overlay is focused.
+///
+/// Each capture gets a fresh window label (`pin-1`, `pin-2`, …). A fixed
+/// `pin-warm` label is wrong: after the first Alt+D that window becomes a real
+/// pin, and the next capture would see it still present and skip prewarm —
+/// forcing a cold `create_pin` that leaves the overlay stuck on "processing".
+pub fn prewarm_capture_pin(app: &AppHandle) {
+    if !crate::capture::is_capture_active(app) {
+        return;
+    }
+    let manager = app.state::<PinManager>();
+    // An unused warm slot is already building / ready for this capture.
+    if manager.warm_label().is_some() {
+        return;
+    }
+    let label = manager.next_label();
+    if !manager.begin_warm(&label) {
+        return;
+    }
+
+    let window = WebviewWindowBuilder::new(
+        app,
+        &label,
+        // Hash stays `#pin/warm` so the Vue shell enters handoff mode; the
+        // Tauri window label is the unique `pin-N` id above.
+        WebviewUrl::App("index.html#pin/warm".into()),
+    )
+    .title("MarkerOn Pin")
+    .decorations(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .shadow(false)
+    .resizable(false)
+    .focused(false)
+    .inner_size(240.0, 160.0)
+    .transparent(true)
+    .visible(false)
+    .build();
+
+    let window = match window {
+        Ok(window) => window,
+        Err(err) => {
+            tracing::warn!("Failed to prewarm pin window: {err}");
+            manager.clear_warm(&label);
+            return;
+        }
+    };
+
+    #[cfg(windows)]
+    if let Ok(hwnd) = window.hwnd() {
+        let _ = crate::win32::set_window_exclude_from_capture(hwnd.0 as isize, true);
+    }
+    #[cfg(target_os = "macos")]
+    crate::macos::exclude_window_ns_from_capture(&window);
+
+    let manager_for_event = app.state::<PinManager>().inner().clone();
+    let label_for_event = label.clone();
+    window.on_window_event(move |event| {
+        if matches!(event, tauri::WindowEvent::Destroyed) {
+            manager_for_event.clear_warm(&label_for_event);
+            if let Some(image) = manager_for_event.get(&label_for_event) {
+                let _ = std::fs::remove_file(&image.bmp_path);
+                manager_for_event.remove(&label_for_event);
+            }
+        }
+    });
+
+    // The capture may have ended while the webview was being created.
+    if !manager.is_warm(&label) {
+        let _ = window.destroy();
+    }
+}
+
+/// Destroy the hidden warm pin window at the end of a capture (if unused).
+pub fn destroy_unused_warm(app: &AppHandle) {
+    let manager = app.state::<PinManager>();
+    let Some(label) = manager.warm_label() else {
+        return;
+    };
+    // A pin that already received its image must not be destroyed with the warm
+    // slot — that is a live pin mid-handoff.
+    if manager.get(&label).is_some() {
+        manager.clear_warm(&label);
+        return;
+    }
+    if let Some(window) = app.get_webview_window(&label) {
+        let _ = window.destroy();
+    }
+    manager.clear_warm(&label);
+}
+
+/// Pick a warm/cold label, write the BMP, and register the pin image.
+///
+/// Safe to run on a blocking pool so Alt+D does not stall the async IPC worker
+/// on disk I/O or a short warm-wait.
+pub fn stage_pin(
+    app: &AppHandle,
+    image: RgbaImage,
+    screen_x: i32,
+    screen_y: i32,
+    background: Color,
+    generation: u64,
+    warm_wait: Duration,
+) -> Result<StagedPin, String> {
+    let manager = app.state::<PinManager>();
+    // Brief wait only: a ready warm window is a big win, but hanging the pin
+    // path for hundreds of ms when warm is late makes Alt+D feel stuck.
+    let (label, used_warm) = match manager.take_ready_warm_within(warm_wait) {
+        Some(label) => (label, true),
+        None => (manager.next_label(), false),
+    };
+    let width = image.width();
+    let height = image.height();
+    if width == 0 || height == 0 {
+        if used_warm {
+            if let Some(window) = app.get_webview_window(&label) {
+                let _ = window.destroy();
+            } else {
+                manager.clear_warm(&label);
+            }
+        }
+        return Err("Pinned image is empty".into());
+    }
+
+    let scale = pin_scale(app, screen_x, screen_y, width, height);
+    let (pad_phys, pad_css) = pin_padding(scale);
+    let bmp_path = match write_pin_bmp_owned(image, &label) {
+        Ok(path) => path,
+        Err(err) => {
+            if used_warm {
+                if let Some(window) = app.get_webview_window(&label) {
+                    let _ = window.destroy();
+                } else {
+                    manager.clear_warm(&label);
+                }
+            }
+            return Err(err);
+        }
+    };
+    manager.insert(
+        label.clone(),
+        Arc::new(PinImage {
+            bmp_path: bmp_path.clone(),
+            width,
+            height,
+            background,
+            pad: pad_css,
+            generation,
+        }),
+    );
+    Ok(StagedPin {
+        label,
+        used_warm,
+        bmp_path,
+        width,
+        height,
+        screen_x,
+        screen_y,
+        background,
+        pad_css,
+        pad_phys,
+    })
+}
+
+/// Show a staged pin: hand off to the warm webview, or cold-create one.
+pub fn present_staged_pin(app: &AppHandle, staged: StagedPin) -> Result<String, String> {
+    let StagedPin {
+        label,
+        used_warm,
+        bmp_path,
+        width,
+        height,
+        screen_x,
+        screen_y,
+        background,
+        pad_css,
+        pad_phys,
+    } = staged;
+    let manager = app.state::<PinManager>();
+
+    if used_warm {
+        if let Some(window) = app.get_webview_window(&label) {
+            let positioned = window
+                .set_position(PhysicalPosition::new(
+                    screen_x - pad_phys,
+                    screen_y - pad_phys,
+                ))
+                .and_then(|_| {
+                    window.set_size(PhysicalSize::new(
+                        width + (2 * pad_phys) as u32,
+                        height + (2 * pad_phys) as u32,
+                    ))
+                });
+            if let Err(err) = positioned {
+                tracing::warn!("Warm pin window setup failed: {err}");
+                manager.remove(&label);
+                let _ = std::fs::remove_file(&bmp_path);
+                let _ = window.destroy();
+                return Err(format!("Warm pin window setup failed: {err}"));
+            }
+            let payload = PinPayload {
+                label: label.clone(),
+                path: bmp_path,
+                width,
+                height,
+                background: format!(
+                    "#{:02x}{:02x}{:02x}",
+                    background.0, background.1, background.2
+                ),
+                pad: pad_css,
+            };
+            if let Err(err) = app.emit_to(&label, "pin-image", payload) {
+                // Do not destroy the webview: recreating WebView2 under Alt+S
+                // pressure has been observed to wipe every pin window.
+                tracing::warn!(
+                    "Warm pin handoff emit failed ({err}); keeping window for backend show"
+                );
+                let _ = window.eval("window.dispatchEvent(new CustomEvent('marketon-pin-retry'))");
+            }
+            return Ok(label);
+        }
+        tracing::warn!("Warm pin label {label} missing; falling back to cold window");
+    }
+
+    let window = match WebviewWindowBuilder::new(
+        app,
+        &label,
+        WebviewUrl::App(format!("index.html#pin/{label}").into()),
+    )
+    .title("MarkerOn Pin")
+    .decorations(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .shadow(false)
+    .resizable(false)
+    .focused(false)
+    .transparent(true)
+    .visible(false)
+    .build()
+    {
+        Ok(window) => window,
+        Err(err) => {
+            manager.remove(&label);
+            let _ = std::fs::remove_file(&bmp_path);
+            return Err(format!("Failed to create pin window: {err}"));
+        }
+    };
+
+    if let Err(err) = window.set_position(PhysicalPosition::new(
+        screen_x - pad_phys,
+        screen_y - pad_phys,
+    )) {
+        manager.remove(&label);
+        let _ = std::fs::remove_file(&bmp_path);
+        let _ = window.destroy();
+        return Err(format!("Failed to position pin window: {err}"));
+    }
+    if let Err(err) = window.set_size(PhysicalSize::new(
+        width + (2 * pad_phys) as u32,
+        height + (2 * pad_phys) as u32,
+    )) {
+        manager.remove(&label);
+        let _ = std::fs::remove_file(&bmp_path);
+        let _ = window.destroy();
+        return Err(format!("Failed to size pin window: {err}"));
+    }
+    #[cfg(windows)]
+    if let Ok(hwnd) = window.hwnd() {
+        let _ = crate::win32::set_window_exclude_from_capture(hwnd.0 as isize, true);
+    }
+    #[cfg(target_os = "macos")]
+    crate::macos::exclude_window_ns_from_capture(&window);
+
+    let manager_for_event = app.state::<PinManager>().inner().clone();
+    let label_for_event = label.clone();
+    let path_for_event = bmp_path.clone();
+    window.on_window_event(move |event| {
+        if matches!(event, tauri::WindowEvent::Destroyed) {
+            manager_for_event.remove(&label_for_event);
+            let _ = std::fs::remove_file(&path_for_event);
+        }
+    });
+    Ok(label)
+}
+
+/// If the pin webview never shows itself (dead IPC listeners / slow decode),
+/// finish the capture session and raise the window from a backend thread.
+pub fn schedule_ensure_pin_visible(app: AppHandle, label: String, generation: u64) {
+    std::thread::Builder::new()
+        .name("markeron-pin-show".into())
+        .spawn(move || {
+            let mut elapsed = 0_u64;
+            for delay_ms in [80_u64, 220, 700, 2000] {
+                std::thread::sleep(Duration::from_millis(delay_ms));
+                elapsed += delay_ms;
+                let Some(window) = app.get_webview_window(&label) else {
+                    return;
+                };
+                if window.is_visible().unwrap_or(false) {
+                    return;
+                }
+                tracing::warn!(
+                    "pin {label} still hidden after {elapsed}ms; forcing show (gen={generation})"
+                );
+                crate::capture::finish_pin_capture(&app, generation);
+                if defer_pin_show_if_capture_active(&app, &label) {
+                    continue;
+                }
+                let _ = show_capture_pin(&app, &window);
+                return;
+            }
+        })
+        .ok();
+}
+
+#[tauri::command]
+pub fn pin_warm_ready(app: AppHandle, window: WebviewWindow) {
+    // Warm route (`#pin/warm`) calls this after listen() is armed; the label is
+    // whatever unique `pin-N` prewarm allocated for this capture.
+    app.state::<PinManager>().mark_warm_ready(window.label());
+}
+
+fn pin_image_path(label: &str) -> Result<std::path::PathBuf, String> {
+    let dir = std::env::temp_dir().join("MarkerOn");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Failed to create pin temp dir: {e}"))?;
+    // PNG: WebView2 reliably decodes it. 32/24-bit BMP has been a repeated
+    // "broken image" source in pin webviews even when copy/save (Rust decode)
+    // still worked.
+    Ok(dir.join(format!("{label}.png")))
+}
+
+/// Write the pin image for the webview (and as the copy/save source).
+///
+/// Fast PNG — WebView2 paints this reliably; BMP via `markeron:` has regressed
+/// to a broken-image icon across multiple encoder variants on this branch.
+fn write_pin_bmp_owned(image: RgbaImage, label: &str) -> Result<String, String> {
+    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+    use image::ImageEncoder;
+    use std::io::Write;
+
+    let path = pin_image_path(label)?;
+    let file =
+        std::fs::File::create(&path).map_err(|e| format!("Failed to create pin image: {e}"))?;
+    let mut writer = std::io::BufWriter::new(file);
+    PngEncoder::new_with_quality(&mut writer, CompressionType::Fast, FilterType::NoFilter)
+        .write_image(
+            image.as_raw(),
+            image.width(),
+            image.height(),
+            image::ExtendedColorType::Rgba8,
+        )
+        .map_err(|e| format!("Failed to encode pin image: {e}"))?;
+    // The webview reads this temporary file through the OS cache; it needs all
+    // bytes flushed from BufWriter, not a synchronous durable disk commit.
+    writer
+        .flush()
+        .map_err(|e| format!("Failed to flush pin image: {e}"))?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// Delete pin images left behind by a previous run.
+pub fn cleanup_stale_pin_files() {
+    let dir = std::env::temp_dir().join("MarkerOn");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_pin = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| {
+                name.starts_with("pin-") && (name.ends_with(".png") || name.ends_with(".bmp"))
+            });
+        if is_pin {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// Bytes for copy/save / data-URL display.
+fn png_bytes(image: &PinImage) -> Result<Vec<u8>, String> {
+    if image.bmp_path.ends_with(".png") {
+        return std::fs::read(&image.bmp_path)
+            .map_err(|e| format!("Failed to read pinned image: {e}"));
+    }
+    let decoded = image::open(&image.bmp_path)
+        .map_err(|e| format!("Failed to read pinned image: {e}"))?
+        .to_rgba8();
+    crate::capture::encode_png(&decoded)
+}
+
+/// Pin the image currently on the clipboard near the cursor (Alt+D).
+pub fn pin_from_clipboard(app: &AppHandle) -> Result<String, String> {
+    let image = read_clipboard_image()?;
+    let (width, height) = image.dimensions();
+    let background = crate::capture::pin_background_color(&image);
+    let (screen_x, screen_y) = pin_position_at_cursor(app, width, height)?;
+    create_pin(
+        app,
+        PinRequest {
+            image,
+            screen_x,
+            screen_y,
+            background,
+            // Not tied to a capture session: a clipboard pin must never end one.
+            generation: 0,
+        },
+    )
+}
+
+pub const NO_CLIPBOARD_IMAGE: &str = "clipboard has no image";
+
+fn read_clipboard_image() -> Result<image::RgbaImage, String> {
+    use std::time::Duration;
+
+    let mut last_error = String::new();
+    for _ in 0..4 {
+        match arboard::Clipboard::new().and_then(|mut clipboard| clipboard.get_image()) {
+            Ok(data) => {
+                let expected = data.width.saturating_mul(data.height).saturating_mul(4);
+                if data.bytes.len() < expected {
+                    return Err("Invalid clipboard image".into());
+                }
+                return image::RgbaImage::from_raw(
+                    data.width as u32,
+                    data.height as u32,
+                    data.bytes.into_owned(),
+                )
+                .ok_or_else(|| "Invalid clipboard image".to_string());
+            }
+            Err(err) => {
+                last_error = err.to_string();
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+    tracing::debug!("clipboard image unavailable: {last_error}");
+    Err(NO_CLIPBOARD_IMAGE.into())
+}
+
+fn pin_position_at_cursor(app: &AppHandle, width: u32, height: u32) -> Result<(i32, i32), String> {
+    let cursor = app
+        .cursor_position()
+        .map_err(|e| format!("Failed to read cursor position: {e}"))?;
+    let monitor = app
+        .monitor_from_point(cursor.x, cursor.y)
+        .map_err(|e| format!("Failed to read monitor: {e}"))?
+        .ok_or_else(|| "No monitor under cursor".to_string())?;
+    let area = monitor.work_area();
+    Ok(clamp_pin_position(
+        (cursor.x, cursor.y),
+        (width, height),
+        (area.position.x, area.position.y),
+        (area.size.width, area.size.height),
+    ))
+}
+
+/// Centre a pin on the cursor, then clamp it inside the monitor work area.
+fn clamp_pin_position(
+    cursor: (f64, f64),
+    image: (u32, u32),
+    origin: (i32, i32),
+    area: (u32, u32),
+) -> (i32, i32) {
+    let width = image.0 as i32;
+    let height = image.1 as i32;
+    let max_x = origin.0 + area.0 as i32 - width;
+    let max_y = origin.1 + area.1 as i32 - height;
+    let x = if max_x < origin.0 {
+        origin.0
+    } else {
+        (cursor.0.round() as i32 - width / 2).clamp(origin.0, max_x)
+    };
+    let y = if max_y < origin.1 {
+        origin.1
+    } else {
+        (cursor.1.round() as i32 - height / 2).clamp(origin.1, max_y)
+    };
+    (x, y)
+}
+
+/// Called by the pin webview after its `<img>` has loaded.
+#[tauri::command]
+pub fn show_pin_window(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    let label = window.label().to_string();
+    if !label.starts_with("pin-") {
+        return Err("Not a pin window".into());
+    }
+    let Some(image) = app.state::<PinManager>().get(&label) else {
+        // Generation 0: clipboard pins never open a capture; a missing capture
+        // pin image is stale enough that ending "whatever is active" is worse
+        // than leaving a stuck overlay for the watchdog.
+        return Err("Pinned image is missing".into());
+    };
+    // Hide the frozen overlay first. The pin window is already loaded and only
+    // one message behind, so there is no visible gap; doing it first guarantees
+    // the overlay cannot stay stuck in "processing" if showing the pin stalls.
+    crate::capture::finish_pin_capture(&app, image.generation);
+    // A later Alt+S may already own the screen; keep this pin suppressed until
+    // that capture ends instead of covering the selection UI.
+    if defer_pin_show_if_capture_active(&app, &label) {
+        return Ok(());
+    }
+    // The window was created hidden so the webview never paints its default
+    // white background on screen. It is shown only after the image has decoded.
+    // `always_on_top` is already set on the builder; re-applying it here only
+    // adds another main-thread round trip.
+    if image.generation == 0 {
+        window.show().map_err(|e| e.to_string())
+    } else {
+        show_capture_pin(&app, &window)
+    }
+}
+
+fn window_image(app: &AppHandle, window: &WebviewWindow) -> Result<Arc<PinImage>, String> {
+    app.state::<PinManager>()
+        .get(window.label())
+        .ok_or_else(|| "Pinned image is missing".to_string())
+}
+
+#[tauri::command]
+pub fn get_pin_image(app: AppHandle, window: WebviewWindow) -> Result<PinPayload, String> {
+    let image = window_image(&app, &window)?;
+    Ok(PinPayload {
+        label: window.label().to_string(),
+        path: image.bmp_path.clone(),
+        width: image.width,
+        height: image.height,
+        background: format!(
+            "#{:02x}{:02x}{:02x}",
+            image.background.0, image.background.1, image.background.2
+        ),
+        pad: image.pad,
+    })
+}
+
+/// PNG data URL for the pin `<img>`. Bypasses `markeron:` — custom-protocol BMP
+/// loads have repeatedly shown the broken-image icon in pin webviews.
+#[tauri::command]
+pub fn get_pin_data_url(app: AppHandle, window: WebviewWindow) -> Result<String, String> {
+    use base64::Engine;
+
+    let image = window_image(&app, &window)?;
+    let png = png_bytes(&image)?;
+    Ok(format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(png)
+    ))
+}
+
+#[tauri::command]
+pub async fn pin_copy(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    let image = window_image(&app, &window)?;
+    let png = png_bytes(&image)?;
+    clipboard::copy_png_bytes(&png)
+}
+
+#[tauri::command]
+pub async fn pin_save(app: AppHandle, window: WebviewWindow) -> Result<bool, String> {
+    let image = window_image(&app, &window)?;
+    let s = crate::i18n::strings();
+    let Some(path) = app
+        .dialog()
+        .file()
+        .set_title(s.save_image)
+        .set_file_name("MarkerOn-pin.png")
+        .add_filter(s.png_image, &["png"])
+        .blocking_save_file()
+    else {
+        return Ok(false);
+    };
+    let path = path
+        .into_path()
+        .map_err(|e| format!("Invalid save path: {e}"))?;
+    let png = png_bytes(&image)?;
+    std::fs::write(&path, png).map_err(|e| format!("Failed to save image: {e}"))?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn pin_close(app: AppHandle, window: WebviewWindow) {
+    app.state::<PinManager>().remove(window.label());
+    let _ = window.destroy();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{clamp_pin_position, write_pin_bmp_owned, PinManager};
+    use image::{Rgba, RgbaImage};
+    use std::time::Duration;
+
+    #[test]
+    fn warm_slot_can_be_rearmed_with_a_fresh_label_after_take() {
+        // Second capture must be able to begin_warm again after the first pin
+        // consumed the slot — otherwise Alt+D falls back to cold create_pin.
+        let manager = PinManager::default();
+        let first = manager.next_label();
+        assert!(manager.begin_warm(&first));
+        manager.mark_warm_ready(&first);
+        assert_eq!(
+            manager.take_ready_warm_within(Duration::ZERO).as_deref(),
+            Some(first.as_str())
+        );
+        assert!(manager.warm_label().is_none());
+
+        let second = manager.next_label();
+        assert_ne!(first, second);
+        assert!(manager.begin_warm(&second));
+        assert_eq!(manager.warm_label().as_deref(), Some(second.as_str()));
+    }
+
+    #[test]
+    fn take_ready_warm_within_waits_for_ready_instead_of_bailing() {
+        use std::thread;
+
+        let manager = PinManager::default();
+        assert!(manager.begin_warm("pin-wait"));
+        let waiter = manager.clone();
+        let handle =
+            thread::spawn(move || waiter.take_ready_warm_within(Duration::from_millis(500)));
+        thread::sleep(Duration::from_millis(30));
+        manager.mark_warm_ready("pin-wait");
+        assert_eq!(handle.join().unwrap().as_deref(), Some("pin-wait"));
+        assert!(manager.warm_label().is_none());
+    }
+
+    #[test]
+    fn begin_warm_rejects_a_second_slot_while_one_is_pending() {
+        let manager = PinManager::default();
+        assert!(manager.begin_warm("pin-1"));
+        assert!(!manager.begin_warm("pin-2"));
+    }
+
+    #[test]
+    fn suppressed_pin_labels_are_generation_scoped() {
+        let manager = PinManager::default();
+        manager.replace_suppressed(1, vec!["pin-1".into(), "pin-2".into()]);
+        assert!(manager.take_suppressed_for_generation(2).is_empty());
+        assert_eq!(
+            manager.suppressed_snapshot(),
+            Some((1, vec!["pin-1".into(), "pin-2".into()]))
+        );
+        assert_eq!(
+            manager.take_suppressed_for_generation(1),
+            vec!["pin-1".to_string(), "pin-2".to_string()]
+        );
+        assert!(manager.suppressed_snapshot().is_none());
+    }
+
+    #[test]
+    fn older_restore_merges_into_newer_suppress_slot() {
+        let manager = PinManager::default();
+        manager.replace_suppressed(2, vec!["pin-2".into()]);
+        manager.merge_suppressed(1, vec!["pin-1".into()]);
+        assert_eq!(
+            manager.suppressed_snapshot(),
+            Some((2, vec!["pin-2".into(), "pin-1".into()]))
+        );
+    }
+
+    #[test]
+    fn a_new_pin_joins_the_pending_restore_list_instead_of_orphaning_it() {
+        // Cancel-restore keeps the old generation until its list is consumed.
+        // A pin that appears during that window must not replace the list.
+        let manager = PinManager::default();
+        manager.replace_suppressed(1, vec!["pin-1".into()]);
+        manager.merge_suppressed(2, vec!["pin-2".into()]);
+        assert_eq!(
+            manager.suppressed_snapshot(),
+            Some((1, vec!["pin-1".into(), "pin-2".into()]))
+        );
+        assert_eq!(
+            manager.take_suppressed_for_generation(1),
+            vec!["pin-1".to_string(), "pin-2".to_string()]
+        );
+    }
+
+    #[test]
+    fn take_any_suppressed_carries_labels_across_generations() {
+        let manager = PinManager::default();
+        manager.replace_suppressed(3, vec!["pin-1".into(), "pin-2".into()]);
+        assert_eq!(
+            manager.take_any_suppressed(),
+            vec!["pin-1".to_string(), "pin-2".to_string()]
+        );
+        assert!(manager.suppressed_snapshot().is_none());
+        // A newer capture can re-home the carried labels under its generation.
+        manager.replace_suppressed(4, vec!["pin-1".into(), "pin-2".into(), "pin-3".into()]);
+        assert_eq!(
+            manager.take_suppressed_for_generation(4),
+            vec![
+                "pin-1".to_string(),
+                "pin-2".to_string(),
+                "pin-3".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn pin_png_round_trips_through_the_image_decoder() {
+        let mut image = RgbaImage::from_pixel(3, 2, Rgba([12, 34, 56, 255]));
+        image.put_pixel(0, 0, Rgba([200, 100, 50, 255]));
+        let expected = image.clone();
+
+        let path = write_pin_bmp_owned(image, "pin-test-roundtrip").unwrap();
+        assert!(
+            path.ends_with(".png"),
+            "pin display file must be PNG: {path}"
+        );
+        let decoded = image::open(&path).unwrap().to_rgba8();
+        let bytes = std::fs::read(&path).unwrap();
+
+        assert_eq!(&bytes[0..8], b"\x89PNG\r\n\x1a\n");
+        assert_eq!(decoded.dimensions(), (3, 2));
+        assert_eq!(decoded.get_pixel(0, 0), expected.get_pixel(0, 0));
+        assert_eq!(decoded.get_pixel(2, 1), expected.get_pixel(2, 1));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn pin_is_centred_on_the_cursor() {
+        assert_eq!(
+            clamp_pin_position((500.0, 400.0), (100, 60), (0, 0), (1920, 1080)),
+            (450, 370)
+        );
+    }
+
+    #[test]
+    fn pin_is_clamped_to_the_work_area() {
+        assert_eq!(
+            clamp_pin_position((1910.0, 1070.0), (100, 60), (0, 0), (1920, 1040)),
+            (1820, 980)
+        );
+        assert_eq!(
+            clamp_pin_position((5.0, 5.0), (100, 60), (0, 0), (1920, 1040)),
+            (0, 0)
+        );
+    }
+
+    #[test]
+    fn oversized_pin_starts_at_the_work_area_origin() {
+        assert_eq!(
+            clamp_pin_position((900.0, 500.0), (3000, 2000), (0, 0), (1920, 1040)),
+            (0, 0)
+        );
+    }
+
+    #[test]
+    fn negative_monitor_origin_is_respected() {
+        assert_eq!(
+            clamp_pin_position((-100.0, 50.0), (80, 40), (-1920, 0), (1920, 1040)),
+            (-140, 30)
+        );
+    }
+}

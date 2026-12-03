@@ -1,6 +1,10 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub struct Strings {
+    pub screenshot: &'static str,
+    pub capture_failed: &'static str,
+    pub save_image: &'static str,
+    pub png_image: &'static str,
     pub settings: &'static str,
     pub help: &'static str,
     pub about: &'static str,
@@ -10,9 +14,15 @@ pub struct Strings {
     pub toggle_drawing: &'static str,
     pub clear_drawing: &'static str,
     pub toggle_penetration: &'static str,
+    pub pin_from_clipboard: &'static str,
+    pub pin_failed: &'static str,
 }
 
 const ZH: Strings = Strings {
+    screenshot: "截图",
+    capture_failed: "截图失败",
+    save_image: "保存图片",
+    png_image: "PNG 图片",
     settings: "设置",
     help: "使用帮助",
     about: "关于",
@@ -22,9 +32,15 @@ const ZH: Strings = Strings {
     toggle_drawing: "开始标注",
     clear_drawing: "清除标注",
     toggle_penetration: "切换穿透模式",
+    pin_from_clipboard: "贴图",
+    pin_failed: "贴图失败",
 };
 
 const EN: Strings = Strings {
+    screenshot: "Screenshot",
+    capture_failed: "Screenshot failed",
+    save_image: "Save image",
+    png_image: "PNG image",
     settings: "Settings",
     help: "Help",
     about: "About",
@@ -34,6 +50,8 @@ const EN: Strings = Strings {
     toggle_drawing: "Toggle annotation",
     clear_drawing: "Clear annotations",
     toggle_penetration: "Toggle click-through",
+    pin_from_clipboard: "Pin image",
+    pin_failed: "Pin failed",
 };
 
 static USE_CHINESE: AtomicBool = AtomicBool::new(false);

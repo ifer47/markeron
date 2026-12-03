@@ -65,6 +65,7 @@ function createActions(): KeyboardActions & { calls: Record<string, unknown[][]>
     clearSelection: make('clearSelection') as KeyboardActions['clearSelection'],
     exitDrawing: make('exitDrawing') as KeyboardActions['exitDrawing'],
     togglePenetrationMode: make('togglePenetrationMode') as KeyboardActions['togglePenetrationMode'],
+    exitPenetrationMode: make('exitPenetrationMode') as KeyboardActions['exitPenetrationMode'],
     enterWhiteboardMode: make('enterWhiteboardMode') as KeyboardActions['enterWhiteboardMode'],
     exitWhiteboardMode: make('exitWhiteboardMode') as KeyboardActions['exitWhiteboardMode'],
     copyScreen: make('copyScreen') as KeyboardActions['copyScreen'],
@@ -387,14 +388,22 @@ describe('useOverlayKeyboard', () => {
       ctx.active.value = false
       ctx.penetrationMode.value = true
       handler(key('Escape'))
-      expect(actions.calls.togglePenetrationMode).toHaveLength(1)
+      expect(actions.calls.exitPenetrationMode).toHaveLength(1)
+      expect(actions.calls.togglePenetrationMode).toHaveLength(0)
       expect(actions.calls.exitDrawing).toHaveLength(0)
+      ctx.penetrationMode.value = false
+      ctx.active.value = true
+      handler(key('Escape', { repeat: true }))
+      expect(actions.calls.exitDrawing).toHaveLength(0)
+      handler(key('Escape'))
+      expect(actions.calls.exitDrawing).toHaveLength(1)
     })
 
     it('does not leave penetration mode on Escape auto-repeat', () => {
       ctx.active.value = false
       ctx.penetrationMode.value = true
       handler(key('Escape', { repeat: true }))
+      expect(actions.calls.exitPenetrationMode).toHaveLength(0)
       expect(actions.calls.togglePenetrationMode).toHaveLength(0)
     })
 

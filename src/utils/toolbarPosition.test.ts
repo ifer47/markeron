@@ -143,7 +143,13 @@ describe('migratePhysicalToLogical', () => {
 describe('migrateToolbarPositionsToLocalStorage', () => {
   it('seeds localStorage from config.json after an update', async () => {
     invokeMock.mockResolvedValue({
-      shortcuts: { toggleDrawing: '', clearDrawing: '', togglePenetration: '' },
+      shortcuts: {
+        toggleDrawing: '',
+        clearDrawing: '',
+        togglePenetration: '',
+        screenshot: '',
+        pinFromClipboard: '',
+      },
       general: {},
       ui: {
         toolbarPosition: { left: 12, top: 34 },

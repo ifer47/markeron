@@ -6,16 +6,10 @@ use base64::Engine;
 use image::RgbaImage;
 use tauri::{AppHandle, Manager};
 
-#[tauri::command]
-pub fn copy_whiteboard(data_url: String) -> Result<(), String> {
-    let (_, encoded) = data_url
-        .split_once(',')
-        .ok_or_else(|| "Invalid data URL".to_string())?;
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(encoded)
-        .map_err(|e| format!("Failed to decode whiteboard image: {}", e))?;
-    let image = image::load_from_memory(&bytes)
-        .map_err(|e| format!("Failed to decode whiteboard PNG: {}", e))?
+/// Put an encoded PNG on the clipboard as an image (plus a temp file on Windows).
+pub fn copy_png_bytes(bytes: &[u8]) -> Result<(), String> {
+    let image = image::load_from_memory(bytes)
+        .map_err(|e| format!("Failed to decode image for clipboard: {}", e))?
         .to_rgba8();
 
     #[cfg(windows)]
@@ -34,6 +28,17 @@ pub fn copy_whiteboard(data_url: String) -> Result<(), String> {
         .map_err(|e| format!("{}", e))?;
         Ok(())
     }
+}
+
+#[tauri::command]
+pub fn copy_whiteboard(data_url: String) -> Result<(), String> {
+    let (_, encoded) = data_url
+        .split_once(',')
+        .ok_or_else(|| "Invalid data URL".to_string())?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .map_err(|e| format!("Failed to decode whiteboard image: {}", e))?;
+    copy_png_bytes(&bytes)
 }
 
 /// Hide / exclude the independent toolbar window so it does not appear in the

@@ -70,6 +70,7 @@ export interface KeyboardActions {
   clearSelection?: () => void
   exitDrawing: () => void
   togglePenetrationMode: () => void
+  exitPenetrationMode: () => void
   enterWhiteboardMode: () => void
   exitWhiteboardMode: () => void
   copyScreen: () => void
@@ -167,14 +168,16 @@ function shouldTriggerKeyboardPaste(e: KeyboardEvent, ctx: KeyboardContext): boo
 
 export function createKeyDownHandler(ctx: KeyboardContext, actions: KeyboardActions) {
   return function onKeyDown(e: KeyboardEvent) {
+    // Holding Esc across the focus handoff from a pin is still one press.
+    if (e.key === 'Escape' && e.repeat) return
     if (!ctx.active.value) {
       // Click-through is still part of the session, so Esc only unwinds one level:
-      // penetration → drawing (a second press then exits annotation). This runs only while
-      // MarkerOn owns the keyboard — once the user clicks an app below, Esc belongs to it.
+      // penetration → drawing. This is the local fallback during global
+      // shortcut registration; a late delivery must never toggle us back.
       if (ctx.penetrationMode.value && e.key === 'Escape' && !e.repeat) {
         e.preventDefault()
         logActionEvent('penetration exited', { reason: 'keyboard', shortcut: 'escape' })
-        actions.togglePenetrationMode()
+        actions.exitPenetrationMode()
       } else if (ctx.preservedMode.value && e.key === 'Escape' && !e.repeat) {
         // Preserved ink is click-through, but the overlay can still own the keyboard right
         // after exiting. Esc there tucks the whole layer away (content stays in memory).

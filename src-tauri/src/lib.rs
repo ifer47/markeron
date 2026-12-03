@@ -536,6 +536,7 @@ mod marketon_protocol_tests {
     use std::path::PathBuf;
 
     #[test]
+    #[cfg(windows)]
     fn marketon_temp_bmp_allows_case_insensitive_prefix() {
         let dir = PathBuf::from(r"C:\Users\demo\AppData\Local\Temp\MarkerOn");
         let path = PathBuf::from(r"c:\users\demo\AppData\Local\Temp\MarkerOn\pin-1.bmp");

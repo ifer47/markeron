@@ -387,7 +387,6 @@ pub fn raise_toolbar_above_overlay(app: &AppHandle) {
     #[cfg(target_os = "macos")]
     {
         crate::macos::raise_toolbar_ns_window_above_overlay(&toolbar, overlay.as_ref());
-        return;
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -975,7 +974,6 @@ pub fn set_overlay_ignore_cursor_events(app: &AppHandle, state: &AppState, ignor
             set_ignore_cursor_events(&overlay, false);
             crate::macos::activate_overlay_for_drawing(&overlay);
         }
-        return;
     }
     #[cfg(not(target_os = "macos"))]
     {

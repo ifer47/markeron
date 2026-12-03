@@ -7,10 +7,7 @@ use image::RgbaImage;
 use serde::Serialize;
 use tauri::window::Color;
 use tauri::Emitter;
-use tauri::{
-    AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder,
-};
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::clipboard;
@@ -413,10 +410,18 @@ pub struct PinPayload {
     pad: f64,
 }
 
-pub struct PinRequest {
-    pub image: RgbaImage,
+/// Where a pin's image belongs on screen, in physical pixels.
+#[derive(Clone, Copy)]
+pub struct PinPlacement {
     pub screen_x: i32,
     pub screen_y: i32,
+    /// Backing scale of the monitor that owns the pin (1.0 on non-Retina).
+    pub scale: f64,
+}
+
+pub struct PinRequest {
+    pub image: RgbaImage,
+    pub placement: PinPlacement,
     /// Average colour of the image, used as the pre-paint webview background.
     pub background: Color,
     pub generation: u64,
@@ -429,8 +434,7 @@ pub struct StagedPin {
     pub bmp_path: String,
     pub width: u32,
     pub height: u32,
-    pub screen_x: i32,
-    pub screen_y: i32,
+    pub placement: PinPlacement,
     pub background: Color,
     pub pad_css: f64,
     pub pad_phys: i32,
@@ -439,28 +443,70 @@ pub struct StagedPin {
 /// Transparent margin around a pin for the outer glow, in CSS pixels.
 const PIN_PAD_CSS: f64 = 12.0;
 
-fn pin_scale(app: &AppHandle, screen_x: i32, screen_y: i32, width: u32, height: u32) -> f64 {
-    let cx = screen_x + (width as i32) / 2;
-    let cy = screen_y + (height as i32) / 2;
-    app.monitor_from_point(cx as f64, cy as f64)
-        .ok()
-        .flatten()
-        .map(|monitor| monitor.scale_factor())
-        .unwrap_or(1.0)
-}
-
 fn pin_padding(scale: f64) -> (i32, f64) {
     let scale = scale.max(1.0);
     let pad_phys = (PIN_PAD_CSS * scale).round() as i32;
     (pad_phys, pad_phys as f64 / scale)
 }
 
+/// Position and size a pin window.
+///
+/// macOS places windows in logical points, and tao re-converts `Physical*`
+/// values with the window's *current* backing scale. A pin opened while the
+/// window still lives on a display with a different scale (mixed Retina/non-
+/// Retina setups) would be re-scaled and land in the wrong place, so macOS uses
+/// logical units directly. The image keeps one bitmap pixel per device pixel.
+///
+/// Order matters on macOS: `setContentSize` anchors the bottom-left corner, so
+/// resizing after positioning shifts the top edge (a smaller pin visibly slides
+/// down). Size first, then set the top-left.
+fn place_pin_window(
+    window: &WebviewWindow,
+    placement: PinPlacement,
+    width: u32,
+    height: u32,
+    pad_phys: i32,
+) -> tauri::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = pad_phys;
+        let PinPlacement {
+            screen_x,
+            screen_y,
+            scale,
+        } = placement;
+        let scale = scale.max(1.0);
+        window.set_size(tauri::LogicalSize::new(
+            width as f64 / scale + 2.0 * PIN_PAD_CSS,
+            height as f64 / scale + 2.0 * PIN_PAD_CSS,
+        ))?;
+        window.set_position(tauri::LogicalPosition::new(
+            screen_x as f64 / scale - PIN_PAD_CSS,
+            screen_y as f64 / scale - PIN_PAD_CSS,
+        ))?;
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let PinPlacement {
+            screen_x, screen_y, ..
+        } = placement;
+        window.set_position(tauri::PhysicalPosition::new(
+            screen_x - pad_phys,
+            screen_y - pad_phys,
+        ))?;
+        window.set_size(tauri::PhysicalSize::new(
+            width + (2 * pad_phys) as u32,
+            height + (2 * pad_phys) as u32,
+        ))?;
+    }
+    Ok(())
+}
+
 /// Create a frameless always-on-top window at the exact physical screen rect.
 pub fn create_pin(app: &AppHandle, request: PinRequest) -> Result<String, String> {
     let PinRequest {
         image,
-        screen_x,
-        screen_y,
+        placement,
         background,
         generation,
     } = request;
@@ -470,8 +516,7 @@ pub fn create_pin(app: &AppHandle, request: PinRequest) -> Result<String, String
         return Err("Pinned image is empty".into());
     }
 
-    let scale = pin_scale(app, screen_x, screen_y, width, height);
-    let (pad_phys, pad_css) = pin_padding(scale);
+    let (pad_phys, pad_css) = pin_padding(placement.scale);
     let manager = app.state::<PinManager>();
     let label = manager.next_label();
     let bmp_path = write_pin_bmp_owned(image, &label)?;
@@ -509,23 +554,11 @@ pub fn create_pin(app: &AppHandle, request: PinRequest) -> Result<String, String
         }
     };
 
-    if let Err(err) = window.set_position(PhysicalPosition::new(
-        screen_x - pad_phys,
-        screen_y - pad_phys,
-    )) {
+    if let Err(err) = place_pin_window(&window, placement, width, height, pad_phys) {
         manager.remove(&label);
         let _ = std::fs::remove_file(&bmp_path);
         let _ = window.destroy();
         return Err(format!("Failed to position pin window: {err}"));
-    }
-    if let Err(err) = window.set_size(PhysicalSize::new(
-        width + (2 * pad_phys) as u32,
-        height + (2 * pad_phys) as u32,
-    )) {
-        manager.remove(&label);
-        let _ = std::fs::remove_file(&bmp_path);
-        let _ = window.destroy();
-        return Err(format!("Failed to size pin window: {err}"));
     }
     // Keep pins out of later screenshots (including MarkerOn's own capture).
     #[cfg(windows)]
@@ -649,8 +682,7 @@ pub fn destroy_unused_warm(app: &AppHandle) {
 pub fn stage_pin(
     app: &AppHandle,
     image: RgbaImage,
-    screen_x: i32,
-    screen_y: i32,
+    placement: PinPlacement,
     background: Color,
     generation: u64,
     warm_wait: Duration,
@@ -675,8 +707,7 @@ pub fn stage_pin(
         return Err("Pinned image is empty".into());
     }
 
-    let scale = pin_scale(app, screen_x, screen_y, width, height);
-    let (pad_phys, pad_css) = pin_padding(scale);
+    let (pad_phys, pad_css) = pin_padding(placement.scale);
     let bmp_path = match write_pin_bmp_owned(image, &label) {
         Ok(path) => path,
         Err(err) => {
@@ -707,8 +738,7 @@ pub fn stage_pin(
         bmp_path,
         width,
         height,
-        screen_x,
-        screen_y,
+        placement,
         background,
         pad_css,
         pad_phys,
@@ -723,8 +753,7 @@ pub fn present_staged_pin(app: &AppHandle, staged: StagedPin) -> Result<String, 
         bmp_path,
         width,
         height,
-        screen_x,
-        screen_y,
+        placement,
         background,
         pad_css,
         pad_phys,
@@ -733,17 +762,7 @@ pub fn present_staged_pin(app: &AppHandle, staged: StagedPin) -> Result<String, 
 
     if used_warm {
         if let Some(window) = app.get_webview_window(&label) {
-            let positioned = window
-                .set_position(PhysicalPosition::new(
-                    screen_x - pad_phys,
-                    screen_y - pad_phys,
-                ))
-                .and_then(|_| {
-                    window.set_size(PhysicalSize::new(
-                        width + (2 * pad_phys) as u32,
-                        height + (2 * pad_phys) as u32,
-                    ))
-                });
+            let positioned = place_pin_window(&window, placement, width, height, pad_phys);
             if let Err(err) = positioned {
                 tracing::warn!("Warm pin window setup failed: {err}");
                 manager.remove(&label);
@@ -799,23 +818,11 @@ pub fn present_staged_pin(app: &AppHandle, staged: StagedPin) -> Result<String, 
         }
     };
 
-    if let Err(err) = window.set_position(PhysicalPosition::new(
-        screen_x - pad_phys,
-        screen_y - pad_phys,
-    )) {
+    if let Err(err) = place_pin_window(&window, placement, width, height, pad_phys) {
         manager.remove(&label);
         let _ = std::fs::remove_file(&bmp_path);
         let _ = window.destroy();
         return Err(format!("Failed to position pin window: {err}"));
-    }
-    if let Err(err) = window.set_size(PhysicalSize::new(
-        width + (2 * pad_phys) as u32,
-        height + (2 * pad_phys) as u32,
-    )) {
-        manager.remove(&label);
-        let _ = std::fs::remove_file(&bmp_path);
-        let _ = window.destroy();
-        return Err(format!("Failed to size pin window: {err}"));
     }
     #[cfg(windows)]
     if let Ok(hwnd) = window.hwnd() {
@@ -948,13 +955,27 @@ pub fn pin_from_clipboard(app: &AppHandle) -> Result<String, String> {
     let image = read_clipboard_image()?;
     let (width, height) = image.dimensions();
     let background = crate::capture::pin_background_color(&image);
-    let (screen_x, screen_y) = pin_position_at_cursor(app, width, height)?;
+    // Resolve the monitor/cursor in Tauri's physical pixels. On macOS the raw
+    // cursor and monitor APIs disagree on units, so `cursor_monitor` normalises
+    // them and returns the scale of the display actually under the cursor.
+    let (monitor, cursor) =
+        crate::monitor::cursor_monitor(app).ok_or_else(|| "No monitor under cursor".to_string())?;
+    let area = monitor.work_area();
+    let (screen_x, screen_y) = clamp_pin_position(
+        (cursor.x, cursor.y),
+        (width, height),
+        (area.position.x, area.position.y),
+        (area.size.width, area.size.height),
+    );
     create_pin(
         app,
         PinRequest {
             image,
-            screen_x,
-            screen_y,
+            placement: PinPlacement {
+                screen_x,
+                screen_y,
+                scale: monitor.scale_factor(),
+            },
             background,
             // Not tied to a capture session: a clipboard pin must never end one.
             generation: 0,
@@ -990,23 +1011,6 @@ fn read_clipboard_image() -> Result<image::RgbaImage, String> {
     }
     tracing::debug!("clipboard image unavailable: {last_error}");
     Err(NO_CLIPBOARD_IMAGE.into())
-}
-
-fn pin_position_at_cursor(app: &AppHandle, width: u32, height: u32) -> Result<(i32, i32), String> {
-    let cursor = app
-        .cursor_position()
-        .map_err(|e| format!("Failed to read cursor position: {e}"))?;
-    let monitor = app
-        .monitor_from_point(cursor.x, cursor.y)
-        .map_err(|e| format!("Failed to read monitor: {e}"))?
-        .ok_or_else(|| "No monitor under cursor".to_string())?;
-    let area = monitor.work_area();
-    Ok(clamp_pin_position(
-        (cursor.x, cursor.y),
-        (width, height),
-        (area.position.x, area.position.y),
-        (area.size.width, area.size.height),
-    ))
 }
 
 /// Centre a pin on the cursor, then clamp it inside the monitor work area.
@@ -1139,7 +1143,7 @@ pub fn pin_close(app: AppHandle, window: WebviewWindow) {
 
 #[cfg(test)]
 mod tests {
-    use super::{clamp_pin_position, write_pin_bmp_owned, PinManager};
+    use super::{clamp_pin_position, pin_padding, write_pin_bmp_owned, PinManager};
     use image::{Rgba, RgbaImage};
     use std::time::Duration;
 
@@ -1269,6 +1273,15 @@ mod tests {
         assert_eq!(decoded.get_pixel(0, 0), expected.get_pixel(0, 0));
         assert_eq!(decoded.get_pixel(2, 1), expected.get_pixel(2, 1));
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn pin_padding_keeps_the_glow_at_twelve_css_pixels() {
+        // The window is sized in device pixels but the CSS pad is logical; a
+        // mismatch shrinks the image on Retina displays.
+        assert_eq!(pin_padding(1.0), (12, 12.0));
+        assert_eq!(pin_padding(2.0), (24, 12.0));
+        assert_eq!(pin_padding(1.5), (18, 12.0));
     }
 
     #[test]

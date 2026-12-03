@@ -387,8 +387,7 @@ fn start_capture_with_settle(app: &AppHandle, settle_ms: u64) -> Result<(), Stri
 
 /// Monitor work area under the cursor, in physical pixels.
 fn cursor_work_area(app: &AppHandle) -> Option<(i32, i32, u32, u32)> {
-    let cursor = app.cursor_position().ok()?;
-    let monitor = app.monitor_from_point(cursor.x, cursor.y).ok()??;
+    let (monitor, _) = crate::monitor::cursor_monitor(app)?;
     let area = monitor.work_area();
     Some((
         area.position.x,
@@ -506,6 +505,8 @@ struct ResumeOverlay {
 /// Bounds use the platform's natural coordinate space so moving a mixed-DPI
 /// window back does not round through the wrong scale factor.
 enum OverlayBounds {
+    // Constructed on non-macOS only; macOS always resumes in logical points.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     Physical(tauri::PhysicalPosition<i32>, tauri::PhysicalSize<u32>),
     #[cfg(target_os = "macos")]
     Logical(tauri::LogicalPosition<f64>, tauri::LogicalSize<f64>),
@@ -1303,7 +1304,7 @@ fn restore_capture_ui(
 }
 
 /// Hand keyboard focus back to the app that owned it before the overlay rose.
-fn restore_external_focus(app: &AppHandle, target: Option<FocusTarget>) {
+fn restore_external_focus(_app: &AppHandle, target: Option<FocusTarget>) {
     let Some(target) = target else {
         return;
     };
@@ -1312,7 +1313,7 @@ fn restore_external_focus(app: &AppHandle, target: Option<FocusTarget>) {
         let FocusTarget::Window(hwnd) = target;
         let holders: Vec<isize> = [OVERLAY_LABEL, "toolbar"]
             .iter()
-            .filter_map(|label| app.get_webview_window(label))
+            .filter_map(|label| _app.get_webview_window(label))
             .filter_map(|window| window.hwnd().ok().map(|h| h.0 as isize))
             .collect();
         // Only take focus while our own window still has it; never steal from
@@ -1633,8 +1634,11 @@ pub async fn capture_pin(
         crate::pin::stage_pin(
             &app_for_stage,
             cropped,
-            screen_x,
-            screen_y,
+            crate::pin::PinPlacement {
+                screen_x,
+                screen_y,
+                scale: window_scale,
+            },
             background,
             generation,
             Duration::from_millis(100),

@@ -2462,6 +2462,8 @@ dependencies = [
  "ctrlc",
  "dispatch2",
  "image",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
  "percent-encoding",
  "serde",
  "serde_json",

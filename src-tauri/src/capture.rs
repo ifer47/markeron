@@ -617,7 +617,6 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
 
     let capture_image = image.clone();
     let app_for_capture = app.clone();
-    let preview_scale = window_scale;
     let overlay_ready = state.overlay_ready.clone();
     let capture_generation = generation;
     let ink_state: CaptureState = (*state).clone();
@@ -669,21 +668,19 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
             #[cfg(target_os = "windows")]
             crate::win32::hide_shell_popups();
 
-            // StretchBlt preview skips ink compositing — only use it when we are
-            // not baking drawing pixels into the freeze.
+            // GDI preview skips ink compositing — only use it when we are not
+            // baking drawing pixels into the freeze. Encode at the native
+            // monitor resolution: downscaling to CSS pixels makes text soft on
+            // 125% / 150% / Retina displays once the webview scales it back up.
             let mut preview_path: Option<String> = None;
             #[cfg(target_os = "windows")]
             if !include_ink {
-                let (target_width, target_height) =
-                    preview_dimensions(rect.2, rect.3, preview_scale);
                 if let Ok(path) = new_preview_path() {
                     if crate::win32::capture_preview_png(
                         rect.0,
                         rect.1,
                         rect.2,
                         rect.3,
-                        target_width,
-                        target_height,
                         &path,
                     )
                     .is_some()
@@ -750,7 +747,7 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
                         if let Some(overlay) =
                             app_for_capture.get_webview_window(OVERLAY_LABEL)
                         {
-                            let _ = overlay.eval(&format!(
+                            let _ = overlay.eval(format!(
                                 "window.dispatchEvent(new CustomEvent('marketon-capture-buffer-ready', {{ detail: {{ generation: {capture_generation} }} }}))"
                             ));
                         }
@@ -761,7 +758,7 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
                         );
                     }
                     if preview_path.is_none() {
-                        match write_preview_png(&image, preview_scale) {
+                        match write_preview_png(&image) {
                             Ok(path) => {
                                 if capture_session_still_live(
                                     &app_for_capture,
@@ -861,7 +858,7 @@ fn dispatch_capture_started(app: &AppHandle, generation: u64, bake_ink: bool) {
     };
     if let Some(overlay) = app.get_webview_window(OVERLAY_LABEL) {
         let bake = if bake_ink { "true" } else { "false" };
-        let _ = overlay.eval(&format!(
+        let _ = overlay.eval(format!(
             "window.dispatchEvent(new CustomEvent('marketon-capture-started', {{ detail: {{ generation: {generation}, bakeInk: {bake} }} }}))"
         ));
     }
@@ -935,10 +932,11 @@ fn blend_ink_pixel(dst: &mut Rgba<u8>, src: Rgba<u8>) {
         return;
     }
     let mut out = [0u8; 4];
-    for i in 0..3 {
+    for (i, channel) in out.iter_mut().enumerate().take(3) {
         let src_c = src.0[i] as u32;
         let dst_c = dst.0[i] as u32;
-        out[i] = ((src_c * src_a + dst_c * (255 - src_a) * dst_a / 255 + out_a / 2) / out_a) as u8;
+        *channel =
+            ((src_c * src_a + dst_c * (255 - src_a) * dst_a / 255 + out_a / 2) / out_a) as u8;
     }
     out[3] = out_a as u8;
     *dst = Rgba(out);
@@ -1291,6 +1289,107 @@ pub fn get_capture_default_rect(state: tauri::State<'_, CaptureState>) -> Option
     state.with(|session| session.default_selection)
 }
 
+/// Window under the pointer as the resting selection, in overlay CSS pixels.
+///
+/// The frontend calls this while the pointer moves (throttled) until the user
+/// presses the mouse. A miss means desktop chrome, so the caller keeps the
+/// work-area default. Bake-ink sessions return `None`: their default must cover
+/// the annotations instead of cropping to one window.
+#[tauri::command]
+pub fn capture_hover_rect(
+    state: tauri::State<'_, CaptureState>,
+    x: f64,
+    y: f64,
+) -> Option<SelectionRect> {
+    if !state.is_active() || !x.is_finite() || !y.is_finite() {
+        return None;
+    }
+    state
+        .with(|session| hover_selection_at(session, x, y))
+        .flatten()
+}
+
+/// Initial hover selection for the cursor position, used before the overlay is
+/// shown so the first painted selection is already the window under the mouse.
+#[tauri::command]
+pub fn capture_hover_rect_at_cursor(
+    state: tauri::State<'_, CaptureState>,
+) -> Option<SelectionRect> {
+    if !state.is_active() {
+        return None;
+    }
+    state.with(hover_selection_at_cursor).flatten()
+}
+
+fn hover_selection_at(session: &CaptureSession, css_x: f64, css_y: f64) -> Option<SelectionRect> {
+    if session.bake_ink {
+        return None;
+    }
+    hover_rect_at_css(session.window_origin, session.window_scale, css_x, css_y)
+}
+
+fn hover_selection_at_cursor(session: &CaptureSession) -> Option<SelectionRect> {
+    if session.bake_ink {
+        return None;
+    }
+    let (screen_x, screen_y) = crate::monitor::get_cursor_screen_pos()?;
+    let scale = session.window_scale.max(1.0);
+    #[cfg(target_os = "windows")]
+    let (css_x, css_y) = (
+        (screen_x - session.window_origin.0) as f64 / scale,
+        (screen_y - session.window_origin.1) as f64 / scale,
+    );
+    #[cfg(target_os = "macos")]
+    let (css_x, css_y) = (
+        screen_x as f64 - session.window_origin.0 as f64 / scale,
+        screen_y as f64 - session.window_origin.1 as f64 / scale,
+    );
+    hover_rect_at_css(session.window_origin, session.window_scale, css_x, css_y)
+}
+
+#[cfg(target_os = "windows")]
+fn hover_rect_at_css(
+    origin: (i32, i32),
+    window_scale: f64,
+    css_x: f64,
+    css_y: f64,
+) -> Option<SelectionRect> {
+    let scale = window_scale.max(1.0);
+    let screen_x = origin.0 + (css_x * scale).round() as i32;
+    let screen_y = origin.1 + (css_y * scale).round() as i32;
+    let (x, y, width, height) =
+        crate::win32::window_rect_under_point(screen_x, screen_y, std::process::id())?;
+    Some(SelectionRect {
+        x: (x - origin.0) as f64 / scale,
+        y: (y - origin.1) as f64 / scale,
+        width: width as f64 / scale,
+        height: height as f64 / scale,
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn hover_rect_at_css(
+    origin: (i32, i32),
+    window_scale: f64,
+    css_x: f64,
+    css_y: f64,
+) -> Option<SelectionRect> {
+    let scale = window_scale.max(1.0);
+    let origin_x = origin.0 as f64 / scale;
+    let origin_y = origin.1 as f64 / scale;
+    let (x, y, width, height) = crate::macos::window_rect_under_point(
+        origin_x + css_x,
+        origin_y + css_y,
+        std::process::id() as i32,
+    )?;
+    Some(SelectionRect {
+        x: x - origin_x,
+        y: y - origin_y,
+        width,
+        height,
+    })
+}
+
 #[tauri::command]
 pub fn get_capture_preview(state: tauri::State<'_, CaptureState>) -> Option<String> {
     let (image, _, _) = state.snapshot()?;
@@ -1535,15 +1634,6 @@ pub(crate) fn pin_background_color(image: &RgbaImage) -> tauri::window::Color {
     )
 }
 
-fn preview_dimensions(width: u32, height: u32, window_scale: f64) -> (u32, u32) {
-    // Preview is display-only (selection UI). Use CSS pixels so we do not encode a
-    // 20MB full-DPI BMP on every Alt+S — pin/copy still use the full CaptureResult.
-    let scale = window_scale.max(1.0);
-    let w = ((width as f64) / scale).round() as u32;
-    let h = ((height as f64) / scale).round() as u32;
-    (w.max(1), h.max(1))
-}
-
 fn new_preview_path() -> Result<std::path::PathBuf, String> {
     let dir = std::env::temp_dir().join("MarkerOn");
     std::fs::create_dir_all(&dir)
@@ -1572,22 +1662,14 @@ fn new_preview_path() -> Result<std::path::PathBuf, String> {
     Ok(dir.join(format!("capture-preview-{stamp}.png")))
 }
 
-fn write_preview_png(image: &RgbaImage, window_scale: f64) -> Result<String, String> {
-    let (target_width, target_height) =
-        preview_dimensions(image.width(), image.height(), window_scale);
-    let preview = if target_width < image.width() || target_height < image.height() {
-        imageops::resize(
-            image,
-            target_width,
-            target_height,
-            imageops::FilterType::Triangle,
-        )
-    } else {
-        image.clone()
-    };
-
+/// Display-only freeze frame at the capture's native pixel resolution.
+///
+/// Do not resize to CSS pixels: the overlay draws the image over the monitor in
+/// device pixels, so a downscaled preview is resampled back up and looks soft on
+/// scaled displays. Pin/copy still use the untouched `CaptureResult` image.
+fn write_preview_png(image: &RgbaImage) -> Result<String, String> {
     let path = new_preview_path()?;
-    let bytes = encode_preview_png(&preview)?;
+    let bytes = encode_preview_png(image)?;
     std::fs::write(&path, bytes).map_err(|e| format!("Failed to write preview: {e}"))?;
     Ok(path.to_string_lossy().into_owned())
 }

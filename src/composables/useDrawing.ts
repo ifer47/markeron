@@ -2890,8 +2890,8 @@ export function useDrawing(
     return exportCanvas.toDataURL('image/png')
   }
 
-  /** Pack Uint8Array to base64 without spreading into a giant argument list. */
-  function bytesToBase64(bytes: Uint8Array) {
+  /** Pack the canvas pixel buffer to base64 without spreading a giant arg list. */
+  function bytesToBase64(bytes: Uint8Array | Uint8ClampedArray) {
     let binary = ''
     const chunk = 0x8000
     for (let i = 0; i < bytes.length; i += chunk) {

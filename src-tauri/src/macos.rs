@@ -9,6 +9,86 @@ use crate::theme::ResolvedTheme;
 const SETTINGS_BG_DARK: Color = Color(30, 30, 32, 255); // #1e1e20
 const SETTINGS_BG_LIGHT: Color = Color(245, 245, 247, 255); // #f5f5f7
 
+/// Top-level normal window under a screen point, in global display points
+/// (top-left origin), for the screenshot hover selection.
+///
+/// `CGWindowListCopyWindowInfo` returns front-to-back. Layer 0 keeps normal app
+/// windows and skips the menu bar, Dock, panels and status items; MarkerOn's own
+/// windows (overlay, toolbar, pins) are skipped by PID.
+pub fn window_rect_under_point(x: f64, y: f64, exclude_pid: i32) -> Option<(f64, f64, f64, f64)> {
+    use objc2_core_foundation::{CFDictionary, CFNumber, CFString, CFType, CGRect};
+    use objc2_core_graphics::{
+        kCGNullWindowID, kCGWindowAlpha, kCGWindowBounds, kCGWindowLayer, kCGWindowOwnerPID,
+        CGRectMakeWithDictionaryRepresentation, CGWindowListCopyWindowInfo, CGWindowListOption,
+    };
+
+    let windows = CGWindowListCopyWindowInfo(
+        CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements,
+        kCGNullWindowID,
+    )?;
+    // Embedded `extern` statics require unsafe access to read.
+    let (owner_pid_key, layer_key, alpha_key, bounds_key) = unsafe {
+        (
+            kCGWindowOwnerPID,
+            kCGWindowLayer,
+            kCGWindowAlpha,
+            kCGWindowBounds,
+        )
+    };
+    for index in 0..windows.count() {
+        let dict_ptr =
+            unsafe { windows.value_at_index(index) } as *const CFDictionary<CFString, CFType>;
+        if dict_ptr.is_null() {
+            continue;
+        }
+        let info = unsafe { &*dict_ptr };
+        let owner_pid = info
+            .get(owner_pid_key)
+            .and_then(|value| value.downcast::<CFNumber>().ok())
+            .and_then(|number| number.as_i32());
+        if owner_pid == Some(exclude_pid) {
+            continue;
+        }
+        let layer = info
+            .get(layer_key)
+            .and_then(|value| value.downcast::<CFNumber>().ok())
+            .and_then(|number| number.as_i32())
+            .unwrap_or(-1);
+        if layer != 0 {
+            continue;
+        }
+        let alpha = info
+            .get(alpha_key)
+            .and_then(|value| value.downcast::<CFNumber>().ok())
+            .and_then(|number| number.as_f64())
+            .unwrap_or(1.0);
+        if alpha <= 0.01 {
+            continue;
+        }
+        let Some(bounds) = info
+            .get(bounds_key)
+            .and_then(|value| value.downcast::<CFDictionary>().ok())
+        else {
+            continue;
+        };
+        let mut rect = CGRect::default();
+        if unsafe { CGRectMakeWithDictionaryRepresentation(Some(&bounds), &mut rect) } {
+            let width = rect.size.width;
+            let height = rect.size.height;
+            if width >= 2.0
+                && height >= 2.0
+                && x >= rect.origin.x
+                && x < rect.origin.x + width
+                && y >= rect.origin.y
+                && y < rect.origin.y + height
+            {
+                return Some((rect.origin.x, rect.origin.y, width, height));
+            }
+        }
+    }
+    None
+}
+
 /// `NSWindowAbove` — place the receiver above the other window / as an ordered child.
 const NS_WINDOW_ABOVE: isize = 1;
 

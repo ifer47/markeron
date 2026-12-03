@@ -10,6 +10,8 @@ type Rect = { x: number; y: number; width: number; height: number }
 let app: App | null = null
 let host: HTMLDivElement
 let releaseDefaultRect: (rect: Rect | null) => void
+let hoverAtCursor: Rect | null = null
+let hoverRect: Rect | null = null
 let originalSetPointerCapture: typeof HTMLElement.prototype.setPointerCapture | undefined
 let originalReleasePointerCapture: typeof HTMLElement.prototype.releasePointerCapture | undefined
 let originalRequestAnimationFrame: typeof requestAnimationFrame | undefined
@@ -44,6 +46,8 @@ async function pointer(type: 'pointerdown' | 'pointermove' | 'pointerup', x: num
 beforeEach(() => {
   mockWindows('overlay')
   releaseDefaultRect = () => {}
+  hoverAtCursor = null
+  hoverRect = null
   const pending = new Promise<Rect | null>((resolve) => {
     releaseDefaultRect = resolve
   })
@@ -51,6 +55,8 @@ beforeEach(() => {
     (command) => {
       if (command === 'get_capture_generation') return 1
       if (command === 'get_capture_default_rect') return pending
+      if (command === 'capture_hover_rect_at_cursor') return hoverAtCursor
+      if (command === 'capture_hover_rect') return hoverRect
       if (command === 'get_capture_preview') return null
       return null
     },
@@ -77,6 +83,80 @@ afterEach(() => {
   if (originalRequestAnimationFrame) globalThis.requestAnimationFrame = originalRequestAnimationFrame
   clearMocks()
   vi.restoreAllMocks()
+})
+
+describe('capture hover selection', () => {
+  async function waitForHover() {
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    await flush()
+  }
+
+  it('opens on the window under the cursor instead of the work area', async () => {
+    hoverAtCursor = { x: 100, y: 100, width: 400, height: 300 }
+    app = createApp(CaptureOverlay)
+    app.mount(host)
+    await flush()
+    releaseDefaultRect({ x: 0, y: 0, width: 1280, height: 760 })
+    await flush()
+
+    const box = host.querySelector('.capture-selection') as HTMLElement | null
+    expect(box?.style.left).toBe('100px')
+    expect(box?.style.width).toBe('400px')
+    expect(box?.style.height).toBe('300px')
+    // The hover preview has no resize handles until it is locked.
+    expect(host.querySelector('.capture-handle')).toBeNull()
+  })
+
+  it('follows the window under the pointer until a click locks it', async () => {
+    app = createApp(CaptureOverlay)
+    app.mount(host)
+    await flush()
+    releaseDefaultRect({ x: 0, y: 0, width: 1280, height: 760 })
+    await flush()
+
+    const box = () => host.querySelector('.capture-selection') as HTMLElement | null
+    hoverRect = { x: 200, y: 150, width: 320, height: 240 }
+    await pointer('pointermove', 250, 200)
+    await waitForHover()
+    expect(box()?.style.width).toBe('320px')
+
+    hoverRect = { x: 500, y: 300, width: 200, height: 160 }
+    await pointer('pointermove', 550, 350)
+    await waitForHover()
+    expect(box()?.style.width).toBe('200px')
+
+    await pointer('pointerdown', 550, 350)
+    await pointer('pointerup', 550, 350)
+    expect(host.querySelectorAll('.capture-handle')).toHaveLength(8)
+
+    hoverRect = { x: 50, y: 50, width: 900, height: 600 }
+    await pointer('pointermove', 100, 100)
+    await waitForHover()
+    expect(box()?.style.left).toBe('500px')
+    expect(box()?.style.width).toBe('200px')
+  })
+
+  it('right-click returns a locked selection to the hover preview', async () => {
+    app = createApp(CaptureOverlay)
+    app.mount(host)
+    await flush()
+    releaseDefaultRect({ x: 0, y: 0, width: 1280, height: 760 })
+    await flush()
+
+    await pointer('pointerdown', 200, 200)
+    await pointer('pointermove', 500, 450)
+    await pointer('pointerup', 500, 450)
+
+    hoverRect = { x: 40, y: 40, width: 500, height: 400 }
+    const root = host.querySelector('.capture-root') as HTMLElement
+    root.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 100 }))
+    await waitForHover()
+
+    const box = host.querySelector('.capture-selection') as HTMLElement | null
+    expect(box?.style.left).toBe('40px')
+    expect(box?.style.width).toBe('500px')
+    expect(host.querySelector('.capture-handle')).toBeNull()
+  })
 })
 
 describe('capture empty-state hint', () => {

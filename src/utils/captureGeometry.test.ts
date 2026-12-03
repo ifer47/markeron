@@ -6,6 +6,7 @@ import {
   normalizeRect,
   physicalSize,
   pointInRect,
+  previewCssSize,
   resizeRect,
 } from './captureGeometry'
 
@@ -97,5 +98,15 @@ describe('captureGeometry', () => {
       width: 201,
       height: 76,
     })
+  })
+
+  it('maps native preview pixels to device pixels without downscaling', () => {
+    expect(previewCssSize(3840, 2160, 2)).toEqual({ width: 1920, height: 1080 })
+    expect(previewCssSize(2560, 1440, 1.25)).toEqual({ width: 2048, height: 1152 })
+    const fractional = previewCssSize(2560, 1440, 1.5)
+    expect(fractional.width).toBeCloseTo(1706.67, 2)
+    expect(fractional.height).toBeCloseTo(960, 2)
+    // A missing/zero device scale must not divide by zero.
+    expect(previewCssSize(800, 600, 0)).toEqual({ width: 800, height: 600 })
   })
 })

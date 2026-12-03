@@ -324,6 +324,8 @@ pub fn run() {
             capture::get_capture_generation,
             capture::submit_capture_ink,
             capture::get_capture_default_rect,
+            capture::capture_hover_rect,
+            capture::capture_hover_rect_at_cursor,
             capture::get_capture_preview,
             capture::capture_preview_data_url,
             capture::show_capture_window,

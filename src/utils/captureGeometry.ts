@@ -91,3 +91,16 @@ export function physicalSize(rect: Rect, scaleX: number, scaleY: number): { widt
     height: Math.max(0, Math.round(rect.height * scaleY)),
   }
 }
+
+/** Render size for a native-resolution preview: one image pixel per device pixel. */
+export function previewCssSize(
+  pixelWidth: number,
+  pixelHeight: number,
+  deviceScale: number,
+): { width: number; height: number } {
+  const scale = deviceScale > 0 ? deviceScale : 1
+  return {
+    width: pixelWidth / scale,
+    height: pixelHeight / scale,
+  }
+}

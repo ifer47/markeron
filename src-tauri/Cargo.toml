@@ -39,6 +39,9 @@ image = { version = "0.25", default-features = false, features = ["png", "bmp"] 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Same GCD queue tao uses for setLevel / ignoresMouseEvents — keep toolbar restack ordered after those.
 dispatch2 = "0.3"
+# Screenshot hover selection: CGWindowListCopyWindowInfo for the window under the pointer.
+objc2-core-foundation = "0.3.2"
+objc2-core-graphics = "0.3.2"
 # Official plugin on macOS; Windows uses `single_instance_win` (hang/zombie-safe takeover).
 tauri-plugin-single-instance = "2"
 

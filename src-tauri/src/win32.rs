@@ -65,6 +65,137 @@ pub fn set_window_exclude_from_capture(hwnd: isize, exclude: bool) -> bool {
     unsafe { SetWindowDisplayAffinity(hwnd, affinity) != 0 }
 }
 
+/// Top-level windows that are desktop chrome rather than content the user would
+/// want to capture as a block. Hovering them falls back to the work-area default.
+const SHELL_WINDOW_CLASSES: &[&str] = &[
+    "Progman",
+    "WorkerW",
+    "Shell_TrayWnd",
+    "Shell_SecondaryTrayWnd",
+    "MultitaskingViewFrame",
+    "ForegroundStaging",
+    "TaskListThumbnailWnd",
+    "Windows.UI.Core.CoreWindow",
+];
+
+/// Top-level window under a physical screen point, for the screenshot hover
+/// selection. Returns the DWM extended frame bounds (visible frame, no shadow).
+///
+/// The capture overlay covers the screen and is excluded from the desktop
+/// bitmap; when it receives hit tests we walk the z-order below it. Desktop and
+/// taskbar windows are ignored so the caller can fall back to the work area.
+pub fn window_rect_under_point(x: i32, y: i32, exclude_pid: u32) -> Option<(i32, i32, u32, u32)> {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetAncestor, GetWindow, WindowFromPoint, GA_ROOT, GW_HWNDNEXT,
+    };
+
+    let point = POINT { x, y };
+    let mut hwnd = unsafe { WindowFromPoint(point) };
+    if hwnd.is_null() {
+        return None;
+    }
+    hwnd = unsafe { GetAncestor(hwnd, GA_ROOT) };
+    // Bound the z-order walk; the list can be long but never this long in
+    // practice, and a corrupted chain must not hang the capture UI.
+    for _ in 0..4096 {
+        if hwnd.is_null() {
+            return None;
+        }
+        if let Some(rect) = candidate_window_rect(hwnd, point, exclude_pid) {
+            return Some(rect);
+        }
+        hwnd = unsafe { GetWindow(hwnd, GW_HWNDNEXT) };
+    }
+    None
+}
+
+fn candidate_window_rect(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    point: windows_sys::Win32::Foundation::POINT,
+    exclude_pid: u32,
+) -> Option<(i32, i32, u32, u32)> {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::Graphics::Dwm::{
+        DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+        GWL_EXSTYLE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+    };
+
+    if hwnd.is_null() {
+        return None;
+    }
+    unsafe {
+        if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+            return None;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid == exclude_pid {
+            return None;
+        }
+        let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        if ex_style & WS_EX_TRANSPARENT != 0 || ex_style & WS_EX_TOOLWINDOW != 0 {
+            return None;
+        }
+        if SHELL_WINDOW_CLASSES.contains(&window_class_name(hwnd)?.as_str()) {
+            return None;
+        }
+        let mut cloaked = 0u32;
+        let hr = DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED as u32,
+            (&mut cloaked as *mut u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
+        if hr == 0 && cloaked != 0 {
+            return None;
+        }
+
+        let mut rect = std::mem::zeroed::<RECT>();
+        let mut frame_ok = DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_EXTENDED_FRAME_BOUNDS as u32,
+            (&mut rect as *mut RECT).cast(),
+            std::mem::size_of::<RECT>() as u32,
+        ) == 0
+            && rect.right > rect.left
+            && rect.bottom > rect.top;
+        if !frame_ok {
+            frame_ok = GetWindowRect(hwnd, &mut rect) != 0;
+        }
+        if !frame_ok {
+            return None;
+        }
+        let width = (rect.right - rect.left).max(0) as u32;
+        let height = (rect.bottom - rect.top).max(0) as u32;
+        if width < 2 || height < 2 {
+            return None;
+        }
+        if point.x < rect.left
+            || point.x >= rect.right
+            || point.y < rect.top
+            || point.y >= rect.bottom
+        {
+            return None;
+        }
+        Some((rect.left, rect.top, width, height))
+    }
+}
+
+fn window_class_name(hwnd: windows_sys::Win32::Foundation::HWND) -> Option<String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetClassNameW;
+
+    let mut buffer = [0u16; 256];
+    let len = unsafe { GetClassNameW(hwnd, buffer.as_mut_ptr(), buffer.len() as i32) };
+    if len <= 0 {
+        return None;
+    }
+    Some(String::from_utf16_lossy(&buffer[..len as usize]))
+}
+
 /// Hide shell popups that would otherwise be frozen into a capture: the tray
 /// overflow flyout ("show hidden icons") and any visible tooltip window.
 ///
@@ -471,27 +602,24 @@ pub fn capture_monitor_rgba(x: i32, y: i32, width: u32, height: u32) -> Option<i
     }
 }
 
-/// Capture a downscaled preview straight from the screen into a PNG file.
+/// Capture a preview straight from the screen into a PNG file at native
+/// resolution.
 ///
-/// GDI `StretchBlt` does the downscale in native code; this avoids the slow
-/// debug-build RGBA conversion + image resize path for the freeze preview.
-/// PNG (not 32-bit BMP): WebView2 paints the former and draws a broken-image
-/// icon for the latter.
+/// GDI `BitBlt` does the copy in native code; this avoids the slow debug-build
+/// RGBA conversion + image resize path for the freeze preview. PNG (not 32-bit
+/// BMP): WebView2 paints the former and draws a broken-image icon for the latter.
 pub fn capture_preview_png(
     x: i32,
     y: i32,
     width: u32,
     height: u32,
-    target_width: u32,
-    target_height: u32,
     path: &std::path::Path,
 ) -> Option<()> {
-    if width == 0 || height == 0 || target_width == 0 || target_height == 0 {
+    if width == 0 || height == 0 {
         return None;
     }
 
     const SRCCOPY: u32 = 0x00CC0020;
-    const HALFTONE: i32 = 4;
 
     #[allow(clippy::upper_case_acronyms)]
     #[repr(C)]
@@ -520,8 +648,7 @@ pub fn capture_preview_png(
         fn CreateCompatibleDC(hdc: isize) -> isize;
         fn CreateCompatibleBitmap(hdc: isize, w: i32, h: i32) -> isize;
         fn SelectObject(hdc: isize, obj: isize) -> isize;
-        fn SetStretchBltMode(hdc: isize, mode: i32) -> i32;
-        fn StretchBlt(
+        fn BitBlt(
             dst: isize,
             x: i32,
             y: i32,
@@ -530,8 +657,6 @@ pub fn capture_preview_png(
             src: isize,
             sx: i32,
             sy: i32,
-            sw: i32,
-            sh: i32,
             rop: u32,
         ) -> i32;
         fn GetDIBits(
@@ -558,48 +683,37 @@ pub fn capture_preview_png(
             ReleaseDC(0, hdc_screen);
             return None;
         }
-        let hbm = CreateCompatibleBitmap(hdc_screen, target_width as i32, target_height as i32);
+        let hbm = CreateCompatibleBitmap(hdc_screen, width as i32, height as i32);
         if hbm == 0 {
             DeleteDC(hdc_mem);
             ReleaseDC(0, hdc_screen);
             return None;
         }
         let old_obj = SelectObject(hdc_mem, hbm);
-        SetStretchBltMode(hdc_mem, HALFTONE);
-        let blt_ok = StretchBlt(
+        let blt_ok = BitBlt(
             hdc_mem,
             0,
             0,
-            target_width as i32,
-            target_height as i32,
+            width as i32,
+            height as i32,
             hdc_screen,
             x,
             y,
-            width as i32,
-            height as i32,
             SRCCOPY,
         ) != 0;
 
-        let pixel_bytes = (target_width as usize) * (target_height as usize) * 4;
+        let pixel_bytes = (width as usize) * (height as usize) * 4;
         let header_size = std::mem::size_of::<BITMAPINFOHEADER>();
         let mut pixels = vec![0u8; pixel_bytes];
         let mut bmi: BITMAPINFO = std::mem::zeroed();
         bmi.header.bi_size = header_size as u32;
-        bmi.header.bi_width = target_width as i32;
-        bmi.header.bi_height = -(target_height as i32);
+        bmi.header.bi_width = width as i32;
+        bmi.header.bi_height = -(height as i32);
         bmi.header.bi_planes = 1;
         bmi.header.bi_bit_count = 32;
         bmi.header.bi_size_image = pixel_bytes as u32;
         let scan_lines = if blt_ok {
-            GetDIBits(
-                hdc_mem,
-                hbm,
-                0,
-                target_height,
-                pixels.as_mut_ptr(),
-                &mut bmi,
-                0,
-            )
+            GetDIBits(hdc_mem, hbm, 0, height, pixels.as_mut_ptr(), &mut bmi, 0)
         } else {
             0
         };
@@ -619,7 +733,7 @@ pub fn capture_preview_png(
             pixel.swap(0, 2);
             pixel[3] = 255;
         }
-        let image = image::RgbaImage::from_raw(target_width, target_height, pixels)?;
+        let image = image::RgbaImage::from_raw(width, height, pixels)?;
         let bytes = crate::capture::encode_preview_png(&image).ok()?;
         std::fs::write(path, bytes).ok()?;
         Some(())

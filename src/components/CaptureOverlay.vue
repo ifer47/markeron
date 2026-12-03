@@ -9,6 +9,7 @@ import {
   moveRect,
   normalizeRect,
   pointInRect,
+  previewCssSize,
   resizeRect,
   type Point,
   type Rect,
@@ -30,7 +31,7 @@ const emit = defineEmits<{
 }>()
 
 type DragAction =
-  | { type: 'new'; start: Point; fromFullScreen: boolean; moved: boolean }
+  | { type: 'new'; start: Point; keepIfUnmoved: boolean; moved: boolean }
   | { type: 'move'; start: Point; origin: Rect }
   | { type: 'resize'; start: Point; origin: Rect; handle: ResizeHandle }
 
@@ -47,9 +48,14 @@ const lastPointer = ref<Point | null>(null)
 const ready = ref(false)
 const busy = ref(false)
 const error = ref('')
-const initialFullScreen = ref(false)
+/** Resting selection follows the window under the pointer until the first press. */
+const hoverResting = ref(false)
 const defaultRect = ref<Rect | null>(null)
 const previewUrl = ref('')
+/** Token guards load/error events from a previous freeze preview. */
+const previewToken = ref(0)
+/** Intrinsic pixel size of the freeze PNG (native monitor resolution). */
+const previewPixels = ref<{ width: number; height: number } | null>(null)
 /** Hide the freeze `<img>` until it decodes, so a bad src cannot paint a broken icon. */
 const previewVisible = ref(false)
 /** CaptureResult published (ink baked) — Alt+D can proceed before preview encodes. */
@@ -72,6 +78,16 @@ const displaySize = computed(() => {
     width: Math.max(0, Math.round(rect.width * deviceScale.value)),
     height: Math.max(0, Math.round(rect.height * deviceScale.value)),
   }
+})
+
+/** Draw the native-resolution freeze at exactly one image pixel per device pixel.
+ * Stretching it to 100% of a rounded CSS viewport reintroduces the softness the
+ * preview downscale used to cause on 125% / 150% / Retina displays. */
+const previewFrameStyle = computed(() => {
+  const pixels = previewPixels.value
+  if (!pixels) return undefined
+  const { width, height } = previewCssSize(pixels.width, pixels.height, deviceScale.value)
+  return { width: `${width}px`, height: `${height}px` }
 })
 
 function defaultSelectionRect(): Rect {
@@ -101,29 +117,19 @@ function applyRestingSelection() {
   const next = defaultSelectionRect()
   const current = selection.value
   if (!current || rectsDiffer(current, next)) selection.value = next
-  initialFullScreen.value = true
+  hoverResting.value = true
 }
 
 watch([viewportWidth, viewportHeight], () => {
-  if (initialFullScreen.value) applyRestingSelection()
-})
-
-const isDefaultSelection = computed(() => {
-  const rect = selection.value
-  const base = defaultSelectionRect()
-  return (
-    !!rect &&
-    Math.abs(rect.x - base.x) <= 1 &&
-    Math.abs(rect.y - base.y) <= 1 &&
-    Math.abs(rect.width - base.width) <= 1 &&
-    Math.abs(rect.height - base.height) <= 1
-  )
+  if (!hoverResting.value) return
+  if (lastPointer.value) scheduleHover(lastPointer.value)
+  else applyRestingSelection()
 })
 
 const cursor = computed(() => {
   if (drag.value?.type === 'resize') return handleCursor(drag.value.handle)
   if (hoverHandle.value) return handleCursor(hoverHandle.value)
-  if (isDefaultSelection.value) return 'crosshair'
+  if (hoverResting.value) return 'crosshair'
   const rect = selection.value
   const p = lastPointer.value
   if (rect && p && pointInRect(rect, p.x, p.y)) return 'move'
@@ -195,23 +201,22 @@ function onPointerDown(event: PointerEvent) {
   error.value = ''
 
   const rect = selection.value
-  if (rect) {
+  if (hoverResting.value) {
+    // The hover selection is a preview, not a movable object: a click locks it
+    // in place, while a drag starts a fresh region from the press point.
+    hoverResting.value = false
+    drag.value = { type: 'new', start: p, keepIfUnmoved: true, moved: false }
+  } else if (rect) {
     const handle = hitTestHandle(rect, p.x, p.y)
     if (handle) {
-      initialFullScreen.value = false
       drag.value = { type: 'resize', start: p, origin: { ...rect }, handle }
-    } else if (isDefaultSelection.value) {
-      // A full-screen selection is a resting state, not a movable object:
-      // dragging inside starts a fresh region. Keep this rect painted until
-      // the pointer moves — collapsing it to 0×0 flashes the dim at the old box.
-      drag.value = { type: 'new', start: p, fromFullScreen: true, moved: false }
     } else if (pointInRect(rect, p.x, p.y)) {
       drag.value = { type: 'move', start: p, origin: { ...rect } }
     } else {
-      drag.value = { type: 'new', start: p, fromFullScreen: false, moved: false }
+      drag.value = { type: 'new', start: p, keepIfUnmoved: false, moved: false }
     }
   } else {
-    drag.value = { type: 'new', start: p, fromFullScreen: false, moved: false }
+    drag.value = { type: 'new', start: p, keepIfUnmoved: false, moved: false }
   }
 
   ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
@@ -224,7 +229,12 @@ function onPointerMove(event: PointerEvent) {
   lastPointer.value = p
 
   if (!drag.value) {
-    hoverHandle.value = selection.value ? hitTestHandle(selection.value, p.x, p.y) : null
+    if (hoverResting.value) {
+      hoverHandle.value = null
+      scheduleHover(p)
+    } else {
+      hoverHandle.value = selection.value ? hitTestHandle(selection.value, p.x, p.y) : null
+    }
     return
   }
 
@@ -233,7 +243,6 @@ function onPointerMove(event: PointerEvent) {
     const next = clampRect(normalizeRect(action.start, p), viewportWidth.value, viewportHeight.value)
     if (next.width < 2 && next.height < 2) return
     if (!action.moved) {
-      initialFullScreen.value = false
       drag.value = { ...action, moved: true }
     }
     selection.value = next
@@ -270,13 +279,13 @@ function finishDrag(event?: PointerEvent) {
   const action = drag.value
   drag.value = null
   if (action.type === 'new' && !action.moved) {
-    // A click (rather than a drag) keeps the resting full-screen selection.
-    if (!action.fromFullScreen) selection.value = null
+    // A click (rather than a drag) keeps the hovered window locked in place.
+    if (!action.keepIfUnmoved) selection.value = null
     return
   }
   const rect = selection.value
   if (!rect || rect.width < 2 || rect.height < 2) {
-    if (action.type === 'new' && action.fromFullScreen) {
+    if (action.type === 'new' && action.keepIfUnmoved) {
       applyRestingSelection()
     } else {
       selection.value = null
@@ -290,6 +299,59 @@ function onPointerUp(event: PointerEvent) {
 
 function onPointerCancel(event: PointerEvent) {
   finishDrag(event)
+}
+
+const HOVER_INTERVAL_MS = 50
+let hoverTimer: ReturnType<typeof setTimeout> | null = null
+let hoverPending: Point | null = null
+let hoverSeq = 0
+let lastHoverAt = 0
+
+/** Ask the backend which window is under the pointer, at most every 50ms. */
+function scheduleHover(p: Point) {
+  if (!ready.value || !hoverResting.value || drag.value || busy.value) return
+  hoverPending = p
+  if (hoverTimer) return
+  const wait = Math.max(0, HOVER_INTERVAL_MS - (performance.now() - lastHoverAt))
+  hoverTimer = setTimeout(() => {
+    hoverTimer = null
+    void runHover()
+  }, wait)
+}
+
+async function runHover() {
+  const p = hoverPending
+  hoverPending = null
+  if (!p || !hoverResting.value || drag.value || busy.value) return
+  const epoch = captureUiEpoch
+  const seq = ++hoverSeq
+  lastHoverAt = performance.now()
+  let rect: Rect | null = null
+  try {
+    rect = await invoke<Rect | null>('capture_hover_rect', { x: p.x, y: p.y })
+  } catch {
+    rect = null
+  }
+  if (seq !== hoverSeq || epoch !== captureUiEpoch || !hoverResting.value || drag.value || busy.value) return
+  // A miss (desktop, taskbar, bake-ink) falls back to the work area.
+  const next =
+    rect && rect.width >= 2 && rect.height >= 2
+      ? clampRect(rect, viewportWidth.value, viewportHeight.value)
+      : defaultSelectionRect()
+  if (!selection.value || rectsDiffer(selection.value, next)) selection.value = next
+}
+
+/** Right-click returns a locked/dragged selection to the moving hover preview. */
+function resetHover() {
+  if (!ready.value || busy.value) return
+  hoverSeq += 1
+  hoverPending = null
+  if (hoverTimer) {
+    clearTimeout(hoverTimer)
+    hoverTimer = null
+  }
+  applyRestingSelection()
+  if (lastPointer.value) scheduleHover(lastPointer.value)
 }
 
 /** Bake-ink: pin as soon as the composited CaptureResult exists. Preview BMP is
@@ -408,30 +470,20 @@ let captureUiEpoch = 0
 let captureUiGeneration = -1
 
 let previewRequest = 0
+let previewPath = ''
+let previewInDataUrl = false
 
 function showPreview(path: string) {
   if (!path) return
   previewVisible.value = false
-  const request = ++previewRequest
-  void loadPreview(path, request)
-}
-
-/** WebView2 draws a broken-image icon for `marketon:` BMP. Prefer a PNG data URL. */
-async function loadPreview(path: string, request: number) {
-  const epoch = captureUiEpoch
-  try {
-    const dataUrl = await invoke<string>('capture_preview_data_url', { path })
-    if (request !== previewRequest || epoch !== captureUiEpoch) return
-    if (dataUrl) {
-      previewUrl.value = dataUrl
-      flushPendingOutput()
-      return
-    }
-  } catch (err) {
-    if (request !== previewRequest || epoch !== captureUiEpoch) return
-    console.error('capture preview data url failed:', err)
-  }
-  if (request !== previewRequest || epoch !== captureUiEpoch) return
+  previewPixels.value = null
+  previewPath = path
+  previewInDataUrl = false
+  ++previewRequest
+  previewToken.value += 1
+  // Stream the full-resolution PNG through the temp-file protocol instead of
+  // base64-ing it over IPC. At native resolution that string can be tens of MB
+  // on a 4K/5K display. `onPreviewError` falls back to a data URL once.
   previewUrl.value = convertFileSrc(path, 'marketon')
   flushPendingOutput()
 }
@@ -445,14 +497,39 @@ function notifyFrameReady() {
   emit('frameReady')
 }
 
-function onPreviewSettled() {
+function onPreviewSettled(event: Event) {
+  const image = event.target as HTMLImageElement
+  if (Number(image.dataset.previewToken) !== previewToken.value) return
+  if (image.naturalWidth > 0 && image.naturalHeight > 0) {
+    previewPixels.value = { width: image.naturalWidth, height: image.naturalHeight }
+  }
   previewVisible.value = true
   notifyFrameReady()
 }
 
-function onPreviewError() {
+async function onPreviewError(event: Event) {
+  const image = event.target as HTMLImageElement
+  if (Number(image.dataset.previewToken) !== previewToken.value) return
+  // Protocol load failed (older WebView2 builds had trouble with captured
+  // images). Retry once as a data URL before giving up.
+  if (previewPath && !previewInDataUrl) {
+    previewInDataUrl = true
+    const request = previewRequest
+    const epoch = captureUiEpoch
+    try {
+      const dataUrl = await invoke<string>('capture_preview_data_url', { path: previewPath })
+      if (request === previewRequest && epoch === captureUiEpoch && dataUrl) {
+        previewUrl.value = dataUrl
+        flushPendingOutput()
+        return
+      }
+    } catch (err) {
+      console.error('capture preview data url failed:', err)
+    }
+  }
   // Drop the src so WebView2's broken-image glyph cannot sit in the top-left.
   previewUrl.value = ''
+  previewPixels.value = null
   previewVisible.value = false
   // Bake-ink sessions must keep drawing pixels visible if the freeze img fails;
   // releasing the hold would punch through to a bare desktop without ink.
@@ -539,9 +616,18 @@ async function startCaptureUi(generation: number) {
   drag.value = null
   hoverHandle.value = null
   lastPointer.value = null
-  initialFullScreen.value = false
+  hoverResting.value = false
+  hoverSeq += 1
+  hoverPending = null
+  if (hoverTimer) {
+    clearTimeout(hoverTimer)
+    hoverTimer = null
+  }
   previewUrl.value = ''
+  previewPixels.value = null
   previewVisible.value = false
+  previewPath = ''
+  previewInDataUrl = false
   bufferReady.value = false
   busy.value = false
   error.value = ''
@@ -557,6 +643,17 @@ async function startCaptureUi(generation: number) {
   } catch {
     if (epoch !== captureUiEpoch) return
     defaultRect.value = null
+  }
+  // Resolve the window under the cursor before the overlay paints so the first
+  // frame already shows the hovered window instead of the work area.
+  let initialHoverRect: Rect | null = null
+  try {
+    const rect = await invoke<Rect | null>('capture_hover_rect_at_cursor')
+    if (epoch !== captureUiEpoch) return
+    initialHoverRect = rect && rect.width >= 2 && rect.height >= 2 ? rect : null
+  } catch {
+    if (epoch !== captureUiEpoch) return
+    initialHoverRect = null
   }
   await nextTick()
   if (epoch !== captureUiEpoch) return
@@ -581,6 +678,9 @@ async function startCaptureUi(generation: number) {
   if (epoch !== captureUiEpoch) return
   updateViewport()
   applyRestingSelection()
+  if (initialHoverRect) {
+    selection.value = clampRect(initialHoverRect, viewportWidth.value, viewportHeight.value)
+  }
   ready.value = true
 }
 
@@ -662,6 +762,11 @@ onUnmounted(() => {
   unlistenPreview = null
   unlistenPinRequest?.()
   unlistenPinRequest = null
+  if (hoverTimer) {
+    clearTimeout(hoverTimer)
+    hoverTimer = null
+  }
+  hoverPending = null
   if (pinReleaseTimer) {
     clearTimeout(pinReleaseTimer)
     pinReleaseTimer = null
@@ -677,11 +782,14 @@ onUnmounted(() => {
     @pointermove="onPointerMove"
     @pointerup="onPointerUp"
     @pointercancel="onPointerCancel"
+    @contextmenu.prevent="resetHover"
   >
     <img
       v-if="previewUrl"
       class="capture-frame"
       :class="{ 'capture-frame--pending': !previewVisible }"
+      :style="previewFrameStyle"
+      :data-preview-token="previewToken"
       :src="previewUrl"
       alt=""
       draggable="false"
@@ -721,12 +829,14 @@ onUnmounted(() => {
           height: `${selection.height}px`,
         }"
       >
-        <span
-          v-for="handle in ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']"
-          :key="handle"
-          class="capture-handle"
-          :class="`capture-handle--${handle}`"
-        />
+        <template v-if="!hoverResting">
+          <span
+            v-for="handle in ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']"
+            :key="handle"
+            class="capture-handle"
+            :class="`capture-handle--${handle}`"
+          />
+        </template>
       </div>
 
       <div v-if="hasSelection" class="capture-size" :style="sizeHintStyle">
@@ -738,6 +848,7 @@ onUnmounted(() => {
         class="capture-toolbar-wrap"
         :style="{ top: toolbarTop }"
         @pointerdown.stop
+        @pointermove.stop
         @pointerup.stop
       >
         <div class="capture-toolbar" :style="{ transform: `translateX(${toolbarOffset}px)` }">

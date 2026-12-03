@@ -14,6 +14,8 @@ import {
   type Rect,
   type ResizeHandle,
 } from '../utils/captureGeometry'
+import { noteStableViewportSample } from '../utils/overlayViewport'
+import { isMacOS } from '../utils/platform'
 
 const props = withDefaults(
   defineProps<{
@@ -28,7 +30,7 @@ const emit = defineEmits<{
 }>()
 
 type DragAction =
-  | { type: 'new'; start: Point; fromFullScreen: boolean }
+  | { type: 'new'; start: Point; fromFullScreen: boolean; moved: boolean }
   | { type: 'move'; start: Point; origin: Rect }
   | { type: 'resize'; start: Point; origin: Rect; handle: ResizeHandle }
 
@@ -85,10 +87,25 @@ function defaultSelectionRect(): Rect {
   }
 }
 
+function rectsDiffer(a: Rect, b: Rect) {
+  return (
+    Math.abs(a.x - b.x) > 0.5 ||
+    Math.abs(a.y - b.y) > 0.5 ||
+    Math.abs(a.width - b.width) > 0.5 ||
+    Math.abs(a.height - b.height) > 0.5
+  )
+}
+
+/** Replace the resting selection only when its geometry actually changed. */
+function applyRestingSelection() {
+  const next = defaultSelectionRect()
+  const current = selection.value
+  if (!current || rectsDiffer(current, next)) selection.value = next
+  initialFullScreen.value = true
+}
+
 watch([viewportWidth, viewportHeight], () => {
-  if (initialFullScreen.value) {
-    selection.value = defaultSelectionRect()
-  }
+  if (initialFullScreen.value) applyRestingSelection()
 })
 
 const isDefaultSelection = computed(() => {
@@ -185,19 +202,16 @@ function onPointerDown(event: PointerEvent) {
       drag.value = { type: 'resize', start: p, origin: { ...rect }, handle }
     } else if (isDefaultSelection.value) {
       // A full-screen selection is a resting state, not a movable object:
-      // dragging inside starts a fresh region.
-      initialFullScreen.value = false
-      drag.value = { type: 'new', start: p, fromFullScreen: true }
-      selection.value = { x: p.x, y: p.y, width: 0, height: 0 }
+      // dragging inside starts a fresh region. Keep this rect painted until
+      // the pointer moves — collapsing it to 0×0 flashes the dim at the old box.
+      drag.value = { type: 'new', start: p, fromFullScreen: true, moved: false }
     } else if (pointInRect(rect, p.x, p.y)) {
       drag.value = { type: 'move', start: p, origin: { ...rect } }
     } else {
-      drag.value = { type: 'new', start: p, fromFullScreen: false }
-      selection.value = { x: p.x, y: p.y, width: 0, height: 0 }
+      drag.value = { type: 'new', start: p, fromFullScreen: false, moved: false }
     }
   } else {
-    drag.value = { type: 'new', start: p, fromFullScreen: false }
-    selection.value = { x: p.x, y: p.y, width: 0, height: 0 }
+    drag.value = { type: 'new', start: p, fromFullScreen: false, moved: false }
   }
 
   ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
@@ -216,7 +230,13 @@ function onPointerMove(event: PointerEvent) {
 
   const action = drag.value
   if (action.type === 'new') {
-    selection.value = clampRect(normalizeRect(action.start, p), viewportWidth.value, viewportHeight.value)
+    const next = clampRect(normalizeRect(action.start, p), viewportWidth.value, viewportHeight.value)
+    if (next.width < 2 && next.height < 2) return
+    if (!action.moved) {
+      initialFullScreen.value = false
+      drag.value = { ...action, moved: true }
+    }
+    selection.value = next
   } else if (action.type === 'move') {
     selection.value = moveRect(
       action.origin,
@@ -249,12 +269,15 @@ function finishDrag(event?: PointerEvent) {
   if (!drag.value) return
   const action = drag.value
   drag.value = null
+  if (action.type === 'new' && !action.moved) {
+    // A click (rather than a drag) keeps the resting full-screen selection.
+    if (!action.fromFullScreen) selection.value = null
+    return
+  }
   const rect = selection.value
   if (!rect || rect.width < 2 || rect.height < 2) {
-    // A click (rather than a drag) keeps the resting full-screen selection.
     if (action.type === 'new' && action.fromFullScreen) {
-      selection.value = defaultSelectionRect()
-      initialFullScreen.value = true
+      applyRestingSelection()
     } else {
       selection.value = null
     }
@@ -354,13 +377,13 @@ async function cancelCapture() {
 }
 
 function onKeyDown(event: KeyboardEvent) {
-  if (!ready.value) return
-  const mod = event.ctrlKey || event.metaKey
   if (event.key === 'Escape') {
     event.preventDefault()
     void cancelCapture()
     return
   }
+  if (!ready.value) return
+  const mod = event.ctrlKey || event.metaKey
   if (event.key === 'Enter' || (mod && event.key.toLowerCase() === 'c')) {
     if (!hasSelection.value) return
     event.preventDefault()
@@ -381,6 +404,8 @@ let unlistenPinRequest: (() => void) | null = null
 let pinReleaseTimer: ReturnType<typeof setTimeout> | null = null
 /** Bumped on each start/unmount so a stalled show_capture_window cannot block later captures. */
 let captureUiEpoch = 0
+/** Generation already applied. A second delivery must not tear the selection down. */
+let captureUiGeneration = -1
 
 let previewRequest = 0
 
@@ -445,8 +470,66 @@ async function syncPreview() {
   }
 }
 
+function viewportKey() {
+  if (window.innerWidth < 2 || window.innerHeight < 2) return ''
+  return `${window.innerWidth}x${window.innerHeight}@${window.devicePixelRatio || 1}`
+}
+
+function nextFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    let settled = false
+    const done = () => {
+      if (settled) return
+      settled = true
+      resolve()
+    }
+    // Prefer the next paint. The timeout only unsticks environments where rAF
+    // never runs; it is longer than a frame so WebView2 still samples after paint.
+    const timer = setTimeout(done, 50)
+    const raf = globalThis.requestAnimationFrame
+    if (typeof raf === 'function') {
+      raf(() => {
+        clearTimeout(timer)
+        done()
+      })
+    }
+  })
+}
+
+/**
+ * WebView2 keeps the previous monitor's CSS size for a few frames after the
+ * overlay is shown. Painting the selection before that settles flashes it at
+ * the old position.
+ */
+async function settleCaptureViewport(staleKey: string, epoch: number) {
+  const maxFrames = isMacOS() ? 4 : 8
+  const neededStable = isMacOS() ? 1 : 2
+  const allowStaleAfterSamples = isMacOS() ? 0 : 3
+  let state = { last: '', stable: 0 }
+  for (let i = 0; i < maxFrames; i++) {
+    if (epoch !== captureUiEpoch) return
+    await nextFrame()
+    if (epoch !== captureUiEpoch) return
+    updateViewport()
+    const next = noteStableViewportSample(viewportKey(), state, {
+      neededStable,
+      staleKey,
+      sampleIndex: i,
+      allowStaleAfterSamples,
+    })
+    state = next
+    if (next.accepted) return
+  }
+}
+
 async function startCaptureUi(generation: number) {
+  if (!Number.isFinite(generation)) return
+  // The DOM event, the Tauri listener, and the show watchdog all deliver the
+  // same generation. Rebuilding the selection flashes the rect already on screen.
+  if (generation === captureUiGeneration) return
+  captureUiGeneration = generation
   const epoch = ++captureUiEpoch
+  const staleKey = viewportKey()
   ready.value = false
   pendingOutput = null
   actionInFlight = false
@@ -477,12 +560,6 @@ async function startCaptureUi(generation: number) {
   }
   await nextTick()
   if (epoch !== captureUiEpoch) return
-  // Show the live screen under the monitor's work-area selection immediately;
-  // the raw monitor bitmap is captured in the background for output.
-  updateViewport()
-  selection.value = defaultSelectionRect()
-  initialFullScreen.value = true
-  ready.value = true
   try {
     await invoke('show_capture_window', { generation })
     if (epoch === captureUiEpoch) {
@@ -500,10 +577,11 @@ async function startCaptureUi(generation: number) {
     }
   }
   if (epoch !== captureUiEpoch) return
+  await settleCaptureViewport(staleKey, epoch)
+  if (epoch !== captureUiEpoch) return
   updateViewport()
-  if (initialFullScreen.value) {
-    selection.value = defaultSelectionRect()
-  }
+  applyRestingSelection()
+  ready.value = true
 }
 
 function requestPinFromShortcut() {
@@ -620,6 +698,20 @@ onUnmounted(() => {
     </div>
 
     <template v-if="selection">
+      <div class="capture-shade capture-shade-top" :style="{ height: `${selection.y}px` }" />
+      <div
+        class="capture-shade capture-shade-left"
+        :style="{ top: `${selection.y}px`, width: `${selection.x}px`, height: `${selection.height}px` }"
+      />
+      <div
+        class="capture-shade capture-shade-right"
+        :style="{
+          top: `${selection.y}px`,
+          left: `${selection.x + selection.width}px`,
+          height: `${selection.height}px`,
+        }"
+      />
+      <div class="capture-shade capture-shade-bottom" :style="{ top: `${selection.y + selection.height}px` }" />
       <div
         class="capture-selection"
         :style="{
@@ -741,10 +833,36 @@ onUnmounted(() => {
   background: #0a84ff;
 }
 
+.capture-shade {
+  position: absolute;
+  background: rgba(0, 0, 0, 0.46);
+  pointer-events: none;
+}
+
+.capture-shade-top {
+  top: 0;
+  left: 0;
+  right: 0;
+}
+
+.capture-shade-bottom {
+  left: 0;
+  right: 0;
+  bottom: 0;
+}
+
+.capture-shade-left {
+  left: 0;
+}
+
+.capture-shade-right {
+  right: 0;
+}
+
 .capture-selection {
   position: absolute;
+  z-index: 1;
   border: 1px solid rgba(255, 255, 255, 0.95);
-  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.46);
   pointer-events: none;
   box-sizing: border-box;
 }

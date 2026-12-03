@@ -152,6 +152,33 @@ pub fn get_overlay_client_pointer(app: &AppHandle) -> Option<OverlayPointerPosit
     }
 }
 
+/// Cursor position in physical pixels together with the monitor under it.
+///
+/// On macOS `cursor_position` returns physical pixels (logical points times the
+/// display's backing scale), but `monitor_from_point` compares against
+/// CoreGraphics bounds, which are logical points. Feeding the physical cursor
+/// through misses the monitor (or lands on the wrong one in mixed-DPI layouts),
+/// so resolve the monitor in its native unit and then scale the cursor with the
+/// resolved monitor's own factor.
+pub fn cursor_monitor(app: &AppHandle) -> Option<(tauri::Monitor, tauri::PhysicalPosition<f64>)> {
+    #[cfg(target_os = "macos")]
+    {
+        let (x, y) = get_cursor_screen_pos()?;
+        let monitor = app.monitor_from_point(x as f64, y as f64).ok()??;
+        let scale = monitor.scale_factor();
+        Some((
+            monitor,
+            tauri::PhysicalPosition::new(x as f64 * scale, y as f64 * scale),
+        ))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let cursor = app.cursor_position().ok()?;
+        let monitor = app.monitor_from_point(cursor.x, cursor.y).ok()??;
+        Some((monitor, cursor))
+    }
+}
+
 /// Returns (x, y, width, height) of the monitor containing the cursor.
 #[cfg(target_os = "windows")]
 pub fn get_cursor_monitor_rect() -> Option<(i32, i32, u32, u32)> {

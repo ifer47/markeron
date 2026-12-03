@@ -3,6 +3,7 @@ use std::borrow::Cow;
 use std::time::Duration;
 
 use base64::Engine;
+#[cfg(windows)]
 use image::RgbaImage;
 use tauri::{AppHandle, Manager};
 

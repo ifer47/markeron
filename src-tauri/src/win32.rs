@@ -41,8 +41,19 @@ pub const WDA_EXCLUDEFROMCAPTURE: u32 = 0x00000011;
 /// from captures (10.0.19041, version 2004).
 const WDA_EXCLUDE_MIN_BUILD: u32 = 19041;
 
+/// First Windows build where a GDI screen read (BitBlt) shows the content
+/// behind a `WDA_EXCLUDEFROMCAPTURE` window instead of a black rectangle
+/// (Windows 11, 10.0.22000). Windows 10 up to 22H2 can still return black
+/// there even though the affinity call reports success (#103), so captures on
+/// those builds hide the overlay instead of relying on the exclusion.
+const WDA_GDI_SAFE_MIN_BUILD: u32 = 22000;
+
 fn supports_exclude_from_capture(build: u32) -> bool {
     build >= WDA_EXCLUDE_MIN_BUILD
+}
+
+fn supports_gdi_safe_exclusion(build: u32) -> bool {
+    build >= WDA_GDI_SAFE_MIN_BUILD
 }
 
 fn windows_build() -> Option<u32> {
@@ -66,6 +77,19 @@ fn windows_build() -> Option<u32> {
 pub fn wda_exclude_supported() -> bool {
     static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *SUPPORTED.get_or_init(|| windows_build().is_some_and(supports_exclude_from_capture))
+}
+
+/// Whether a GDI screen read (BitBlt) reliably removes a
+/// `WDA_EXCLUDEFROMCAPTURE` window instead of painting its area black.
+///
+/// On Windows 10 the exclusion can still come back as a black rectangle to the
+/// GDI path even when `SetWindowDisplayAffinity` succeeds, which turns a
+/// full-monitor overlay into an all-black screenshot (#103). Captures there
+/// must hide the overlay and pins for the read instead. Windows 11 is safe.
+/// Fails safe (false) when the build cannot be read, so the overlay is hidden.
+pub fn gdi_capture_honors_exclusion() -> bool {
+    static HONORS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *HONORS.get_or_init(|| windows_build().is_some_and(supports_gdi_safe_exclusion))
 }
 
 /// Block until DWM composes the desktop once. Used after hiding windows so the
@@ -770,7 +794,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{rect_covers, supports_exclude_from_capture};
+    use super::{rect_covers, supports_exclude_from_capture, supports_gdi_safe_exclusion};
     use windows_sys::Win32::Foundation::RECT;
 
     #[test]
@@ -816,5 +840,13 @@ mod tests {
         assert!(!supports_exclude_from_capture(19040));
         assert!(supports_exclude_from_capture(19041)); // 2004
         assert!(supports_exclude_from_capture(22631)); // Windows 11 23H2
+    }
+
+    #[test]
+    fn gdi_capture_only_trusts_exclusion_on_windows_11() {
+        assert!(!supports_gdi_safe_exclusion(19045)); // Windows 10 22H2
+        assert!(!supports_gdi_safe_exclusion(21999));
+        assert!(supports_gdi_safe_exclusion(22000)); // Windows 11 21H2
+        assert!(supports_gdi_safe_exclusion(22631)); // Windows 11 23H2
     }
 }

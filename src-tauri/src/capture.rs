@@ -539,6 +539,20 @@ fn set_overlay_excluded_from_capture(overlay: &tauri::WebviewWindow, exclude: bo
     }
 }
 
+/// Withhold the overlay from the next desktop read when that is safe.
+///
+/// Returns false when the overlay must be hidden instead: pre-2004 Windows 10
+/// turns the affinity into `WDA_MONITOR` (a black box), and Windows 10 up to
+/// 22H2 can still return the excluded area as a black rectangle to GDI BitBlt
+/// even when the API reports success (#103). Windows 11 removes it cleanly.
+fn exclude_overlay_from_capture(overlay: &tauri::WebviewWindow) -> bool {
+    #[cfg(target_os = "windows")]
+    if !crate::win32::gdi_capture_honors_exclusion() {
+        return false;
+    }
+    set_overlay_excluded_from_capture(overlay, true)
+}
+
 fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
     let state = app.state::<CaptureState>();
 
@@ -660,12 +674,13 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
         }
     };
 
-    // Always exclude the overlay from GDI/xcap: selection chrome must stay out
-    // of the freeze, and drawing ink is baked in via submit_capture_ink instead.
-    // Windows 10 before 2004 refuses the exclusion (it would render the window
-    // black), so the overlay and pins are hidden for the read instead and the
-    // selection UI is revealed only after the desktop bitmap is in hand.
-    let defer_reveal = !set_overlay_excluded_from_capture(&overlay, true);
+    // Withhold the overlay from GDI/xcap: selection chrome must stay out of
+    // the freeze, and drawing ink is baked in via submit_capture_ink instead.
+    // Pre-2004 Windows 10 downgrades the exclusion to a black box, and Windows 10
+    // 2004-22H2 can still return the excluded area as black to BitBlt (#103), so
+    // there the overlay and pins are hidden for the read and the selection UI is
+    // revealed only after the desktop bitmap is in hand.
+    let defer_reveal = !exclude_overlay_from_capture(&overlay);
 
     let (full_width, full_height) = overlay_css_size(rect, window_scale);
     let default_selection = work_area_selection(
@@ -839,14 +854,23 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
 
             match captured {
                 Ok(mut image) => {
-                    if !defer_reveal && is_uniformly_black(&image) {
-                        // Display affinity was supposedly applied, yet the whole
-                        // frame is black: the capture path ignored the exclusion
-                        // (HDR / hardware overlay / driver). Keep the frame but
-                        // leave a trail for diagnostics.
-                        tracing::warn!(
-                            "capture gen={capture_generation} returned a uniformly black frame"
-                        );
+                    if is_uniformly_black(&image) {
+                        if defer_reveal {
+                            // The overlay and pins were hidden for this read, so a
+                            // black frame means the environment's GDI capture path
+                            // is failing (HDR / hardware overlay / remote session).
+                            tracing::warn!(
+                                "capture gen={capture_generation} is uniformly black even with the overlay hidden"
+                            );
+                        } else {
+                            // Display affinity was supposedly applied, yet the whole
+                            // frame is black: the capture path ignored the exclusion
+                            // (HDR / hardware overlay / driver). Keep the frame but
+                            // leave a trail for diagnostics.
+                            tracing::warn!(
+                                "capture gen={capture_generation} returned a uniformly black frame"
+                            );
+                        }
                     }
                     if !capture_session_still_live(&app_for_capture, capture_generation) {
                         return;

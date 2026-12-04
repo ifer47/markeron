@@ -607,7 +607,7 @@ pub fn capture_monitor_rgba(x: i32, y: i32, width: u32, height: u32) -> Option<i
             return None;
         }
 
-        for pixel in buffer.chunks_exact_mut(4) {
+        for pixel in buffer.as_chunks_mut::<4>().0 {
             pixel.swap(0, 2);
             pixel[3] = 255;
         }

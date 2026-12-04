@@ -1113,15 +1113,39 @@ pub async fn pin_copy(app: AppHandle, window: WebviewWindow) -> Result<(), Strin
     clipboard::copy_png_bytes(&png)
 }
 
+/// Save-dialog default name supplied by the pin webview (local-time stamp).
+/// Reject path fragments or characters native dialogs cannot render so a bad
+/// payload falls back to the neutral base name instead of confusing the user.
+fn pin_save_file_name(suggested: Option<String>) -> String {
+    const FALLBACK: &str = "MarkerOn-pin.png";
+    let Some(name) = suggested else {
+        return FALLBACK.to_string();
+    };
+    let name = name.trim();
+    let has_valid_shape = name.ends_with(".png")
+        && !name.chars().any(|c| {
+            c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+        });
+    if has_valid_shape {
+        name.to_string()
+    } else {
+        FALLBACK.to_string()
+    }
+}
+
 #[tauri::command]
-pub async fn pin_save(app: AppHandle, window: WebviewWindow) -> Result<bool, String> {
+pub async fn pin_save(
+    app: AppHandle,
+    window: WebviewWindow,
+    file_name: Option<String>,
+) -> Result<bool, String> {
     let image = window_image(&app, &window)?;
     let s = crate::i18n::strings();
     let Some(path) = app
         .dialog()
         .file()
         .set_title(s.save_image)
-        .set_file_name("MarkerOn-pin.png")
+        .set_file_name(pin_save_file_name(file_name))
         .add_filter(s.png_image, &["png"])
         .blocking_save_file()
     else {
@@ -1143,9 +1167,34 @@ pub fn pin_close(app: AppHandle, window: WebviewWindow) {
 
 #[cfg(test)]
 mod tests {
-    use super::{clamp_pin_position, pin_padding, write_pin_bmp_owned, PinManager};
+    use super::{
+        clamp_pin_position, pin_padding, pin_save_file_name, write_pin_bmp_owned, PinManager,
+    };
     use image::{Rgba, RgbaImage};
     use std::time::Duration;
+
+    #[test]
+    fn pin_save_name_keeps_a_valid_timestamped_name() {
+        assert_eq!(
+            pin_save_file_name(Some("MarkerOn-pin-20261204-153012.png".into())),
+            "MarkerOn-pin-20261204-153012.png"
+        );
+    }
+
+    #[test]
+    fn pin_save_name_falls_back_for_missing_or_unsafe_names() {
+        // Older webviews may omit the argument; path fragments and Windows-
+        // reserved characters must never reach the native save dialog.
+        for bad in [
+            None,
+            Some("".into()),
+            Some("   ".into()),
+            Some("..\\evil.png".into()),
+            Some("MarkerOn-pin-2026:12:04.png".into()),
+        ] {
+            assert_eq!(pin_save_file_name(bad), "MarkerOn-pin.png");
+        }
+    }
 
     #[test]
     fn warm_slot_can_be_rearmed_with_a_fresh_label_after_take() {

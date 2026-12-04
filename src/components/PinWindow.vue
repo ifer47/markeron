@@ -6,6 +6,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { LogicalSize } from '@tauri-apps/api/dpi'
 import { useI18n } from '../i18n'
 import { isMacOS } from '../utils/platform'
+import { pinFileName } from '../utils/pinFileName'
 import { PIN_HOVER_EVENT, type PinHover } from '../composables/overlayBridge'
 
 type PinPayload = {
@@ -183,7 +184,7 @@ async function copyImage() {
 
 async function saveImage() {
   try {
-    const saved = await invoke<boolean>('pin_save')
+    const saved = await invoke<boolean>('pin_save', { fileName: pinFileName() })
     if (saved) showFeedback(t('pin.saved'))
   } catch (err) {
     console.error('Pin save failed:', err)

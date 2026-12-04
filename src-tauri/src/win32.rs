@@ -37,6 +37,43 @@ pub const WDA_NONE: u32 = 0x00000000;
 /// Exclude window from BitBlt / screen capture (Windows 10 2004+).
 pub const WDA_EXCLUDEFROMCAPTURE: u32 = 0x00000011;
 
+/// First Windows build where `WDA_EXCLUDEFROMCAPTURE` really removes a window
+/// from captures (10.0.19041, version 2004).
+const WDA_EXCLUDE_MIN_BUILD: u32 = 19041;
+
+fn supports_exclude_from_capture(build: u32) -> bool {
+    build >= WDA_EXCLUDE_MIN_BUILD
+}
+
+fn windows_build() -> Option<u32> {
+    use winreg::enums::HKEY_LOCAL_MACHINE;
+    use winreg::RegKey;
+
+    let key = RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion")
+        .ok()?;
+    let build: String = key.get_value("CurrentBuildNumber").ok()?;
+    build.trim().parse().ok()
+}
+
+/// Whether this Windows build can actually withhold a window from BitBlt.
+///
+/// Older builds accept `WDA_EXCLUDEFROMCAPTURE` but behave as if `WDA_MONITOR`
+/// was set: the window is painted as a black rectangle in captures instead of
+/// being removed. A full-monitor overlay then produces an all-black screenshot.
+/// Callers must hide the window for the duration of the capture when this is
+/// false. Fails safe (false) when the build cannot be read.
+pub fn wda_exclude_supported() -> bool {
+    static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SUPPORTED.get_or_init(|| windows_build().is_some_and(supports_exclude_from_capture))
+}
+
+/// Block until DWM composes the desktop once. Used after hiding windows so the
+/// next BitBlt cannot read a frame that still contains them.
+pub fn flush_dwm() {
+    let _ = unsafe { windows_sys::Win32::Graphics::Dwm::DwmFlush() };
+}
+
 extern "system" {
     pub fn GetCursorPos(lp_point: *mut POINT) -> i32;
     pub fn MonitorFromPoint(pt: POINT, dw_flags: u32) -> isize;
@@ -55,8 +92,15 @@ extern "system" {
 }
 
 /// Exclude (or re-include) a window from desktop BitBlt / screen capture.
-/// Returns false when the API is unavailable or rejects the hwnd.
+///
+/// Returns false when the API is unavailable, rejects the hwnd, or the build
+/// cannot exclude windows at all. On pre-2004 Windows 10 the exclude request is
+/// refused without calling the API: it would silently behave as `WDA_MONITOR`
+/// and paint the window black in every capture.
 pub fn set_window_exclude_from_capture(hwnd: isize, exclude: bool) -> bool {
+    if exclude && !wda_exclude_supported() {
+        return false;
+    }
     let affinity = if exclude {
         WDA_EXCLUDEFROMCAPTURE
     } else {
@@ -726,7 +770,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::rect_covers;
+    use super::{rect_covers, supports_exclude_from_capture};
     use windows_sys::Win32::Foundation::RECT;
 
     #[test]
@@ -764,5 +808,13 @@ mod tests {
         };
         assert!(rect_covers(&left_screen_fullscreen, 0, 0, 1920, 1080));
         assert!(!rect_covers(&left_screen_fullscreen, 1920, 0, 2560, 1440));
+    }
+
+    #[test]
+    fn display_affinity_exclusion_requires_windows_10_2004() {
+        assert!(!supports_exclude_from_capture(18363)); // 1909
+        assert!(!supports_exclude_from_capture(19040));
+        assert!(supports_exclude_from_capture(19041)); // 2004
+        assert!(supports_exclude_from_capture(22631)); // Windows 11 23H2
     }
 }

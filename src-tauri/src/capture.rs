@@ -16,6 +16,10 @@ const MIN_SELECTION_PX: u32 = 2;
 /// for the menu fade. Both sleeps run on the background capture thread.
 const SHORTCUT_SETTLE_MS: u64 = 32;
 const TRAY_SETTLE_MS: u64 = 120;
+/// Windows 10 before 2004 cannot exclude a window from BitBlt, so the overlay
+/// and pins are hidden instead. Give the compositor a frame (plus `DwmFlush`)
+/// to drop them before reading the desktop.
+const HIDE_SETTLE_MS: u64 = 48;
 /// FE PNG export + IPC can exceed a couple frames on large canvases. Wall-clock
 /// cost is overlapped with BitBlt (`desktop_join`), so this can stay generous
 /// without blocking the freeze (and therefore Alt+D) longer than needed.
@@ -512,16 +516,26 @@ enum OverlayBounds {
     Logical(tauri::LogicalPosition<f64>, tauri::LogicalSize<f64>),
 }
 
-fn set_overlay_excluded_from_capture(overlay: &tauri::WebviewWindow, exclude: bool) {
+/// Withhold the overlay from screen capture and report whether that worked.
+///
+/// On Windows builds before 2004 the exclusion API degrades to a black box, so
+/// `win32` refuses it and this returns false — the caller must hide the window
+/// around the BitBlt instead. macOS always reports true (sharingType).
+fn set_overlay_excluded_from_capture(overlay: &tauri::WebviewWindow, exclude: bool) -> bool {
     #[cfg(target_os = "windows")]
-    if let Ok(hwnd) = overlay.hwnd() {
-        let _ = crate::win32::set_window_exclude_from_capture(hwnd.0 as isize, exclude);
+    {
+        overlay.hwnd().ok().is_some_and(|hwnd| {
+            crate::win32::set_window_exclude_from_capture(hwnd.0 as isize, exclude)
+        })
     }
     #[cfg(target_os = "macos")]
-    if exclude {
-        crate::macos::exclude_window_ns_from_capture(overlay);
-    } else {
-        crate::macos::include_window_ns_in_capture(overlay);
+    {
+        if exclude {
+            crate::macos::exclude_window_ns_from_capture(overlay);
+        } else {
+            crate::macos::include_window_ns_in_capture(overlay);
+        }
+        true
     }
 }
 
@@ -648,7 +662,10 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
 
     // Always exclude the overlay from GDI/xcap: selection chrome must stay out
     // of the freeze, and drawing ink is baked in via submit_capture_ink instead.
-    set_overlay_excluded_from_capture(&overlay, true);
+    // Windows 10 before 2004 refuses the exclusion (it would render the window
+    // black), so the overlay and pins are hidden for the read instead and the
+    // selection UI is revealed only after the desktop bitmap is in hand.
+    let defer_reveal = !set_overlay_excluded_from_capture(&overlay, true);
 
     let (full_width, full_height) = overlay_css_size(rect, window_scale);
     let default_selection = work_area_selection(
@@ -674,6 +691,15 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
         bake_ink: include_ink,
     });
 
+    if defer_reveal {
+        // Windows 10 before 2004: the overlay cannot be excluded from BitBlt,
+        // so take it and the pins off screen. The capture thread reads the
+        // desktop and then brings the selection UI back.
+        let _ = overlay.set_ignore_cursor_events(true);
+        let _ = overlay.hide();
+        crate::pin::hide_pins_for_capture(app);
+    }
+
     let capture_image = image.clone();
     let app_for_capture = app.clone();
     let overlay_ready = state.overlay_ready.clone();
@@ -683,9 +709,51 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
         .name("markeron-capture".into())
         .spawn(move || {
             // Overlap desktop BitBlt with the FE ink export so bake-ink Alt+S
-            // is not "wait for PNG, then capture" end-to-end.
-            let desktop_join = if include_ink {
+            // is not "wait for PNG, then capture" end-to-end. The hide fallback
+            // must read the desktop after the overlay is gone, so it runs inline.
+            let desktop_join = if include_ink && !defer_reveal {
                 Some(std::thread::spawn(move || capture_monitor_image(rect)))
+            } else {
+                None
+            };
+
+            // Hide fallback: the overlay and pins were hidden on the UI thread
+            // just before this thread started. Read the desktop first, then put
+            // the selection UI back while the ink export finishes.
+            let early_capture = if defer_reveal {
+                std::thread::sleep(Duration::from_millis(settle_ms.max(HIDE_SETTLE_MS)));
+                if !capture_session_still_live(&app_for_capture, capture_generation) {
+                    return;
+                }
+                // `hide()` dispatches through the event loop; only read the
+                // desktop once Win32 agrees the overlay is off screen.
+                let hide_deadline = Instant::now() + Duration::from_millis(400);
+                if let Some(overlay) = app_for_capture.get_webview_window(OVERLAY_LABEL) {
+                    while overlay.is_visible().unwrap_or(false) && Instant::now() < hide_deadline {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                }
+                // Flyouts/tooltips are not ours to hide via display affinity.
+                #[cfg(target_os = "windows")]
+                crate::win32::hide_shell_popups();
+                #[cfg(target_os = "windows")]
+                crate::win32::flush_dwm();
+                let captured = capture_monitor_image(rect);
+                let app_for_reveal = app_for_capture.clone();
+                let bake_ink = include_ink;
+                let _ = app_for_capture.run_on_main_thread(move || {
+                    if !capture_session_still_live(&app_for_reveal, capture_generation) {
+                        return;
+                    }
+                    if let Err(err) = reveal_capture_window(&app_for_reveal, capture_generation) {
+                        tracing::warn!(
+                            "Deferred capture reveal failed (gen={capture_generation}): {err}"
+                        );
+                    }
+                    dispatch_capture_started(&app_for_reveal, capture_generation, bake_ink);
+                    schedule_capture_ui_watchdog(app_for_reveal.clone(), capture_generation);
+                });
+                Some(captured)
             } else {
                 None
             };
@@ -699,35 +767,54 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
                 None
             };
 
-            if !include_ink {
-                if settle_ms > 0 {
-                    std::thread::sleep(Duration::from_millis(settle_ms));
-                }
-                // Freeze only after the capture UI is on screen and focused. Taking
-                // focus dismisses open shell popups (tray menu / overflow flyout),
-                // which would otherwise be captured as extra UI in the screenshot.
-                let deadline = Instant::now() + Duration::from_millis(1200);
-                while !overlay_ready.load(Ordering::SeqCst) && Instant::now() < deadline {
+            if defer_reveal {
+                // `show_capture_window` acks only after Vue mounted the capture
+                // UI and armed its buffer/preview listeners. Publishing before
+                // that would drop the events during the mount.
+                let deadline = Instant::now() + Duration::from_millis(1000);
+                while ink_state.ui_ack_generation.load(Ordering::SeqCst) < capture_generation
+                    && capture_session_still_live(&app_for_capture, capture_generation)
+                    && Instant::now() < deadline
+                {
                     std::thread::sleep(Duration::from_millis(5));
                 }
-                // Give the shell a moment to finish its close animation.
-                std::thread::sleep(Duration::from_millis(40));
-            } else if settle_ms > 0 {
-                // Toolbar already hidden on the UI thread; only a short settle if
-                // the ink export finished faster than compositor teardown.
-                std::thread::sleep(Duration::from_millis(settle_ms.min(24)));
+            }
+
+            if !defer_reveal {
+                if !include_ink {
+                    if settle_ms > 0 {
+                        std::thread::sleep(Duration::from_millis(settle_ms));
+                    }
+                    // Freeze only after the capture UI is on screen and focused. Taking
+                    // focus dismisses open shell popups (tray menu / overflow flyout),
+                    // which would otherwise be captured as extra UI in the screenshot.
+                    let deadline = Instant::now() + Duration::from_millis(1200);
+                    while !overlay_ready.load(Ordering::SeqCst) && Instant::now() < deadline {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    // Give the shell a moment to finish its close animation.
+                    std::thread::sleep(Duration::from_millis(40));
+                } else if settle_ms > 0 {
+                    // Toolbar already hidden on the UI thread; only a short settle if
+                    // the ink export finished faster than compositor teardown.
+                    std::thread::sleep(Duration::from_millis(settle_ms.min(24)));
+                }
             }
 
             // A newer Alt+S replaced this session while we waited.
             if !capture_session_still_live(&app_for_capture, capture_generation) {
                 return;
             }
-            // The tray flyout and tooltips ignore focus changes; hide them so
-            // they are not part of the frozen screenshot.
-            #[cfg(target_os = "windows")]
-            crate::win32::hide_shell_popups();
+            if !defer_reveal {
+                // The tray flyout and tooltips ignore focus changes; hide them so
+                // they are not part of the frozen screenshot.
+                #[cfg(target_os = "windows")]
+                crate::win32::hide_shell_popups();
+            }
 
-            let captured = if let Some(join) = desktop_join {
+            let captured = if let Some(captured) = early_capture {
+                captured
+            } else if let Some(join) = desktop_join {
                 match join.join() {
                     Ok(result) => result,
                     Err(_) => Err("Desktop capture thread panicked".into()),
@@ -752,6 +839,15 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
 
             match captured {
                 Ok(mut image) => {
+                    if !defer_reveal && is_uniformly_black(&image) {
+                        // Display affinity was supposedly applied, yet the whole
+                        // frame is black: the capture path ignored the exclusion
+                        // (HDR / hardware overlay / driver). Keep the frame but
+                        // leave a trail for diagnostics.
+                        tracing::warn!(
+                            "capture gen={capture_generation} returned a uniformly black frame"
+                        );
+                    }
                     if !capture_session_still_live(&app_for_capture, capture_generation) {
                         return;
                     }
@@ -822,14 +918,18 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
     // freeze preview loads (see App.vue holdDrawingForCapture).
     // Hidden webviews may defer JS until activation. Wake the native window
     // before asking Vue to mount, not after a round trip through that webview.
-    if let Err(err) = reveal_capture_window(app, generation) {
-        tracing::warn!("Initial capture window show failed (gen={generation}): {err}");
+    // Hide fallbacks are the exception: the capture thread reveals the window
+    // once it has read the desktop, so it never appears in the bitmap.
+    if !defer_reveal {
+        if let Err(err) = reveal_capture_window(app, generation) {
+            tracing::warn!("Initial capture window show failed (gen={generation}): {err}");
+        }
+        dispatch_capture_started(app, generation, include_ink);
+        // Vite HMR / a late-loading overlay can drop Tauri `listen` callbacks
+        // (`handlerId` errors). Keep redelivering until the frontend acknowledges,
+        // even if the native window was already shown successfully.
+        schedule_capture_ui_watchdog(app.clone(), generation);
     }
-    dispatch_capture_started(app, generation, include_ink);
-    // Vite HMR / a late-loading overlay can drop Tauri `listen` callbacks
-    // (`handlerId` errors). Keep redelivering until the frontend acknowledges,
-    // even if the native window was already shown successfully.
-    schedule_capture_ui_watchdog(app.clone(), generation);
     Ok(())
 }
 
@@ -1067,6 +1167,30 @@ pub fn submit_capture_ink(
     Ok(())
 }
 
+/// True when the frame is uniformly black within a small tolerance.
+///
+/// Only used to flag capture paths that ignored the overlay exclusion: a real
+/// desktop almost never returns black across every sampled point (HDR and
+/// hardware-overlay blackouts do).
+fn is_uniformly_black(image: &RgbaImage) -> bool {
+    let (width, height) = image.dimensions();
+    if width == 0 || height == 0 {
+        return false;
+    }
+    // Sample roughly 64x64 points so even an 8K frame costs microseconds.
+    let step_x = (width / 64).max(1) as usize;
+    let step_y = (height / 64).max(1) as usize;
+    for y in (0..height).step_by(step_y) {
+        for x in (0..width).step_by(step_x) {
+            let [r, g, b, _] = image.get_pixel(x, y).0;
+            if r > 8 || g > 8 || b > 8 {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 fn capture_monitor_image(rect: MonitorRect) -> Result<RgbaImage, String> {
     #[cfg(target_os = "windows")]
     {
@@ -1267,12 +1391,15 @@ fn restore_capture_ui(
             }
             let drawing = resume.mode == OverlayMode::Drawing;
             let _ = overlay.set_ignore_cursor_events(!drawing);
+            // The pre-2004 hide fallback may have taken the overlay off screen;
+            // every non-hidden resume mode owns a visible drawing surface.
+            let _ = overlay.show();
             crate::overlay::notify_overlay_geometry_changed(app);
         } else {
             let _ = overlay.set_ignore_cursor_events(true);
             let _ = overlay.hide();
         }
-        set_overlay_excluded_from_capture(&overlay, false);
+        let _ = set_overlay_excluded_from_capture(&overlay, false);
     }
     // Desktop captures must not leave a phantom drawing session.
     if resume.is_none() {
@@ -2024,6 +2151,24 @@ mod tests {
         let ink = RgbaImage::from_pixel(1, 1, Rgba([240, 10, 10, 255]));
         composite_ink_onto_desktop(&mut desktop, &ink);
         assert_eq!(*desktop.get_pixel(0, 0), Rgba([240, 10, 10, 255]));
+    }
+
+    #[test]
+    fn uniform_black_requires_every_sample_to_be_dark() {
+        let black = RgbaImage::from_pixel(256, 256, Rgba([0, 0, 0, 255]));
+        assert!(is_uniformly_black(&black));
+
+        // Near-black is still black after compression/scaling.
+        let near_black = RgbaImage::from_pixel(64, 64, Rgba([5, 5, 5, 255]));
+        assert!(is_uniformly_black(&near_black));
+
+        // The origin is always sampled.
+        let mut with_content = black.clone();
+        with_content.put_pixel(0, 0, Rgba([200, 200, 200, 255]));
+        assert!(!is_uniformly_black(&with_content));
+
+        let gray = RgbaImage::from_pixel(64, 64, Rgba([128, 128, 128, 255]));
+        assert!(!is_uniformly_black(&gray));
     }
 
     #[test]

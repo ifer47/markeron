@@ -325,6 +325,27 @@ pub fn suppress_pins_for_capture(app: &AppHandle, generation: u64) {
     manager.replace_suppressed(generation, suppressed);
 }
 
+/// Hide prepared pins for a desktop read on Windows builds that cannot exclude
+/// them from BitBlt (pre-2004, see `win32::wda_exclude_supported`).
+///
+/// `raise_pins_above_capture` shows them again once the selection UI is up, so
+/// the freeze frame shows the desktop instead of the pinned images.
+pub fn hide_pins_for_capture(app: &AppHandle) {
+    let manager = app.state::<PinManager>().inner().clone();
+    let warm = manager.warm_label();
+    let Some((_, labels)) = manager.suppressed_snapshot() else {
+        return;
+    };
+    for label in labels {
+        if warm.as_ref() == Some(&label) {
+            continue;
+        }
+        if let Some(window) = app.get_webview_window(&label) {
+            let _ = window.hide();
+        }
+    }
+}
+
 /// Re-assert prepared pins above the capture overlay after it raises itself.
 pub fn raise_pins_above_capture(app: &AppHandle) {
     let manager = app.state::<PinManager>().inner().clone();

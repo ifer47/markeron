@@ -64,7 +64,7 @@ body {
   background: rgba(255,255,255,0.03);
   border: 1px solid rgba(255,255,255,0.06);
   border-radius: 16px;
-  padding: 24px 28px;
+  padding: 22px 28px;
 }
 .group-title {
   display: flex;
@@ -85,7 +85,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 0;
+  padding: 6px 0;
   border-bottom: 1px solid rgba(255,255,255,0.04);
 }
 .shortcut-item:last-child { border-bottom: none; }
@@ -203,7 +203,7 @@ kbd {
 
 <div class="shortcuts-layout">
   <!-- Column 1: Global & Actions -->
-  <div style="display:flex; flex-direction:column; gap:24px;">
+  <div style="display:flex; flex-direction:column; gap:20px;">
     <div class="shortcut-group">
       <div class="group-title"><div class="group-dot" style="background:#FF3B30;"></div> Global Shortcuts</div>
       <div class="shortcut-item">
@@ -217,6 +217,14 @@ kbd {
       <div class="shortcut-item">
         <div class="key-combo"><kbd>Ctrl</kbd><span class="key-separator">+</span><kbd>Shift</kbd><span class="key-separator">+</span><kbd>C</kbd></div>
         <span class="shortcut-desc">Clear all annotations (undoable)</span>
+      </div>
+      <div class="shortcut-item">
+        <div class="key-combo"><kbd>Alt</kbd><span class="key-separator">+</span><kbd>S</kbd></div>
+        <span class="shortcut-desc">Screenshot — select region</span>
+      </div>
+      <div class="shortcut-item">
+        <div class="key-combo"><kbd>Alt</kbd><span class="key-separator">+</span><kbd>D</kbd></div>
+        <span class="shortcut-desc">Pin image from clipboard</span>
       </div>
     </div>
     <div class="shortcut-group">
@@ -306,7 +314,7 @@ kbd {
     </div>
 
   <!-- Column 3: Drawing & Colors -->
-  <div style="display:flex; flex-direction:column; gap:24px;">
+  <div style="display:flex; flex-direction:column; gap:20px;">
     <div class="shortcut-group">
       <div class="group-title"><div class="group-dot" style="background:#FF6B35;"></div> Drawing Shortcuts</div>
       <div class="shortcut-item">

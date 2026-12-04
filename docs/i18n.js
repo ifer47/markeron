@@ -26,6 +26,10 @@
   const copyComboMac = kbdCombo(['⌘', 'C']);
   const confirmCombo = kbdCombo(['Ctrl', 'Enter']);
   const confirmComboMac = kbdCombo(['⌘', 'Return']);
+  const screenshotCombo = kbdCombo(['Alt', 'S']);
+  const screenshotComboMac = kbdCombo(['⌥', 'S']);
+  const pinCombo = kbdCombo(['Alt', 'D']);
+  const pinComboMac = kbdCombo(['⌥', 'D']);
 
   const messages = {
     en: {
@@ -104,6 +108,12 @@
       'helpPage.global.through': 'Toggle click-through',
       'helpPage.global.throughWin': clickThroughCombo,
       'helpPage.global.throughMac': clickThroughComboMac,
+      'helpPage.global.screenshot': 'Screenshot region',
+      'helpPage.global.screenshotWin': screenshotCombo,
+      'helpPage.global.screenshotMac': screenshotComboMac,
+      'helpPage.global.pin': 'Pin clipboard image',
+      'helpPage.global.pinWin': pinCombo,
+      'helpPage.global.pinMac': pinComboMac,
       'helpPage.global.note':
         'While drawing, press <kbd>X</kbd> to toggle click-through, or <kbd>Esc</kbd> to exit annotation.',
       'helpPage.tools.eyebrow': '03',
@@ -371,6 +381,12 @@
       'helpPage.global.through': '切换穿透模式',
       'helpPage.global.throughWin': clickThroughCombo,
       'helpPage.global.throughMac': clickThroughComboMac,
+      'helpPage.global.screenshot': '截图（框选区域）',
+      'helpPage.global.screenshotWin': screenshotCombo,
+      'helpPage.global.screenshotMac': screenshotComboMac,
+      'helpPage.global.pin': '贴图（剪贴板图片）',
+      'helpPage.global.pinWin': pinCombo,
+      'helpPage.global.pinMac': pinComboMac,
       'helpPage.global.note':
         '绘制中可按 <kbd>X</kbd> 切换穿透，或按 <kbd>Esc</kbd> 退出标注。',
       'helpPage.tools.eyebrow': '03',

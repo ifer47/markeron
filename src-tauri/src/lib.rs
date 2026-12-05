@@ -211,7 +211,7 @@ fn open_settings(app: &AppHandle) {
     open_settings_tab(app, None);
 }
 
-fn focus_settings_window(app: &AppHandle, tab: Option<&str>) {
+pub(crate) fn focus_settings_window(app: &AppHandle, tab: Option<&str>) {
     let Some(win) = app.get_webview_window("settings") else {
         return;
     };

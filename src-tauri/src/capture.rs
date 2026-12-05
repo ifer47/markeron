@@ -130,7 +130,9 @@ struct CaptureSession {
     /// Physical top-left of the overlay window (Tauri `outer_position`).
     window_origin: (i32, i32),
     window_scale: f64,
-    settings_was_visible: bool,
+    /// Settings stays on screen during a capture so it can itself be captured;
+    /// only remember whether it owned focus to hand focus back afterwards.
+    settings_was_focused: bool,
     toolbar_was_visible: bool,
     /// Resting selection (monitor work area, in overlay CSS pixels).
     default_selection: SelectionRect,
@@ -608,11 +610,14 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
     // do not steal selection (pins are already excluded from BitBlt/xcap).
     crate::pin::suppress_pins_for_capture(app, generation);
 
-    // Sample chrome visibility before hiding the toolbar.
-    let settings_was_visible = app
+    // Sample chrome state before hiding the toolbar / raising the overlay. The
+    // settings window is deliberately left on screen: it is a normal app window
+    // the user may want to capture, and hiding it made "open Settings, press
+    // Alt+S" look like the window had vanished. Only the toolbar is transient
+    // annotation chrome.
+    let settings_was_focused = app
         .get_webview_window("settings")
-        .and_then(|w| w.is_visible().ok())
-        .unwrap_or(false);
+        .is_some_and(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false));
     let toolbar_was_visible = app
         .get_webview_window("toolbar")
         .and_then(|w| w.is_visible().ok())
@@ -641,11 +646,8 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
         let _ = app.emit_to(OVERLAY_LABEL, "capture-prepare", ());
     }
 
-    if settings_was_visible {
-        if let Some(settings) = app.get_webview_window("settings") {
-            settings.hide().ok();
-        }
-    }
+    // Settings is left visible (see the comment where its state is sampled above);
+    // only the floating annotation toolbar is chrome that must stay out of the freeze.
     if toolbar_was_visible {
         crate::set_toolbar_window_visible(app, false);
     }
@@ -668,7 +670,7 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
                 generation,
                 resume_overlay.as_ref(),
                 focus_target,
-                settings_was_visible,
+                settings_was_focused,
                 toolbar_was_visible,
             );
             return Err(err);
@@ -692,14 +694,33 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
     );
 
     let image = Arc::new(CaptureImage::new());
-    let window_bounds = frozen_window_bounds((origin.x, origin.y), window_scale);
+    let mut window_bounds = frozen_window_bounds((origin.x, origin.y), window_scale);
+    // The settings window is part of the freeze now, but the snapshot skips this
+    // process's windows (overlay/toolbar/pins). Put the focused settings rect back
+    // at the front so hover-select snaps to the window the user was working in.
+    if settings_was_focused {
+        if let Some(settings) = app.get_webview_window("settings") {
+            if let (Ok(position), Ok(size)) = (settings.outer_position(), settings.outer_size()) {
+                let scale = window_scale.max(1.0);
+                window_bounds.insert(
+                    0,
+                    SelectionRect {
+                        x: (position.x - origin.x) as f64 / scale,
+                        y: (position.y - origin.y) as f64 / scale,
+                        width: size.width as f64 / scale,
+                        height: size.height as f64 / scale,
+                    },
+                );
+            }
+        }
+    }
     state.set(CaptureSession {
         generation,
         resume_overlay,
         image: image.clone(),
         window_origin: (origin.x, origin.y),
         window_scale,
-        settings_was_visible,
+        settings_was_focused,
         toolbar_was_visible,
         default_selection,
         window_bounds,
@@ -1380,7 +1401,7 @@ fn finish_capture(app: &AppHandle, ending_generation: u64, cancelled: bool) {
         ending_generation,
         session.resume_overlay.as_ref(),
         session.focus_target,
-        session.settings_was_visible,
+        session.settings_was_focused,
         session.toolbar_was_visible,
     );
     if cancelled {
@@ -1393,7 +1414,7 @@ fn restore_capture_ui(
     ending_generation: u64,
     resume: Option<&ResumeOverlay>,
     focus_target: Option<FocusTarget>,
-    settings_was_visible: bool,
+    settings_was_focused: bool,
     toolbar_was_visible: bool,
 ) {
     crate::pin::destroy_unused_warm(app);
@@ -1433,23 +1454,27 @@ fn restore_capture_ui(
         }
     }
     let _ = app.emit_to(OVERLAY_LABEL, "capture-ended", ());
-    restore_chrome(app, settings_was_visible, toolbar_was_visible);
+    restore_chrome(app, settings_was_focused, toolbar_was_visible);
     let returns_to_drawing = resume.is_some_and(|s| s.mode == OverlayMode::Drawing);
     let returns_to_click_through =
         resume.is_some_and(|s| matches!(s.mode, OverlayMode::Penetration | OverlayMode::Preserved));
-    if returns_to_drawing && !settings_was_visible {
-        // Restoring the toolbar may activate it. Hand keyboard ownership back to
-        // the drawing surface before re-stacking pins, unless settings owns focus.
-        crate::overlay::suppress_penetration_for(&app.state::<crate::config::AppState>(), 600);
-        if let Some(overlay) = app.get_webview_window(OVERLAY_LABEL) {
-            let _ = overlay.set_focus();
+    // restore_chrome already gave keyboard ownership back to the settings window
+    // that owned it before the freeze; never steal it for the overlay.
+    if !settings_was_focused {
+        if returns_to_drawing {
+            // Restoring the toolbar may activate it. Hand keyboard ownership back to
+            // the drawing surface before re-stacking pins.
+            crate::overlay::suppress_penetration_for(&app.state::<crate::config::AppState>(), 600);
+            if let Some(overlay) = app.get_webview_window(OVERLAY_LABEL) {
+                let _ = overlay.set_focus();
+            }
+            crate::overlay::raise_toolbar_above_overlay(app);
+        } else if returns_to_click_through {
+            // Penetration / preserved captures are click-through: the keyboard owner
+            // must go back to the app the user was working in, or typing after Esc
+            // goes nowhere. The next Esc then returns to drawing.
+            restore_external_focus(app, focus_target);
         }
-        crate::overlay::raise_toolbar_above_overlay(app);
-    } else if returns_to_click_through && !settings_was_visible {
-        // Penetration / preserved captures are click-through: the keyboard owner
-        // must go back to the app the user was working in, or typing after Esc
-        // goes nowhere. The next Esc then returns to drawing.
-        restore_external_focus(app, focus_target);
     }
     app.state::<CaptureState>().set_active(false);
     crate::pin::restore_pins_after_capture(app, ending_generation);
@@ -1484,14 +1509,15 @@ pub fn hide_capture_window(app: AppHandle, generation: u64) {
     finish_capture(&app, generation, false);
 }
 
-fn restore_chrome(app: &AppHandle, settings_was_visible: bool, toolbar_was_visible: bool) {
-    if settings_was_visible {
-        if let Some(settings) = app.get_webview_window("settings") {
-            let _ = settings.show();
-        }
-    }
+fn restore_chrome(app: &AppHandle, settings_was_focused: bool, toolbar_was_visible: bool) {
     if toolbar_was_visible {
         crate::set_toolbar_window_visible(app, true);
+    }
+    if settings_was_focused {
+        // Settings never left the screen, but the overlay took keyboard focus for
+        // the freeze. Hand it back last: showing the toolbar above can activate it,
+        // and typing must continue where the user left off.
+        crate::focus_settings_window(app, None);
     }
 }
 
@@ -1933,7 +1959,7 @@ mod tests {
                 image: Arc::new(CaptureImage::new()),
                 window_origin: (0, 0),
                 window_scale: 1.0,
-                settings_was_visible: false,
+                settings_was_focused: false,
                 toolbar_was_visible: true,
                 default_selection: SelectionRect {
                     x: 0.0,

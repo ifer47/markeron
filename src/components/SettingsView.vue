@@ -99,6 +99,19 @@ const helpSections = computed<HelpSectionData[]>(() => {
       ],
     },
     {
+      title: t('help.pinWindow'),
+      rows: [
+        { label: t('help.pinZoom'), keys: t('help.scrollWheel'), tip: t('help.tips.pinZoom') },
+        {
+          label: t('help.pinOpacity'),
+          keys: `${mod}+${t('help.scrollWheel')}`,
+          tip: t('help.tips.pinOpacity'),
+        },
+        { label: t('help.pinLock'), keys: 'L', tip: t('help.tips.pinLock') },
+        { label: t('help.pinReset'), keys: `${mod}+0`, tip: t('help.tips.pinReset') },
+      ],
+    },
+    {
       title: t('help.inSessionShortcuts'),
       rows: [
         {

@@ -57,6 +57,7 @@ winget install --id 9N6623X973JV --source msstore
 - **Lightweight & fast** — ~1.5 MB installer (Rust + Canvas), minimal memory; runs quietly in the system tray (no extra daemons or telemetry)
 - **Annotate anywhere** — draw over any app, including the taskbar
 - **Screenshot & pin** — press <kbd>Alt</kbd> + <kbd>S</kbd> to freeze the screen and select a region, then copy it or pin it above other apps; press <kbd>Alt</kbd> + <kbd>D</kbd> to pin an image from the clipboard
+- **Live pins** — scroll over a pin to zoom around the pointer, <kbd>Ctrl</kbd>/<kbd>Command</kbd> + scroll to change opacity, <kbd>L</kbd> to lock its position, and <kbd>Ctrl</kbd>/<kbd>Command</kbd> + <kbd>0</kbd> to reset the view
 - **11 tools** — select, pen, highlighter, laser, arrow, rectangle, ellipse, line, eraser, text, stamp
 - **Stroke styles** — press <kbd>D</kbd> to cycle solid → dashed → dotted (<kbd>Shift</kbd>+<kbd>D</kbd> reverses) for pen, line, arrow, rectangle, and ellipse
 - **Hold to straighten** — while drawing with pen/highlighter, hold still ~0.5s to lock into a straight line and keep dragging to preview (only strokes close to a straight line snap — gentle arcs flatten, while waves, loops and elbows keep their hand-drawn shape); hold <kbd>Alt</kbd> to draw a perfect line immediately
@@ -107,6 +108,17 @@ On **macOS**, use <kbd>Command</kbd> (⌘) in place of <kbd>Ctrl</kbd>, and <kbd
 | Toggle click-through mode | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>X</kbd> | <kbd>Command</kbd> + <kbd>Shift</kbd> + <kbd>X</kbd> |
 | Screenshot region | <kbd>Alt</kbd> + <kbd>S</kbd> | <kbd>Option</kbd> + <kbd>S</kbd> |
 | Pin clipboard image | <kbd>Alt</kbd> + <kbd>D</kbd> | <kbd>Option</kbd> + <kbd>D</kbd> |
+
+### Pin Window
+
+| Action | Windows | macOS |
+| :--- | :--- | :--- |
+| Zoom around the pointer | Scroll | Scroll |
+| Opacity (10%–100%) | <kbd>Ctrl</kbd> + scroll | <kbd>Command</kbd> + scroll |
+| Lock / unlock position | <kbd>L</kbd> | <kbd>L</kbd> |
+| Reset zoom and opacity | <kbd>Ctrl</kbd> + <kbd>0</kbd> | <kbd>Command</kbd> + <kbd>0</kbd> |
+| Copy / save image | <kbd>Ctrl</kbd> + <kbd>C</kbd> / <kbd>S</kbd> | <kbd>Command</kbd> + <kbd>C</kbd> / <kbd>S</kbd> |
+| Close | <kbd>Esc</kbd> or double-click | <kbd>Esc</kbd> or double-click |
 
 ### Tool Switching
 

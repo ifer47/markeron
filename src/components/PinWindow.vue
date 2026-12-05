@@ -3,10 +3,21 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { convertFileSrc, invoke } from '@tauri-apps/api/core'
 import { emitTo, listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { LogicalSize } from '@tauri-apps/api/dpi'
+import { LogicalPosition, LogicalSize, PhysicalPosition } from '@tauri-apps/api/dpi'
 import { useI18n } from '../i18n'
 import { isMacOS } from '../utils/platform'
 import { pinFileName } from '../utils/pinFileName'
+import {
+  anchoredPinPosition,
+  clampPinZoom,
+  fitPinZoom,
+  minPinZoom,
+  pinWindowSizeForZoom,
+  pinZoomFromWindow,
+  PIN_MAX_ZOOM,
+  wheelOpacity,
+  wheelZoomFactor,
+} from '../utils/pinViewport'
 import { PIN_HOVER_EVENT, type PinHover } from '../composables/overlayBridge'
 
 type PinPayload = {
@@ -19,7 +30,8 @@ type PinPayload = {
 }
 
 const { t } = useI18n()
-const modLabel = computed(() => (isMacOS() ? '⌘' : 'Ctrl'))
+const isMac = isMacOS()
+const modLabel = computed(() => (isMac ? '⌘' : 'Ctrl'))
 
 const imageUrl = ref('')
 const pinBackground = ref('#111111')
@@ -30,6 +42,12 @@ const error = ref('')
 const feedback = ref('')
 const resizing = ref(false)
 const active = ref(false)
+/** Per-pin live view state: opacity, position lock and the zoom readout. */
+const pinOpacity = ref(1)
+const locked = ref(false)
+const zoomPercent = ref(100)
+const opacityPercent = computed(() => Math.round(pinOpacity.value * 100))
+const showState = computed(() => locked.value || pinOpacity.value < 0.995 || zoomPercent.value !== 100)
 
 let feedbackTimer: ReturnType<typeof setTimeout> | null = null
 let showTimer: ReturnType<typeof setTimeout> | null = null
@@ -43,6 +61,11 @@ let resizeStart: { x: number; width: number; height: number } | null = null
 let dragStart: { x: number; y: number } | null = null
 let resizeFrame = 0
 let pendingSize: { width: number; height: number } | null = null
+type ZoomStep = { factor: number; cursorX: number; cursorY: number }
+let zoomQueue: ZoomStep | null = null
+let zoomRunning = false
+let resetAfterZoom = false
+let disposed = false
 
 const aspect = computed(() => imageWidth.value / Math.max(1, imageHeight.value))
 // The hidden prewarmed window (created when a capture starts) waits for an
@@ -88,6 +111,9 @@ function configurePin(payload: PinPayload) {
   pinPad.value = Number.isFinite(payload.pad) && payload.pad >= 0 ? payload.pad : 12
   imageWidth.value = Math.max(1, payload.width)
   imageHeight.value = Math.max(1, payload.height)
+  pinOpacity.value = 1
+  locked.value = false
+  zoomPercent.value = 100
   startShowWatchdog()
   void loadPinImage(payload)
 }
@@ -127,6 +153,7 @@ async function showPinWindow() {
     clearTimeout(showTimer)
     showTimer = null
   }
+  syncZoomReadout()
   try {
     await invoke('show_pin_window')
   } catch (err) {
@@ -172,6 +199,178 @@ function showFeedback(text: string) {
   }, 1200)
 }
 
+function currentDeviceScale() {
+  return window.devicePixelRatio || 1
+}
+
+function syncZoomReadout() {
+  if (imageWidth.value <= 1 || window.innerWidth <= pinPad.value * 2 + 1) return
+  const zoom = pinZoomFromWindow(window.innerWidth, imageWidth.value, currentDeviceScale(), pinPad.value)
+  zoomPercent.value = Math.max(1, Math.round(zoom * 100))
+}
+
+/** Let the OS resize land before reading innerWidth for the next wheel step. */
+function waitForLayout(): Promise<void> {
+  return new Promise((resolve) => {
+    let settled = false
+    const finish = () => {
+      if (settled) return
+      settled = true
+      resolve()
+    }
+    requestAnimationFrame(() => requestAnimationFrame(finish))
+    setTimeout(finish, 120)
+  })
+}
+
+/** Coalesce a wheel burst into sequential resizes instead of racing IPC calls. */
+function queueZoom(factor: number, cursorX: number, cursorY: number) {
+  if (disposed || !Number.isFinite(factor) || factor <= 0) return
+  if (zoomQueue) {
+    zoomQueue.factor *= factor
+    zoomQueue.cursorX = cursorX
+    zoomQueue.cursorY = cursorY
+  } else {
+    zoomQueue = { factor, cursorX, cursorY }
+  }
+  void pumpZoom()
+}
+
+async function pumpZoom() {
+  if (zoomRunning) return
+  zoomRunning = true
+  try {
+    while (zoomQueue && !disposed) {
+      const step = zoomQueue
+      zoomQueue = null
+      await applyZoom(step)
+    }
+  } finally {
+    zoomRunning = false
+    if (resetAfterZoom && !disposed) {
+      resetAfterZoom = false
+      resetView()
+    }
+  }
+}
+
+async function applyZoom(step: ZoomStep) {
+  if (disposed || resizing.value) return
+  const pad = pinPad.value
+  const scale = currentDeviceScale()
+  const oldWidth = window.innerWidth
+  const oldHeight = window.innerHeight
+  if (imageWidth.value <= 1 || oldWidth <= pad * 2 || oldHeight <= pad * 2) return
+
+  const current = pinZoomFromWindow(oldWidth, imageWidth.value, scale, pad)
+  const target = clampPinZoom(current * step.factor, minPinZoom(imageWidth.value, scale), PIN_MAX_ZOOM)
+  if (Math.abs(target - current) < 0.001) {
+    syncZoomReadout()
+    return
+  }
+
+  const size = pinWindowSizeForZoom(imageWidth.value, imageHeight.value, target, scale, pad)
+  const win = getCurrentWindow()
+  let outer
+  let windowScale = scale
+  try {
+    outer = await win.outerPosition()
+    if (disposed) return
+    windowScale = await win.scaleFactor()
+    if (disposed) return
+    // Size first: macOS anchors a resize at the bottom-left, so positioning
+    // afterwards keeps the top edge where the pointer expects it.
+    await win.setSize(new LogicalSize(size.width, size.height))
+    if (disposed) return
+    const position = anchoredPinPosition({
+      windowX: outer.x / windowScale,
+      windowY: outer.y / windowScale,
+      oldWindowWidth: oldWidth,
+      oldWindowHeight: oldHeight,
+      newWindowWidth: size.width,
+      newWindowHeight: size.height,
+      cursorX: step.cursorX,
+      cursorY: step.cursorY,
+      pad,
+    })
+    // macOS takes logical points here (the backend positions pins the same
+    // way). Windows keeps physical pixels so a mixed-DPI monitor change cannot
+    // re-scale the position between reading outerPosition and setting it.
+    if (isMac) {
+      await win.setPosition(new LogicalPosition(position.x, position.y))
+    } else {
+      await win.setPosition(
+        new PhysicalPosition(Math.round(position.x * windowScale), Math.round(position.y * windowScale)),
+      )
+    }
+  } catch (err) {
+    if (!disposed) console.error('Failed to zoom pin:', err)
+    return
+  }
+
+  if (disposed) return
+  await waitForLayout()
+  if (disposed) return
+  syncZoomReadout()
+  showFeedback(`${t('pin.zoom')} ${zoomPercent.value}%`)
+}
+
+function adjustOpacity(deltaY: number, deltaMode: number) {
+  const next = wheelOpacity(pinOpacity.value, deltaY, deltaMode)
+  if (next === pinOpacity.value) return
+  pinOpacity.value = next
+  showFeedback(`${t('pin.opacity')} ${opacityPercent.value}%`)
+}
+
+function onWheel(event: WheelEvent) {
+  if (resizing.value || dragStart) return
+  event.preventDefault()
+  // macOS trackpad pinch arrives as Ctrl+wheel; keep that on the zoom path and
+  // use Command for opacity there. Windows uses the conventional Ctrl+wheel.
+  const opacityModifier = isMac ? event.metaKey : event.ctrlKey
+  if (opacityModifier) {
+    adjustOpacity(event.deltaY, event.deltaMode)
+    return
+  }
+  queueZoom(wheelZoomFactor(event.deltaY, event.deltaMode), event.clientX, event.clientY)
+}
+
+function toggleLock() {
+  locked.value = !locked.value
+  showFeedback(locked.value ? t('pin.locked') : t('pin.unlocked'))
+}
+
+/** Back to 100% (or fit-to-screen when the capture is larger than the display). */
+function resetView() {
+  if (resizing.value) return
+  // Let an in-flight wheel zoom settle first; otherwise the reset factor is
+  // computed from a window size that is about to change.
+  if (zoomRunning) {
+    resetAfterZoom = true
+    return
+  }
+  const pad = pinPad.value
+  const scale = currentDeviceScale()
+  if (imageWidth.value <= 1 || window.innerWidth <= pad * 2 + 1) return
+  const fit = fitPinZoom(
+    imageWidth.value,
+    imageHeight.value,
+    scale,
+    pad,
+    window.screen.availWidth,
+    window.screen.availHeight,
+  )
+  const target = clampPinZoom(Math.min(1, fit), minPinZoom(imageWidth.value, scale), PIN_MAX_ZOOM)
+  const current = pinZoomFromWindow(window.innerWidth, imageWidth.value, scale, pad)
+  pinOpacity.value = 1
+  if (current > 0 && Math.abs(target - current) > 0.001) {
+    queueZoom(target / current, window.innerWidth / 2, window.innerHeight / 2)
+    return
+  }
+  syncZoomReadout()
+  showFeedback(t('pin.resetDone'))
+}
+
 async function copyImage() {
   try {
     await invoke('pin_copy')
@@ -199,15 +398,19 @@ async function closePin() {
 function onRootPointerDown(event: PointerEvent) {
   if (event.button !== 0 || resizing.value) return
   active.value = true
-  dragStart = { x: event.clientX, y: event.clientY }
   // Focus first so Esc / Ctrl+C work after a click without a separate activation.
   void getCurrentWindow()
     .setFocus()
     .catch(() => {})
+  // A locked pin still takes focus (for shortcuts) but never starts a drag.
+  // A drag must also wait for an in-flight wheel zoom; otherwise the OS move
+  // and our setPosition can race and the pin jumps.
+  if (locked.value || zoomRunning) return
+  dragStart = { x: event.clientX, y: event.clientY }
 }
 
 function onRootPointerMove(event: PointerEvent) {
-  if (!dragStart || resizing.value) return
+  if (!dragStart || resizing.value || locked.value) return
   if ((event.buttons & 1) === 0) {
     dragStart = null
     return
@@ -234,6 +437,8 @@ function onResizePointerDown(event: PointerEvent) {
   if (event.button !== 0) return
   event.preventDefault()
   event.stopPropagation()
+  // The wheel zoom owns the window size until its IPC round trips finish.
+  if (zoomRunning) return
   active.value = true
   void getCurrentWindow()
     .setFocus()
@@ -286,6 +491,7 @@ function onResizePointerUp(event: PointerEvent) {
   } catch {
     /* already released */
   }
+  requestAnimationFrame(syncZoomReadout)
 }
 
 async function onKeyDown(event: KeyboardEvent) {
@@ -300,6 +506,20 @@ async function onKeyDown(event: KeyboardEvent) {
   } else if (mod && event.key.toLowerCase() === 's') {
     event.preventDefault()
     void saveImage()
+  } else if (mod && event.key === '0') {
+    event.preventDefault()
+    if (event.repeat) return
+    resetView()
+  } else if (!mod && event.key.toLowerCase() === 'l') {
+    event.preventDefault()
+    if (event.repeat) return
+    toggleLock()
+  } else if (!mod && (event.key === '+' || event.key === '=')) {
+    event.preventDefault()
+    queueZoom(wheelZoomFactor(-100), window.innerWidth / 2, window.innerHeight / 2)
+  } else if (!mod && (event.key === '-' || event.key === '_')) {
+    event.preventDefault()
+    queueZoom(wheelZoomFactor(100), window.innerWidth / 2, window.innerHeight / 2)
   }
 }
 
@@ -352,6 +572,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  disposed = true
   setPinHover(false)
   window.removeEventListener('pointermove', onResizePointerMove)
   window.removeEventListener('pointerup', onResizePointerUp)
@@ -364,6 +585,7 @@ onUnmounted(() => {
   if (feedbackTimer) clearTimeout(feedbackTimer)
   if (showTimer) clearTimeout(showTimer)
   if (resizeFrame) cancelAnimationFrame(resizeFrame)
+  zoomQueue = null
 })
 </script>
 
@@ -372,12 +594,17 @@ onUnmounted(() => {
     class="pin-root"
     @pointerenter="setPinHover(true)"
     @pointerleave="setPinHover(false)"
-    :style="{ '--pin-background': pinBackground, '--pin-pad': `${pinPad}px` }"
+    :style="{
+      '--pin-background': pinBackground,
+      '--pin-pad': `${pinPad}px`,
+      '--pin-opacity': String(pinOpacity),
+    }"
     @pointerdown="onRootPointerDown"
     @pointermove="onRootPointerMove"
     @pointerup="onRootPointerUp"
     @pointercancel="onRootPointerUp"
     @dblclick="onRootDoubleClick"
+    @wheel.prevent="onWheel"
   >
     <div class="pin-surface" :class="{ 'pin-surface--active': active }">
       <img
@@ -392,38 +619,74 @@ onUnmounted(() => {
         @error="onImageError"
       />
       <div v-else class="pin-loading">{{ error || t('pin.loading') }}</div>
-
-      <div class="pin-actions" @pointerdown.stop @dblclick.stop>
-        <button type="button" class="pin-action" :title="`${t('pin.copy')} (${modLabel}+C)`" @click="copyImage">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <rect x="8" y="8" width="12" height="12" rx="2" />
-            <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" />
-          </svg>
-        </button>
-        <button type="button" class="pin-action" :title="`${t('pin.save')} (${modLabel}+S)`" @click="saveImage">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M12 3v11m0 0 4-4m-4 4-4-4M5 16v3h14v-3" />
-          </svg>
-        </button>
-        <button type="button" class="pin-action" :title="`${t('pin.close')} (Esc)`" @click="closePin">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="m6 6 12 12M18 6 6 18" />
-          </svg>
-        </button>
-      </div>
-
-      <div class="pin-feedback" :class="{ 'pin-feedback--visible': feedback }">
-        {{ feedback }}
-      </div>
-
-      <div
-        class="pin-resize"
-        :title="t('pin.resize')"
-        @pointerdown="onResizePointerDown"
-        @pointerup="onResizePointerUp"
-        @dblclick.stop
-      />
     </div>
+
+    <div v-if="showState" class="pin-state" @pointerdown.stop @dblclick.stop>
+      <svg v-if="locked" viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="5" y="11" width="14" height="10" rx="2" />
+        <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+      </svg>
+      <span>{{ zoomPercent }}%</span>
+      <span v-if="pinOpacity < 0.995">· {{ opacityPercent }}%</span>
+    </div>
+
+    <div class="pin-actions" @pointerdown.stop @dblclick.stop>
+      <button type="button" class="pin-action" :title="`${t('pin.copy')} (${modLabel}+C)`" @click="copyImage">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="8" y="8" width="12" height="12" rx="2" />
+          <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" />
+        </svg>
+      </button>
+      <button type="button" class="pin-action" :title="`${t('pin.save')} (${modLabel}+S)`" @click="saveImage">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 3v11m0 0 4-4m-4 4-4-4M5 16v3h14v-3" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        class="pin-action pin-action--lock"
+        :class="{ 'pin-action--active': locked }"
+        :title="`${locked ? t('pin.unlock') : t('pin.lock')} (L)`"
+        @click="toggleLock"
+      >
+        <svg v-if="locked" viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="5" y="11" width="14" height="10" rx="2" />
+          <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+        </svg>
+        <svg v-else viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="5" y="11" width="14" height="10" rx="2" />
+          <path d="M8 11V7a4 4 0 0 1 7.5-1.8" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        class="pin-action pin-action--reset"
+        :title="`${t('pin.reset')} (${modLabel}+0)`"
+        @click="resetView"
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M3 12a9 9 0 1 0 2.64-6.36" />
+          <path d="M3 4v6h6" />
+        </svg>
+      </button>
+      <button type="button" class="pin-action" :title="`${t('pin.close')} (Esc)`" @click="closePin">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="m6 6 12 12M18 6 6 18" />
+        </svg>
+      </button>
+    </div>
+
+    <div class="pin-feedback" :class="{ 'pin-feedback--visible': feedback }">
+      {{ feedback }}
+    </div>
+
+    <div
+      class="pin-resize"
+      :title="t('pin.resize')"
+      @pointerdown="onResizePointerDown"
+      @pointerup="onResizePointerUp"
+      @dblclick.stop
+    />
   </div>
 </template>
 
@@ -445,7 +708,10 @@ onUnmounted(() => {
   overflow: hidden;
   background: var(--pin-background, #111);
   box-shadow: 0 0 5px 1px rgba(10, 132, 255, 0.45);
-  transition: box-shadow 150ms ease;
+  opacity: var(--pin-opacity, 1);
+  transition:
+    box-shadow 150ms ease,
+    opacity 80ms linear;
 }
 
 .pin-root:hover .pin-surface:not(.pin-surface--active) {
@@ -481,8 +747,8 @@ onUnmounted(() => {
 
 .pin-actions {
   position: absolute;
-  top: 6px;
-  right: 6px;
+  top: calc(var(--pin-pad, 12px) + 6px);
+  right: calc(var(--pin-pad, 12px) + 6px);
   z-index: 2;
   display: flex;
   align-items: center;
@@ -524,6 +790,11 @@ onUnmounted(() => {
   color: #ffffff;
 }
 
+.pin-action--active {
+  background: rgba(10, 132, 255, 0.28);
+  color: #ffffff;
+}
+
 .pin-action svg {
   width: 14px;
   height: 14px;
@@ -534,10 +805,44 @@ onUnmounted(() => {
   stroke-linejoin: round;
 }
 
+.pin-state {
+  position: absolute;
+  top: calc(var(--pin-pad, 12px) + 6px);
+  left: calc(var(--pin-pad, 12px) + 6px);
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: rgba(28, 28, 30, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+.pin-root:hover .pin-state {
+  opacity: 1;
+}
+
+.pin-state svg {
+  width: 11px;
+  height: 11px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .pin-resize {
   position: absolute;
-  right: 0;
-  bottom: 0;
+  right: var(--pin-pad, 12px);
+  bottom: var(--pin-pad, 12px);
   z-index: 2;
   width: 14px;
   height: 14px;
@@ -554,7 +859,7 @@ onUnmounted(() => {
 .pin-feedback {
   position: absolute;
   left: 50%;
-  bottom: 10px;
+  bottom: calc(var(--pin-pad, 12px) + 10px);
   z-index: 2;
   transform: translateX(-50%) translateY(4px);
   padding: 5px 12px;
@@ -572,5 +877,25 @@ onUnmounted(() => {
 .pin-feedback--visible {
   opacity: 1;
   transform: translateX(-50%) translateY(0);
+}
+
+/* The toolbar only appears on hover; on a narrow pin the state chip and the
+   optional actions cannot coexist, so drop them before they get clipped. */
+@media (max-width: 280px) {
+  .pin-state {
+    display: none;
+  }
+}
+
+@media (max-width: 181px) {
+  .pin-action--reset {
+    display: none;
+  }
+}
+
+@media (max-width: 153px) {
+  .pin-action--lock {
+    display: none;
+  }
 }
 </style>

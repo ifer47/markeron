@@ -565,6 +565,9 @@ pub fn create_pin(app: &AppHandle, request: PinRequest) -> Result<String, String
     .focused(false)
     .transparent(true)
     .visible(false)
+    // Pin zoom is handled by the webview wheel handler, not Chromium page zoom
+    // (Ctrl+wheel would otherwise zoom the whole pin UI).
+    .zoom_hotkeys_enabled(false)
     .build()
     {
         Ok(window) => window,
@@ -642,6 +645,9 @@ pub fn prewarm_capture_pin(app: &AppHandle) {
     .inner_size(240.0, 160.0)
     .transparent(true)
     .visible(false)
+    // Pin zoom is handled by the webview wheel handler, not Chromium page zoom
+    // (Ctrl+wheel would otherwise zoom the whole pin UI).
+    .zoom_hotkeys_enabled(false)
     .build();
 
     let window = match window {
@@ -829,6 +835,9 @@ pub fn present_staged_pin(app: &AppHandle, staged: StagedPin) -> Result<String, 
     .focused(false)
     .transparent(true)
     .visible(false)
+    // Pin zoom is handled by the webview wheel handler, not Chromium page zoom
+    // (Ctrl+wheel would otherwise zoom the whole pin UI).
+    .zoom_hotkeys_enabled(false)
     .build()
     {
         Ok(window) => window,

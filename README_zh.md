@@ -57,6 +57,7 @@ winget install --id 9N6623X973JV --source msstore
 - **轻量高效** — 安装包仅 ~1.5 MB（Rust + Canvas），内存占用极低；托盘静默运行（无多余服务、无遥测）
 - **随处标注** — 在任何应用上方绘制，覆盖全屏包括任务栏
 - **截图与贴图** — 按 <kbd>Alt</kbd> + <kbd>S</kbd> 冻结屏幕并框选区域，可复制或把截图贴在桌面上；按 <kbd>Alt</kbd> + <kbd>D</kbd> 把剪贴板里的图片贴到桌面
+- **可交互贴图** — 在贴图上滚动滚轮以鼠标位置为中心缩放，<kbd>Ctrl</kbd>/<kbd>⌘</kbd> + 滚轮调透明度，<kbd>L</kbd> 锁定位置，<kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>0</kbd> 重置视图
 - **11 种工具** — 选择、画笔、荧光笔、激光笔、箭头、矩形、椭圆、直线、橡皮擦、文字、序号
 - **线型切换** — 按 <kbd>D</kbd> 循环实线 → 虚线 → 点线（<kbd>Shift</kbd>+<kbd>D</kbd> 反向），适用于画笔、直线、箭头、矩形、椭圆
 - **长按拉直** — 钢笔/荧光笔绘制时停住约 0.5 秒锁定为直线，可继续拖动预览（只对接近直线的笔迹生效，轻微弧线会被拉直，波浪、闭环和折角保留手绘形状）；按住 <kbd>Alt</kbd> 可立即画精确直线
@@ -93,6 +94,17 @@ winget install --id 9N6623X973JV --source msstore
 | 切换穿透模式 | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>X</kbd> | <kbd>Command</kbd> + <kbd>Shift</kbd> + <kbd>X</kbd> |
 | 截图（框选区域） | <kbd>Alt</kbd> + <kbd>S</kbd> | <kbd>Option</kbd> + <kbd>S</kbd> |
 | 贴图（剪贴板图片） | <kbd>Alt</kbd> + <kbd>D</kbd> | <kbd>Option</kbd> + <kbd>D</kbd> |
+
+### 贴图窗口
+
+| 功能 | Windows | macOS |
+| :--- | :--- | :--- |
+| 以鼠标位置为中心缩放 | 滚轮 | 滚轮 |
+| 透明度（10%–100%） | <kbd>Ctrl</kbd> + 滚轮 | <kbd>Command</kbd> + 滚轮 |
+| 锁定 / 解锁位置 | <kbd>L</kbd> | <kbd>L</kbd> |
+| 重置缩放与透明度 | <kbd>Ctrl</kbd> + <kbd>0</kbd> | <kbd>Command</kbd> + <kbd>0</kbd> |
+| 复制 / 保存图片 | <kbd>Ctrl</kbd> + <kbd>C</kbd> / <kbd>S</kbd> | <kbd>Command</kbd> + <kbd>C</kbd> / <kbd>S</kbd> |
+| 关闭 | <kbd>Esc</kbd> 或双击 | <kbd>Esc</kbd> 或双击 |
 
 ### 工具切换
 

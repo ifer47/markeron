@@ -12,20 +12,26 @@ description: >-
 **Always use the release script — never manually bump version, commit, or tag.**
 
 ```bash
-# 1. Pre-flight (optional, also runs inside release)
+# 1. Match CI's toolchain (a new stable clippy lint can fail CI)
+rustup update stable
+
+# 2. Pre-flight (also runs inside release; includes cargo clippy)
 npm run release:check
 
-# 2. Dry run
+# 3. Rust tests CI enforces but release:check skips
+cargo test --manifest-path src-tauri/Cargo.toml
+
+# 4. Dry run
 npm run release patch --dry-run
 
-# 3. Publish (patch | minor | major)
+# 5. Publish (patch | minor | major)
 npm run release patch
 ```
 
 The script automatically:
 
 1. Asserts clean git tree + `master` branch
-2. Runs the same checks as CI (`build:fe`, test, lint, format, `cargo fmt --check`)
+2. Runs the same checks as CI (`build:fe`, test, lint, format, `cargo fmt --check`, `cargo clippy -- -D warnings`)
 3. Bumps `package.json`, `package-lock.json`, `Cargo.toml`, `Cargo.lock`
 4. Commits `chore(release): vX.Y.Z`
 5. Tags `vX.Y.Z` and pushes branch + tag

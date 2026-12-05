@@ -77,7 +77,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 cargo build --manifest-path src-tauri/Cargo.toml
 ```
 
-`npm run release:check` also asserts a clean tree and `master`, then runs engines, build:fe, test, lint, format, and `cargo fmt`. It does **not** run clippy, `cargo test`, or `cargo build`.
+`npm run release:check` also asserts a clean tree and `master`, then runs engines, build:fe, test, lint, format, `cargo fmt`, and `cargo clippy -- -D warnings`. It does **not** run `cargo test` or `cargo build`, so run those before tagging. CI tracks the latest `stable` Rust and denies every clippy warning, so run `rustup update stable` first: a new stable lint can fail CI without any code change (v2.40.1: `chunks_exact_to_as_chunks`).
 
 ## Completion rules
 

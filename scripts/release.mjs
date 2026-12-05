@@ -82,6 +82,18 @@ function runChecks() {
     console.error('\n✖ cargo fmt --check failed. Run: cd src-tauri && cargo fmt')
     process.exit(1)
   }
+
+  header('Rust lints')
+  const clippy = spawnSync('cargo', ['clippy', '--', '-D', 'warnings'], {
+    cwd: 'src-tauri',
+    stdio: 'inherit',
+  })
+  if (clippy.status !== 0) {
+    console.error(
+      '\n✖ cargo clippy failed. Fix the warnings above, or update the toolchain if a new stable lint appeared.',
+    )
+    process.exit(1)
+  }
 }
 
 function previewNotes(tag) {

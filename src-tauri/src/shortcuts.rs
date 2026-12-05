@@ -62,6 +62,18 @@ mod tests {
     }
 }
 
+/// Release every OS-global hotkey.
+///
+/// Called on quit before the event loop starts tearing down. Without this, a
+/// stalled exit (for example a modal dialog that blocks the main thread) leaves
+/// the process alive with Alt+S / Ctrl+Shift+D still firing while the tray icon
+/// is already gone.
+pub fn unregister_all(app: &AppHandle) {
+    if let Err(e) = app.global_shortcut().unregister_all() {
+        warn!("Failed to unregister shortcuts: {}", e);
+    }
+}
+
 pub fn register_shortcuts(app: &AppHandle) {
     let state = app.state::<AppState>();
     let config = lock_or_recover(&state.config).clone();
@@ -206,11 +218,13 @@ pub fn register_shortcuts(app: &AppHandle) {
                             }
                             warn!("Pin from clipboard failed: {}", err);
                             let s = crate::i18n::strings();
-                            let _ = app_handle
+                            // Never block the main thread here: this handler runs on
+                            // the thread that owns the event loop and the tray menu.
+                            app_handle
                                 .dialog()
                                 .message(&err)
                                 .title(s.pin_failed)
-                                .blocking_show();
+                                .show(|_| {});
                         }
                     }
                 })

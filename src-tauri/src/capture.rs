@@ -380,11 +380,12 @@ fn start_capture_with_settle(app: &AppHandle, settle_ms: u64) -> Result<(), Stri
     if let Err(err) = &result {
         tracing::warn!("screenshot failed: {err}");
         let s = crate::i18n::strings();
-        let _ = app
-            .dialog()
+        // Non-blocking: this runs on the main thread (global shortcut handler), and
+        // a modal loop there would freeze the tray and delay app.exit on quit.
+        app.dialog()
             .message(err)
             .title(s.capture_failed)
-            .blocking_show();
+            .show(|_| {});
     }
     result
 }

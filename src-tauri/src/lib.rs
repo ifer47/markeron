@@ -26,6 +26,7 @@ mod video_compat;
 mod win32;
 
 use std::sync::Mutex;
+use std::time::Duration;
 use tauri::{
     menu::{MenuBuilder, MenuItemBuilder},
     tray::{TrayIconBuilder, TrayIconEvent},
@@ -160,10 +161,50 @@ fn remove_main_tray(app: &AppHandle) {
     }
 }
 
-fn shutdown_from_console(app: &AppHandle) {
+/// Quit from the tray or the dev console.
+///
+/// Global hotkeys are released *before* the event loop exits. If teardown stalls
+/// (a modal dialog, a hung webview, a slow WebView2 shutdown), the process used
+/// to stay alive with the tray icon hidden while Alt+S and friends still fired.
+/// A watchdog now guarantees the process really goes away; the normal exit path
+/// returns from the event loop long before it fires.
+fn quit_app(app: &AppHandle, reason: &str, grace: Duration) {
+    // Arm the watchdog first: the cleanup below touches the main thread and must
+    // never be able to keep a quit request alive forever.
+    let watchdog = std::thread::Builder::new()
+        .name("markeron-quit-watchdog".into())
+        .spawn(move || {
+            std::thread::sleep(grace);
+            // Only reached when the graceful exit wedged. Never leave an invisible
+            // MarkerOn holding global hotkeys.
+            warn!(
+                "Quit did not finish within {}ms; forcing process exit",
+                grace.as_millis()
+            );
+            std::process::exit(0);
+        });
+    if watchdog.is_err() {
+        warn!("Failed to arm quit watchdog; relying on the graceful exit");
+    }
+
+    let state = app.state::<AppState>();
+    log_backend_event(
+        &state,
+        "session",
+        "quit requested",
+        Some(serde_json::json!({ "reason": reason })),
+        "info",
+    );
+    // Do this synchronously while the event loop still runs. It is cheap and
+    // keeps the OS hotkeys from outliving the UI.
+    shortcuts::unregister_all(app);
     crate::monitor::release_drawing_cursor_clip();
     remove_main_tray(app);
     app.exit(0);
+}
+
+fn shutdown_from_console(app: &AppHandle) {
+    quit_app(app, "console", Duration::from_millis(750));
 }
 
 fn open_settings(app: &AppHandle) {
@@ -384,7 +425,7 @@ pub fn run() {
                     "settings" => open_settings(app),
                     "help" => open_settings_tab(app, Some("help")),
                     "about" => open_settings_tab(app, Some("about")),
-                    "quit" => app.exit(0),
+                    "quit" => quit_app(app, "tray", Duration::from_millis(1500)),
                     _ => {}
                 });
                 let handle_click = handle.clone();
@@ -433,13 +474,10 @@ pub fn run() {
 
             let ctrlc_handle = handle.clone();
             ctrlc::set_handler(move || {
-                shutdown_from_console(&ctrlc_handle);
                 // Git Bash / tauri may tear down the console before the event
-                // loop drains; force-exit so we never leave a tray orphan.
-                std::thread::spawn(|| {
-                    std::thread::sleep(std::time::Duration::from_millis(750));
-                    std::process::exit(0);
-                });
+                // loop drains; quit_app's watchdog forces the exit so we never
+                // leave a tray orphan.
+                shutdown_from_console(&ctrlc_handle);
             })
             .ok();
 
@@ -448,10 +486,6 @@ pub fn run() {
                 let host_handle = handle.clone();
                 win32::watch_cargo_host_then(move || {
                     shutdown_from_console(&host_handle);
-                    std::thread::spawn(|| {
-                        std::thread::sleep(std::time::Duration::from_millis(750));
-                        std::process::exit(0);
-                    });
                 });
             }
 
@@ -522,11 +556,18 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("error while building MarkerOn")
-        .run(|app_handle, event| {
-            if matches!(event, RunEvent::ExitRequested { .. } | RunEvent::Exit) {
+        .run(|app_handle, event| match event {
+            RunEvent::ExitRequested { .. } => {
+                // Keep the tray icon until the process is actually leaving: hiding
+                // it here made a stalled exit look like a successful quit.
+                crate::monitor::release_drawing_cursor_clip();
+            }
+            RunEvent::Exit => {
+                shortcuts::unregister_all(app_handle);
                 remove_main_tray(app_handle);
                 crate::monitor::release_drawing_cursor_clip();
             }
+            _ => {}
         });
 }
 

@@ -7,7 +7,7 @@ use base64::Engine;
 use image::RgbaImage;
 use tauri::{AppHandle, Manager};
 
-/// Put an encoded PNG on the clipboard as an image (plus a temp file on Windows).
+/// Put an encoded PNG on the clipboard as an image (plus a temp PNG file on Windows).
 pub fn copy_png_bytes(bytes: &[u8]) -> Result<(), String> {
     let image = image::load_from_memory(bytes)
         .map_err(|e| format!("Failed to decode image for clipboard: {}", e))?
@@ -15,7 +15,7 @@ pub fn copy_png_bytes(bytes: &[u8]) -> Result<(), String> {
 
     #[cfg(windows)]
     {
-        win::set_clipboard_rgba_with_file(&image)
+        win::set_clipboard_rgba_with_file(&image, bytes.to_vec())
     }
 
     #[cfg(not(windows))]
@@ -224,7 +224,7 @@ fn copy_screen_inner() -> Result<(), String> {
 
         std::ptr::copy_nonoverlapping(&bmi.header as *const _ as *const u8, ptr, header_size);
 
-        // Keep a copy for async BMP+HDROP; CF_DIB goes on the clipboard immediately.
+        // Keep a copy for the async PNG+HDROP; CF_DIB goes on the clipboard immediately.
         let dib_bytes = std::slice::from_raw_parts(ptr, total).to_vec();
         GlobalUnlock(hmem);
 
@@ -233,7 +233,7 @@ fn copy_screen_inner() -> Result<(), String> {
         DeleteDC(hdc_mem);
         ReleaseDC(0, hdc_screen);
 
-        win::publish_dib_then_async_file(hmem, dib_bytes)?;
+        win::publish_dib_then_async_file(hmem, win::ClipboardFileSource::Dib(dib_bytes))?;
     }
     Ok(())
 }
@@ -301,7 +301,6 @@ mod win {
     const GMEM_ZEROINIT: u32 = 0x0040;
     const GHND: u32 = GMEM_MOVEABLE | GMEM_ZEROINIT;
     const DROPEFFECT_COPY: u32 = 1;
-    const BMP_FILE_HEADER_SIZE: usize = 14;
 
     /// Bumps when a new copy starts so older async HDROP jobs bail out.
     static CLIPBOARD_FILE_GEN: AtomicU64 = AtomicU64::new(0);
@@ -344,20 +343,35 @@ mod win {
         fn Sleep(ms: u32);
     }
 
-    pub(super) fn set_clipboard_rgba_with_file(image: &RgbaImage) -> Result<(), String> {
-        let (dib, dib_bytes) = alloc_dib_from_rgba(image)?;
-        publish_dib_then_async_file(dib, dib_bytes)
+    /// Pixel source for the temp file that backs CF_HDROP.
+    pub(super) enum ClipboardFileSource {
+        /// Already-encoded PNG bytes (region capture, pin, whiteboard).
+        Png(Vec<u8>),
+        /// Raw packed DIB (BITMAPINFOHEADER + 32bpp pixels) from a screen grab.
+        Dib(Vec<u8>),
+    }
+
+    pub(super) fn set_clipboard_rgba_with_file(
+        image: &RgbaImage,
+        png: Vec<u8>,
+    ) -> Result<(), String> {
+        let dib = alloc_dib_from_rgba(image)?;
+        publish_dib_then_async_file(dib, ClipboardFileSource::Png(png))
     }
 
     fn is_current_clipboard_gen(gen: u64) -> bool {
         CLIPBOARD_FILE_GEN.load(Ordering::SeqCst) == gen
     }
 
-    /// Put CF_DIB on the clipboard immediately, then write a temp BMP and attach
+    /// Put CF_DIB on the clipboard immediately, then write a temp PNG and attach
     /// CF_HDROP on a background thread so Ctrl+C stays responsive.
+    ///
+    /// The file must be a PNG, not a BMP: Chromium/Electron paste targets (chat
+    /// boxes, web apps) prefer CF_HDROP files over CF_DIB when both exist, and
+    /// most of them reject `image/bmp`, so a BMP file made the whole paste fail.
     pub(super) fn publish_dib_then_async_file(
         dib: isize,
-        dib_bytes: Vec<u8>,
+        source: ClipboardFileSource,
     ) -> Result<(), String> {
         // Invalidate older workers before emptying the clipboard.
         let gen = CLIPBOARD_FILE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
@@ -369,7 +383,20 @@ mod win {
                 if !is_current_clipboard_gen(gen) {
                     return;
                 }
-                let Ok(path) = write_temp_bmp_from_dib(&dib_bytes, gen) else {
+                let png = match source {
+                    ClipboardFileSource::Png(bytes) => bytes,
+                    ClipboardFileSource::Dib(dib_bytes) => match png_from_dib(&dib_bytes) {
+                        Ok(bytes) => bytes,
+                        Err(err) => {
+                            tracing::debug!("clipboard PNG encode skipped: {err}");
+                            return;
+                        }
+                    },
+                };
+                if !is_current_clipboard_gen(gen) {
+                    return;
+                }
+                let Ok(path) = write_temp_png(&png, gen) else {
                     return;
                 };
                 if !is_current_clipboard_gen(gen) {
@@ -462,7 +489,7 @@ mod win {
     }
 
     fn prune_stale_clipboard_images(dir: &Path, keep_gen: u64) {
-        let keep_name = format!("MarkerOn_clip_{keep_gen}.bmp");
+        let keep_name = format!("MarkerOn_clip_{keep_gen}.png");
         if let Ok(entries) = std::fs::read_dir(dir) {
             for entry in entries.flatten() {
                 let path = entry.path();
@@ -481,34 +508,72 @@ mod win {
         }
     }
 
-    fn write_temp_bmp_from_dib(dib: &[u8], gen: u64) -> Result<PathBuf, String> {
-        if dib.len() < std::mem::size_of::<BITMAPINFOHEADER>() {
-            return Err("DIB buffer too small for BMP".into());
-        }
-        let bi_size = u32::from_le_bytes([dib[0], dib[1], dib[2], dib[3]]) as usize;
-        if bi_size < std::mem::size_of::<BITMAPINFOHEADER>() || bi_size > dib.len() {
-            return Err("Invalid BITMAPINFOHEADER size".into());
-        }
-
+    fn write_temp_png(png: &[u8], gen: u64) -> Result<PathBuf, String> {
         let dir = ensure_temp_dir()?;
-        let path = dir.join(format!("MarkerOn_clip_{gen}.bmp"));
+        let path = dir.join(format!("MarkerOn_clip_{gen}.png"));
         prune_stale_clipboard_images(&dir, gen);
-
-        let file_size = (BMP_FILE_HEADER_SIZE + dib.len()) as u32;
-        let off_bits = (BMP_FILE_HEADER_SIZE + bi_size) as u32;
-        let mut out = Vec::with_capacity(BMP_FILE_HEADER_SIZE + dib.len());
-        out.extend_from_slice(&0x4D42u16.to_le_bytes()); // "BM"
-        out.extend_from_slice(&file_size.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&off_bits.to_le_bytes());
-        out.extend_from_slice(dib);
-
-        std::fs::write(&path, out).map_err(|e| format!("Failed to write clipboard BMP: {}", e))?;
+        std::fs::write(&path, png).map_err(|e| format!("Failed to write clipboard PNG: {}", e))?;
         Ok(path)
     }
 
-    fn alloc_dib_from_rgba(image: &RgbaImage) -> Result<(isize, Vec<u8>), String> {
+    /// Encode an uncompressed 32bpp packed DIB as an opaque PNG.
+    ///
+    /// Screen DIBs from GetDIBits carry an undefined (usually zero) alpha byte,
+    /// so alpha is forced to 255 to avoid a fully transparent file.
+    fn png_from_dib(dib: &[u8]) -> Result<Vec<u8>, String> {
+        let header_size = std::mem::size_of::<BITMAPINFOHEADER>();
+        if dib.len() < header_size {
+            return Err("DIB buffer too small".into());
+        }
+        let read_u32 = |o: usize| u32::from_le_bytes([dib[o], dib[o + 1], dib[o + 2], dib[o + 3]]);
+        let bi_size = read_u32(0) as usize;
+        let width = read_u32(4) as i32;
+        let height = read_u32(8) as i32;
+        let bit_count = u16::from_le_bytes([dib[14], dib[15]]);
+        let compression = read_u32(16);
+        if bi_size < header_size || bi_size > dib.len() {
+            return Err("Invalid BITMAPINFOHEADER size".into());
+        }
+        if bit_count != 32 || compression != 0 {
+            return Err(format!(
+                "Unsupported DIB format: {bit_count}bpp, compression {compression}"
+            ));
+        }
+        if width <= 0 || height == 0 {
+            return Err("Invalid DIB size".into());
+        }
+
+        let w = width as usize;
+        let h = height.unsigned_abs() as usize;
+        let pixels = &dib[bi_size..];
+        if pixels.len() < w * h * 4 {
+            return Err("DIB pixel data truncated".into());
+        }
+        // Positive height means bottom-up rows.
+        let bottom_up = height > 0;
+        let mut rgba = vec![0u8; w * h * 4];
+        for y in 0..h {
+            let src_y = if bottom_up { h - 1 - y } else { y };
+            let src_row = &pixels[src_y * w * 4..(src_y + 1) * w * 4];
+            let dst_row = &mut rgba[y * w * 4..(y + 1) * w * 4];
+            for (dst, src) in dst_row
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(src_row.as_chunks::<4>().0)
+            {
+                dst[0] = src[2];
+                dst[1] = src[1];
+                dst[2] = src[0];
+                dst[3] = 255;
+            }
+        }
+        let image = RgbaImage::from_raw(w as u32, h as u32, rgba)
+            .ok_or_else(|| "Failed to build image from DIB".to_string())?;
+        crate::capture::encode_png(&image)
+    }
+
+    fn alloc_dib_from_rgba(image: &RgbaImage) -> Result<isize, String> {
         let width = image.width() as i32;
         let height = image.height() as i32;
         if width <= 0 || height <= 0 {
@@ -569,7 +634,7 @@ mod win {
             }
             std::ptr::copy_nonoverlapping(dib_bytes.as_ptr(), ptr, total);
             GlobalUnlock(hmem);
-            Ok((hmem, dib_bytes))
+            Ok(hmem)
         }
     }
 
@@ -653,7 +718,7 @@ mod win {
 
         #[test]
         fn hdrop_payload_contains_wide_path_and_double_null() {
-            let path = PathBuf::from(r"C:\Temp\MarkerOn\demo.bmp");
+            let path = PathBuf::from(r"C:\Temp\MarkerOn\demo.png");
             let hmem = alloc_hdrop(&path).expect("alloc_hdrop");
             unsafe {
                 let ptr = GlobalLock(hmem);
@@ -675,7 +740,7 @@ mod win {
                     i += 1;
                 }
                 let text = String::from_utf16_lossy(&decoded);
-                assert!(text.eq_ignore_ascii_case(r"C:\Temp\MarkerOn\demo.bmp"));
+                assert!(text.eq_ignore_ascii_case(r"C:\Temp\MarkerOn\demo.png"));
                 assert_eq!(*wide_ptr.add(i + 1), 0);
 
                 GlobalUnlock(hmem);
@@ -683,25 +748,82 @@ mod win {
             }
         }
 
-        #[test]
-        fn write_temp_bmp_from_dib_roundtrips_header() {
-            let mut dib = vec![0u8; 40 + 16];
+        fn dib_2x2(height: i32, pixels: [[u8; 4]; 4]) -> Vec<u8> {
+            let mut dib = vec![0u8; 40];
             dib[0..4].copy_from_slice(&40u32.to_le_bytes()); // biSize
             dib[4..8].copy_from_slice(&2i32.to_le_bytes()); // width
-            dib[8..12].copy_from_slice(&2i32.to_le_bytes()); // height
+            dib[8..12].copy_from_slice(&height.to_le_bytes()); // height
             dib[12..14].copy_from_slice(&1u16.to_le_bytes()); // planes
             dib[14..16].copy_from_slice(&32u16.to_le_bytes()); // bit count
+            for px in pixels {
+                dib.extend_from_slice(&px);
+            }
+            dib
+        }
 
-            let path = write_temp_bmp_from_dib(&dib, 42).expect("bmp");
-            assert!(path.exists());
+        #[test]
+        fn png_from_bottom_up_dib_flips_rows_and_forces_opaque_rgba() {
+            // BGRA rows stored bottom-up: first stored row is the image's bottom row.
+            let dib = dib_2x2(
+                2,
+                [
+                    [0, 0, 255, 0],
+                    [0, 255, 0, 0],
+                    [255, 0, 0, 0],
+                    [10, 20, 30, 0],
+                ],
+            );
+            let png = png_from_dib(&dib).expect("png");
+            assert_eq!(&png[0..8], b"\x89PNG\r\n\x1a\n");
+
+            let decoded = image::load_from_memory(&png).expect("decode").to_rgba8();
+            assert_eq!(decoded.dimensions(), (2, 2));
+            assert_eq!(decoded.get_pixel(0, 0).0, [0, 0, 255, 255]);
+            assert_eq!(decoded.get_pixel(1, 0).0, [30, 20, 10, 255]);
+            assert_eq!(decoded.get_pixel(0, 1).0, [255, 0, 0, 255]);
+            assert_eq!(decoded.get_pixel(1, 1).0, [0, 255, 0, 255]);
+        }
+
+        #[test]
+        fn png_from_top_down_dib_keeps_row_order() {
+            let dib = dib_2x2(
+                -2,
+                [
+                    [0, 0, 255, 0],
+                    [0, 255, 0, 0],
+                    [255, 0, 0, 0],
+                    [10, 20, 30, 0],
+                ],
+            );
+            let decoded = image::load_from_memory(&png_from_dib(&dib).expect("png"))
+                .expect("decode")
+                .to_rgba8();
+            assert_eq!(decoded.get_pixel(0, 0).0, [255, 0, 0, 255]);
+            assert_eq!(decoded.get_pixel(1, 1).0, [30, 20, 10, 255]);
+        }
+
+        #[test]
+        fn png_from_dib_rejects_truncated_or_unsupported_input() {
+            assert!(png_from_dib(&[0u8; 8]).is_err());
+
+            let mut truncated = dib_2x2(2, [[0; 4]; 4]);
+            truncated.truncate(40 + 8);
+            assert!(png_from_dib(&truncated).is_err());
+
+            let mut bpp24 = dib_2x2(2, [[0; 4]; 4]);
+            bpp24[14..16].copy_from_slice(&24u16.to_le_bytes());
+            assert!(png_from_dib(&bpp24).is_err());
+        }
+
+        #[test]
+        fn write_temp_png_uses_png_name_and_bytes() {
+            let png = b"\x89PNG\r\n\x1a\nfake".to_vec();
+            let path = write_temp_png(&png, 42).expect("png");
             assert!(path
                 .file_name()
                 .and_then(|n| n.to_str())
-                .is_some_and(|n| n == "MarkerOn_clip_42.bmp"));
-            let bytes = std::fs::read(&path).expect("read bmp");
-            assert_eq!(&bytes[0..2], b"BM");
-            assert_eq!(u32::from_le_bytes(bytes[10..14].try_into().unwrap()), 54);
-            assert_eq!(&bytes[14..], dib.as_slice());
+                .is_some_and(|n| n == "MarkerOn_clip_42.png"));
+            assert_eq!(std::fs::read(&path).expect("read png"), png);
             let _ = std::fs::remove_file(path);
         }
     }

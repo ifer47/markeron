@@ -17,8 +17,8 @@ const MIN_SELECTION_PX: u32 = 2;
 const SHORTCUT_SETTLE_MS: u64 = 32;
 const TRAY_SETTLE_MS: u64 = 120;
 /// Windows 10 before 2004 cannot exclude a window from BitBlt, so the overlay
-/// and pins are hidden instead. Give the compositor a frame (plus `DwmFlush`)
-/// to drop them before reading the desktop.
+/// is hidden instead. Give the compositor a frame (plus `DwmFlush`) to drop it
+/// before reading the desktop.
 const HIDE_SETTLE_MS: u64 = 48;
 /// FE PNG export + IPC can exceed a couple frames on large canvases. Wall-clock
 /// cost is overlapped with BitBlt (`desktop_join`), so this can stay generous
@@ -606,8 +606,8 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
     // instead of pin-from-clipboard during the startup gap.
     state.set_active(true);
 
-    // Keep existing pins visible above the freeze, but click-through so they
-    // do not steal selection (pins are already excluded from BitBlt/xcap).
+    // Keep existing pins visible above the freeze and temporarily capturable so
+    // Alt+S includes them, but click-through so they do not steal selection.
     crate::pin::suppress_pins_for_capture(app, generation);
 
     // Sample chrome state before hiding the toolbar / raising the overlay. The
@@ -681,8 +681,8 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
     // the freeze, and drawing ink is baked in via submit_capture_ink instead.
     // Pre-2004 Windows 10 downgrades the exclusion to a black box, and Windows 10
     // 2004-22H2 can still return the excluded area as black to BitBlt (#103), so
-    // there the overlay and pins are hidden for the read and the selection UI is
-    // revealed only after the desktop bitmap is in hand.
+    // there the overlay is hidden for the read and the selection UI is revealed
+    // only after the desktop bitmap is in hand. Pins stay visible and capturable.
     let defer_reveal = !exclude_overlay_from_capture(&overlay);
 
     let (full_width, full_height) = overlay_css_size(rect, window_scale);
@@ -730,11 +730,10 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
 
     if defer_reveal {
         // Windows 10 before 2004: the overlay cannot be excluded from BitBlt,
-        // so take it and the pins off screen. The capture thread reads the
-        // desktop and then brings the selection UI back.
+        // so take it off screen while pins stay visible and part of the freeze.
+        // The capture thread reads the desktop and then brings the selection UI back.
         let _ = overlay.set_ignore_cursor_events(true);
         let _ = overlay.hide();
-        crate::pin::hide_pins_for_capture(app);
     }
 
     let capture_image = image.clone();
@@ -754,9 +753,9 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
                 None
             };
 
-            // Hide fallback: the overlay and pins were hidden on the UI thread
-            // just before this thread started. Read the desktop first, then put
-            // the selection UI back while the ink export finishes.
+            // Hide fallback: the overlay was hidden on the UI thread just before
+            // this thread started. Read the desktop first, then put the selection
+            // UI back while the ink export finishes.
             let early_capture = if defer_reveal {
                 std::thread::sleep(Duration::from_millis(settle_ms.max(HIDE_SETTLE_MS)));
                 if !capture_session_still_live(&app_for_capture, capture_generation) {
@@ -878,9 +877,9 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
                 Ok(mut image) => {
                     if is_uniformly_black(&image) {
                         if defer_reveal {
-                            // The overlay and pins were hidden for this read, so a
-                            // black frame means the environment's GDI capture path
-                            // is failing (HDR / hardware overlay / remote session).
+                            // The overlay was hidden for this read, so a black
+                            // frame means the environment's GDI capture path is
+                            // failing (HDR / hardware overlay / remote session).
                             tracing::warn!(
                                 "capture gen={capture_generation} is uniformly black even with the overlay hidden"
                             );

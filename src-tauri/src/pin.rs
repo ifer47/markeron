@@ -299,8 +299,10 @@ fn show_capture_pin(app: &AppHandle, window: &WebviewWindow) -> Result<(), Strin
 /// Prepare existing pins for a capture selection session.
 ///
 /// Pins stay visible (and above the freeze overlay) so Alt+S does not make them
-/// vanish. They become click-through for the session so selection still works.
-/// Warm prewarm windows stay hidden.
+/// vanish. They are also temporarily re-included in screen capture so the freeze
+/// frame contains what the user actually sees, pins included. They become
+/// click-through for the session so selection still works. Warm prewarm windows
+/// stay hidden.
 pub fn suppress_pins_for_capture(app: &AppHandle, generation: u64) {
     let manager = app.state::<PinManager>();
     let warm = manager.warm_label();
@@ -314,7 +316,8 @@ pub fn suppress_pins_for_capture(app: &AppHandle, generation: u64) {
         let Some(window) = app.get_webview_window(&label) else {
             continue;
         };
-        // Keep on screen; clicks fall through to the capture overlay underneath.
+        // Keep on screen and capturable; clicks fall through to the overlay.
+        set_pin_capturable(&window, true);
         let _ = window.show();
         let _ = window.set_ignore_cursor_events(true);
         raise_pin_window(&window);
@@ -325,24 +328,20 @@ pub fn suppress_pins_for_capture(app: &AppHandle, generation: u64) {
     manager.replace_suppressed(generation, suppressed);
 }
 
-/// Hide prepared pins for a desktop read on Windows builds that cannot exclude
-/// them from BitBlt (pre-2004, see `win32::wda_exclude_supported`).
-///
-/// `raise_pins_above_capture` shows them again once the selection UI is up, so
-/// the freeze frame shows the desktop instead of the pinned images.
-pub fn hide_pins_for_capture(app: &AppHandle) {
-    let manager = app.state::<PinManager>().inner().clone();
-    let warm = manager.warm_label();
-    let Some((_, labels)) = manager.suppressed_snapshot() else {
-        return;
-    };
-    for label in labels {
-        if warm.as_ref() == Some(&label) {
-            continue;
-        }
-        if let Some(window) = app.get_webview_window(&label) {
-            let _ = window.hide();
-        }
+/// Pins are excluded from screen capture by default so they do not leak into
+/// recordings. Alt+S is an explicit "capture everything on screen" action, so a
+/// capture session re-includes them for the desktop read and excludes them again
+/// when the session ends.
+fn set_pin_capturable(window: &WebviewWindow, capturable: bool) {
+    #[cfg(windows)]
+    if let Ok(hwnd) = window.hwnd() {
+        let _ = crate::win32::set_window_exclude_from_capture(hwnd.0 as isize, !capturable);
+    }
+    #[cfg(target_os = "macos")]
+    if capturable {
+        crate::macos::include_window_ns_in_capture(window);
+    } else {
+        crate::macos::exclude_window_ns_from_capture(window);
     }
 }
 
@@ -368,7 +367,8 @@ pub fn raise_pins_above_capture(app: &AppHandle) {
     }
 }
 
-/// Restore pointer hit-testing on pins after capture ends.
+/// Restore pointer hit-testing on pins after capture ends and re-apply their
+/// screen-capture exclusion.
 ///
 /// `generation` must be the capture session that performed the matching
 /// `suppress_pins_for_capture`. A newer session's list is left untouched.
@@ -396,6 +396,7 @@ pub fn restore_pins_after_capture(app: &AppHandle, generation: u64) {
             continue;
         };
         let _ = window.set_ignore_cursor_events(false);
+        set_pin_capturable(&window, false);
         let _ = show_capture_pin(app, &window);
     }
 }
@@ -584,13 +585,9 @@ pub fn create_pin(app: &AppHandle, request: PinRequest) -> Result<String, String
         let _ = window.destroy();
         return Err(format!("Failed to position pin window: {err}"));
     }
-    // Keep pins out of later screenshots (including MarkerOn's own capture).
-    #[cfg(windows)]
-    if let Ok(hwnd) = window.hwnd() {
-        let _ = crate::win32::set_window_exclude_from_capture(hwnd.0 as isize, true);
-    }
-    #[cfg(target_os = "macos")]
-    crate::macos::exclude_window_ns_from_capture(&window);
+    // Keep pins out of recordings / third-party captures by default. Alt+S
+    // temporarily re-includes them so its freeze matches the visible desktop.
+    set_pin_capturable(&window, false);
 
     let manager = app.state::<PinManager>().inner().clone();
     let label_for_event = label.clone();
@@ -659,12 +656,7 @@ pub fn prewarm_capture_pin(app: &AppHandle) {
         }
     };
 
-    #[cfg(windows)]
-    if let Ok(hwnd) = window.hwnd() {
-        let _ = crate::win32::set_window_exclude_from_capture(hwnd.0 as isize, true);
-    }
-    #[cfg(target_os = "macos")]
-    crate::macos::exclude_window_ns_from_capture(&window);
+    set_pin_capturable(&window, false);
 
     let manager_for_event = app.state::<PinManager>().inner().clone();
     let label_for_event = label.clone();
@@ -854,12 +846,7 @@ pub fn present_staged_pin(app: &AppHandle, staged: StagedPin) -> Result<String, 
         let _ = window.destroy();
         return Err(format!("Failed to position pin window: {err}"));
     }
-    #[cfg(windows)]
-    if let Ok(hwnd) = window.hwnd() {
-        let _ = crate::win32::set_window_exclude_from_capture(hwnd.0 as isize, true);
-    }
-    #[cfg(target_os = "macos")]
-    crate::macos::exclude_window_ns_from_capture(&window);
+    set_pin_capturable(&window, false);
 
     let manager_for_event = app.state::<PinManager>().inner().clone();
     let label_for_event = label.clone();

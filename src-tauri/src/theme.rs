@@ -86,6 +86,31 @@ pub fn main_tray_icon() -> Result<tauri::image::Image<'static>, Box<dyn std::err
     Ok(Image::new_owned(rgba.into_raw(), width, height))
 }
 
+/// macOS menu-bar icon: the brand glyph as a template image (black + alpha).
+///
+/// AppKit tints template images to match the menu bar (light, dark, tinted,
+/// highlighted), like other status items. Only the alpha channel matters, so
+/// the transparent-background `icon.png` outline converts losslessly.
+#[cfg(target_os = "macos")]
+pub fn main_tray_template_icon() -> Result<tauri::image::Image<'static>, Box<dyn std::error::Error>>
+{
+    let icon = main_tray_icon()?;
+    let (width, height) = (icon.width(), icon.height());
+    let mut rgba = icon.rgba().to_vec();
+    to_template_rgba(&mut rgba);
+    Ok(tauri::image::Image::new_owned(rgba, width, height))
+}
+
+/// Blacken every pixel and keep its alpha (AppKit template-image convention).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn to_template_rgba(rgba: &mut [u8]) {
+    for px in rgba.chunks_exact_mut(4) {
+        px[0] = 0;
+        px[1] = 0;
+        px[2] = 0;
+    }
+}
+
 /// Push the brand-blue PNG onto the tray and settings HWND.
 ///
 /// Needed on Windows even when `icon.ico` already embeds the blue asset: after an
@@ -119,5 +144,25 @@ mod tests {
     fn resolve_dark_and_light_are_fixed() {
         assert_eq!(resolve_theme(&ThemePreference::Dark), ResolvedTheme::Dark);
         assert_eq!(resolve_theme(&ThemePreference::Light), ResolvedTheme::Light);
+    }
+
+    #[test]
+    fn template_rgba_blackens_color_and_keeps_alpha() {
+        let mut rgba = vec![59, 99, 255, 255, 59, 99, 255, 128, 0, 0, 0, 0];
+        to_template_rgba(&mut rgba);
+        assert_eq!(rgba, vec![0, 0, 0, 255, 0, 0, 0, 128, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn brand_icon_has_transparent_background_for_template_use() {
+        // A template image is shaped by alpha alone; an opaque background would
+        // render as a solid square in the macOS menu bar.
+        let icon = main_tray_icon().expect("icon.png decodes");
+        let rgba = icon.rgba();
+        assert_eq!(rgba[3], 0, "top-left pixel must be transparent");
+        assert!(
+            rgba.chunks_exact(4).any(|px| px[3] == 255),
+            "glyph must have opaque pixels"
+        );
     }
 }

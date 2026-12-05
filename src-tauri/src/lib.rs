@@ -143,10 +143,16 @@ pub fn rebuild_tray_menu(app: &AppHandle) -> Result<(), Box<dyn std::error::Erro
 }
 
 fn install_main_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
-    let icon = theme::main_tray_icon()?;
+    // macOS: template glyph so the status item follows the menu-bar appearance
+    // like other apps. Windows keeps the brand-blue icon.
+    #[cfg(target_os = "macos")]
+    let (icon, is_template) = (theme::main_tray_template_icon()?, true);
+    #[cfg(not(target_os = "macos"))]
+    let (icon, is_template) = (theme::main_tray_icon()?, false);
     let s = i18n::strings();
     let _tray = TrayIconBuilder::with_id("main")
         .icon(icon)
+        .icon_as_template(is_template)
         .tooltip(s.tray_tooltip)
         .show_menu_on_left_click(false)
         .build(app)?;

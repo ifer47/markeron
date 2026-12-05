@@ -29,6 +29,8 @@ type PinPayload = {
   pad: number
 }
 
+const GLOW_STORAGE_PREFIX = 'markeron-pin-glow:'
+
 const { t } = useI18n()
 const isMac = isMacOS()
 const modLabel = computed(() => (isMac ? '⌘' : 'Ctrl'))
@@ -46,6 +48,8 @@ const active = ref(false)
 const pinOpacity = ref(1)
 const locked = ref(false)
 const zoomPercent = ref(100)
+/** The blue outer glow can be hidden per pin; the window then shrinks to the image. */
+const glowVisible = ref(true)
 const opacityPercent = computed(() => Math.round(pinOpacity.value * 100))
 const showState = computed(() => locked.value || pinOpacity.value < 0.995 || zoomPercent.value !== 100)
 
@@ -61,6 +65,9 @@ let resizeStart: { x: number; width: number; height: number } | null = null
 let dragStart: { x: number; y: number } | null = null
 let resizeFrame = 0
 let pendingSize: { width: number; height: number } | null = null
+/** Pad the backend used for the glow margin; toggling glow restores this. */
+let glowPad = 12
+let glowToggling = false
 type ZoomStep = { factor: number; cursorX: number; cursorY: number }
 let zoomQueue: ZoomStep | null = null
 let zoomRunning = false
@@ -73,6 +80,26 @@ const aspect = computed(() => imageWidth.value / Math.max(1, imageHeight.value))
 const warmMode = window.location.hash.endsWith('/warm')
 const pinWindow = getCurrentWindow()
 let pointerInside = false
+
+/** Survives a webview reload so the native window size and the CSS pad stay in sync. */
+function readStoredGlow(): boolean | null {
+  try {
+    const value = sessionStorage.getItem(`${GLOW_STORAGE_PREFIX}${pinWindow.label}`)
+    if (value === '0') return false
+    if (value === '1') return true
+  } catch {
+    /* storage disabled */
+  }
+  return null
+}
+
+function storeGlow(enabled: boolean) {
+  try {
+    sessionStorage.setItem(`${GLOW_STORAGE_PREFIX}${pinWindow.label}`, enabled ? '1' : '0')
+  } catch {
+    /* storage disabled */
+  }
+}
 
 function setPinHover(hovered: boolean) {
   if (pointerInside === hovered) return
@@ -108,7 +135,18 @@ function configurePin(payload: PinPayload) {
   pinShown = false
   error.value = ''
   pinBackground.value = payload.background || '#111111'
-  pinPad.value = Number.isFinite(payload.pad) && payload.pad >= 0 ? payload.pad : 12
+  const payloadPad = Number.isFinite(payload.pad) && payload.pad >= 0 ? payload.pad : 12
+  glowPad = payloadPad
+  // The native window survives a webview reload; restore the margin the user
+  // last chose instead of snapping back to the default pad.
+  const storedGlow = readStoredGlow()
+  if (storedGlow === false) {
+    pinPad.value = 0
+    glowVisible.value = false
+  } else {
+    pinPad.value = payloadPad
+    glowVisible.value = true
+  }
   imageWidth.value = Math.max(1, payload.width)
   imageHeight.value = Math.max(1, payload.height)
   pinOpacity.value = 1
@@ -340,6 +378,55 @@ function toggleLock() {
   showFeedback(locked.value ? t('pin.locked') : t('pin.unlocked'))
 }
 
+/**
+ * Hide or restore the outer glow. The glow needs a transparent margin around
+ * the image, so toggling also grows/shrinks the window and repositions it to
+ * keep the visible image exactly where it was.
+ */
+async function setGlow(enabled: boolean) {
+  const targetPad = enabled ? glowPad : 0
+  if (glowToggling) return
+  if (targetPad === pinPad.value) {
+    glowVisible.value = enabled
+    return
+  }
+  if (resizing.value || zoomRunning || dragStart) return
+  glowToggling = true
+  const win = getCurrentWindow()
+  const delta = targetPad - pinPad.value
+  try {
+    const outer = await win.outerPosition()
+    if (disposed) return
+    const windowScale = await win.scaleFactor()
+    if (disposed) return
+    await win.setSize(new LogicalSize(window.innerWidth + 2 * delta, window.innerHeight + 2 * delta))
+    if (disposed) return
+    // Keep the image's top-left fixed: the window moves opposite to the margin.
+    if (isMac) {
+      await win.setPosition(new LogicalPosition(outer.x / windowScale - delta, outer.y / windowScale - delta))
+    } else {
+      await win.setPosition(
+        new PhysicalPosition(outer.x - Math.round(delta * windowScale), outer.y - Math.round(delta * windowScale)),
+      )
+    }
+    if (disposed) return
+    pinPad.value = targetPad
+    glowVisible.value = enabled
+    storeGlow(enabled)
+    showFeedback(enabled ? t('pin.glowShown') : t('pin.glowHidden'))
+    requestAnimationFrame(syncZoomReadout)
+  } catch (err) {
+    if (!disposed) console.error('Failed to toggle pin glow:', err)
+  } finally {
+    glowToggling = false
+  }
+}
+
+function toggleGlow() {
+  if (glowToggling) return
+  void setGlow(!glowVisible.value)
+}
+
 /** Back to 100% (or fit-to-screen when the capture is larger than the display). */
 function resetView() {
   if (resizing.value) return
@@ -514,6 +601,10 @@ async function onKeyDown(event: KeyboardEvent) {
     event.preventDefault()
     if (event.repeat) return
     toggleLock()
+  } else if (!mod && event.key.toLowerCase() === 'g') {
+    event.preventDefault()
+    if (event.repeat) return
+    toggleGlow()
   } else if (!mod && (event.key === '+' || event.key === '=')) {
     event.preventDefault()
     queueZoom(wheelZoomFactor(-100), window.innerWidth / 2, window.innerHeight / 2)
@@ -606,7 +697,7 @@ onUnmounted(() => {
     @dblclick="onRootDoubleClick"
     @wheel.prevent="onWheel"
   >
-    <div class="pin-surface" :class="{ 'pin-surface--active': active }">
+    <div class="pin-surface" :class="{ 'pin-surface--active': active, 'pin-surface--no-glow': !glowVisible }">
       <img
         v-if="imageUrl"
         class="pin-image"
@@ -656,6 +747,20 @@ onUnmounted(() => {
         <svg v-else viewBox="0 0 24 24" aria-hidden="true">
           <rect x="5" y="11" width="14" height="10" rx="2" />
           <path d="M8 11V7a4 4 0 0 1 7.5-1.8" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        class="pin-action pin-action--glow"
+        :class="{ 'pin-action--active': glowVisible }"
+        :title="`${glowVisible ? t('pin.hideGlow') : t('pin.showGlow')} (G)`"
+        @click="toggleGlow"
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="3.5" />
+          <path
+            d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"
+          />
         </svg>
       </button>
       <button
@@ -724,6 +829,12 @@ onUnmounted(() => {
 
 .pin-root:hover .pin-surface--active {
   box-shadow: 0 0 8px 2px rgba(10, 132, 255, 0.7);
+}
+
+/* Explicit per-pin override: when the glow is off the pad collapses to zero,
+   and the shadow must not be re-added by the hover/active rules above. */
+.pin-surface.pin-surface--no-glow {
+  box-shadow: none !important;
 }
 
 .pin-image {
@@ -887,14 +998,20 @@ onUnmounted(() => {
   }
 }
 
-@media (max-width: 181px) {
+@media (max-width: 195px) {
   .pin-action--reset {
     display: none;
   }
 }
 
-@media (max-width: 153px) {
+@media (max-width: 166px) {
   .pin-action--lock {
+    display: none;
+  }
+}
+
+@media (max-width: 138px) {
+  .pin-action--glow {
     display: none;
   }
 }

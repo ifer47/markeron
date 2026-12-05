@@ -104,7 +104,7 @@ pub fn main_tray_template_icon() -> Result<tauri::image::Image<'static>, Box<dyn
 /// Blacken every pixel and keep its alpha (AppKit template-image convention).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn to_template_rgba(rgba: &mut [u8]) {
-    for px in rgba.chunks_exact_mut(4) {
+    for px in rgba.as_chunks_mut::<4>().0 {
         px[0] = 0;
         px[1] = 0;
         px[2] = 0;
@@ -161,7 +161,7 @@ mod tests {
         let rgba = icon.rgba();
         assert_eq!(rgba[3], 0, "top-left pixel must be transparent");
         assert!(
-            rgba.chunks_exact(4).any(|px| px[3] == 255),
+            rgba.as_chunks::<4>().0.iter().any(|px| px[3] == 255),
             "glyph must have opaque pixels"
         );
     }

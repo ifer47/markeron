@@ -103,6 +103,24 @@ const NS_FLOATING_WINDOW_LEVEL: isize = 3;
 const NS_WINDOW_SHARING_NONE: isize = 0;
 const NS_WINDOW_SHARING_READ_ONLY: isize = 1;
 
+/// `NSWindowCollectionBehaviorCanJoinAllSpaces` — the window is shown on every
+/// Space, including the Space of a fullscreen app.
+const NS_COLLECTION_CAN_JOIN_ALL_SPACES: usize = 1 << 0;
+/// `NSWindowCollectionBehaviorMoveToActiveSpace` — mutually exclusive with
+/// `CanJoinAllSpaces` (AppKit raises if both are set).
+const NS_COLLECTION_MOVE_TO_ACTIVE_SPACE: usize = 1 << 1;
+/// `NSWindowCollectionBehaviorFullScreenAuxiliary` — may sit on top of a
+/// fullscreen app's window instead of forcing a switch back to the desktop.
+const NS_COLLECTION_FULL_SCREEN_AUXILIARY: usize = 1 << 8;
+
+/// Collection behavior that lets the overlay and toolbar appear over a fullscreen
+/// app (video, Keynote, browser fullscreen) on its own Space.
+fn overlay_collection_behavior(current: usize) -> usize {
+    (current & !NS_COLLECTION_MOVE_TO_ACTIVE_SPACE)
+        | NS_COLLECTION_CAN_JOIN_ALL_SPACES
+        | NS_COLLECTION_FULL_SCREEN_AUXILIARY
+}
+
 type Sel = *const c_void;
 
 extern "C" {
@@ -132,6 +150,18 @@ unsafe fn msg_send_void_id(receiver: *mut c_void, sel: Sel, arg: *mut c_void) {
 
 unsafe fn msg_send_iset(receiver: *mut c_void, sel: Sel, value: isize) {
     let f: unsafe extern "C" fn(*mut c_void, Sel, isize) =
+        std::mem::transmute(objc_msgSend as *const c_void);
+    f(receiver, sel, value);
+}
+
+unsafe fn msg_send_usize(receiver: *mut c_void, sel: Sel) -> usize {
+    let f: unsafe extern "C" fn(*mut c_void, Sel) -> usize =
+        std::mem::transmute(objc_msgSend as *const c_void);
+    f(receiver, sel)
+}
+
+unsafe fn msg_send_uset(receiver: *mut c_void, sel: Sel, value: usize) {
+    let f: unsafe extern "C" fn(*mut c_void, Sel, usize) =
         std::mem::transmute(objc_msgSend as *const c_void);
     f(receiver, sel, value);
 }
@@ -540,6 +570,24 @@ pub fn configure_settings_window(window: &WebviewWindow, resolved: ResolvedTheme
     window.set_background_color(Some(bg)).ok();
 }
 
+/// Let the window join every Space as a fullscreen auxiliary.
+///
+/// Without this, showing the overlay while another app is fullscreen either does
+/// nothing visible or switches back to the desktop Space (issue #45 / #83).
+/// NSWindow selector only; the Accessory activation policy keeps AppKit from
+/// pulling the user to another Space when the overlay becomes key.
+fn join_all_spaces_now(ns_window: *mut c_void) {
+    if ns_window.is_null() {
+        return;
+    }
+    unsafe {
+        let get_sel = sel_registerName(c"collectionBehavior".as_ptr());
+        let set_sel = sel_registerName(c"setCollectionBehavior:".as_ptr());
+        let current = msg_send_usize(ns_window, get_sel);
+        msg_send_uset(ns_window, set_sel, overlay_collection_behavior(current));
+    }
+}
+
 pub fn configure_overlay_window(app: &AppHandle) {
     let Some(window) = app.get_webview_window("overlay") else {
         return;
@@ -548,6 +596,11 @@ pub fn configure_overlay_window(app: &AppHandle) {
     // Use Tauri's API only. Wry already disables WKWebView's white background for
     // transparent windows; calling Objective-C selectors on WryWebView will crash.
     window.set_background_color(Some(Color(0, 0, 0, 0))).ok();
+    run_on_appkit_main(move || {
+        if let Ok(ns) = window.ns_window() {
+            join_all_spaces_now(ns);
+        }
+    });
 }
 
 pub fn configure_toolbar_window(window: &WebviewWindow) {
@@ -555,10 +608,32 @@ pub fn configure_toolbar_window(window: &WebviewWindow) {
     // Same intent as Windows WDA_EXCLUDEFROMCAPTURE: omit panel from screenshots.
     exclude_toolbar_ns_window_from_capture(window);
     // Hover styles / tooltips without requiring an activating click first.
+    // Join all Spaces like the overlay so the panel follows it onto a fullscreen app.
     let window = window.clone();
     run_on_appkit_main(move || {
         if let Ok(ns) = window.ns_window() {
             set_accepts_mouse_moved_now(ns, true);
+            join_all_spaces_now(ns);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn collection_behavior_joins_all_spaces_over_fullscreen_apps() {
+        let behavior = overlay_collection_behavior(0);
+        assert_ne!(behavior & NS_COLLECTION_CAN_JOIN_ALL_SPACES, 0);
+        assert_ne!(behavior & NS_COLLECTION_FULL_SCREEN_AUXILIARY, 0);
+    }
+
+    #[test]
+    fn collection_behavior_drops_conflicting_move_to_active_space() {
+        // AppKit throws when CanJoinAllSpaces and MoveToActiveSpace are both set.
+        let behavior = overlay_collection_behavior(NS_COLLECTION_MOVE_TO_ACTIVE_SPACE | (1 << 6));
+        assert_eq!(behavior & NS_COLLECTION_MOVE_TO_ACTIVE_SPACE, 0);
+        assert_ne!(behavior & (1 << 6), 0, "unrelated bits are preserved");
+    }
 }

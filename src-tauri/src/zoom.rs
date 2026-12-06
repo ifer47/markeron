@@ -117,6 +117,9 @@ pub fn zoom_finish(app: AppHandle, state: tauri::State<'_, AppState>, restore_mo
         Some(OverlayMode::Drawing) => {}
         None => warn!("zoom_finish: unknown restore mode {restore_mode:?}"),
     }
+    // Zoom refocused the overlay, which lifted it over the pins. The real pins are
+    // visible again now that the opaque zoom view is gone; give them hover and drag back.
+    crate::pin::raise_visible_pins(&app);
 }
 
 /// Read the desktop under the overlay (without the overlay or the toolbar).
@@ -165,6 +168,9 @@ fn capture_desktop_frame(app: &AppHandle) -> Result<Vec<u8>, String> {
     // Where exclusion is reliable, keep the toolbar on screen and only withhold it from
     // the read: hiding it for ~64 ms made the toolbar blink on every zoom.
     let toolbar_excluded = excluded && exclude_visible_toolbar(app);
+    // Pins are part of the screen being magnified (as in Alt+S), but they are excluded
+    // from capture by default; without this they vanished under the opaque zoom view.
+    let pins = crate::pin::include_pins_in_capture(app);
     settle_compositor();
 
     let captured = if toolbar_excluded {
@@ -174,6 +180,7 @@ fn capture_desktop_frame(app: &AppHandle) -> Result<Vec<u8>, String> {
             capture::capture_monitor_image(rect)
         })
     };
+    crate::pin::exclude_pins_from_capture(&pins);
 
     if toolbar_excluded {
         if let Some(toolbar) = app.get_webview_window("toolbar") {

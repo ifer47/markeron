@@ -345,6 +345,48 @@ fn set_pin_capturable(window: &WebviewWindow, capturable: bool) {
     }
 }
 
+/// Visible pin windows (the hidden prewarm window excluded).
+fn visible_pin_windows(app: &AppHandle) -> Vec<WebviewWindow> {
+    let manager = app.state::<PinManager>();
+    let warm = manager.warm_label();
+    iter_existing_pin_labels(app, &manager)
+        .into_iter()
+        .filter(|label| warm.as_ref() != Some(label))
+        .filter_map(|label| app.get_webview_window(&label))
+        .filter(|window| window.is_visible().unwrap_or(false))
+        .collect()
+}
+
+/// Static zoom (issue #92) freezes what is on screen, pins included, the same way
+/// Alt+S does. Pins are excluded from capture by default, so let the visible ones into
+/// the desktop read; hand the result to [`exclude_pins_from_capture`] afterwards.
+pub(crate) fn include_pins_in_capture(app: &AppHandle) -> Vec<WebviewWindow> {
+    let pins = visible_pin_windows(app);
+    for window in &pins {
+        set_pin_capturable(window, true);
+    }
+    pins
+}
+
+/// Restore the default capture exclusion after [`include_pins_in_capture`].
+pub(crate) fn exclude_pins_from_capture(pins: &[WebviewWindow]) {
+    for window in pins {
+        set_pin_capturable(window, false);
+    }
+}
+
+/// Put visible pins back above the drawing overlay without taking focus.
+///
+/// Zoom refocuses the overlay, which lifts it over the pins; after zoom they must be
+/// on top again so hover and drag reach them.
+pub(crate) fn raise_visible_pins(app: &AppHandle) {
+    for window in visible_pin_windows(app) {
+        raise_pin_window(&window);
+        #[cfg(target_os = "macos")]
+        crate::macos::order_pin_front_without_focus(&window);
+    }
+}
+
 /// Re-assert prepared pins above the capture overlay after it raises itself.
 pub fn raise_pins_above_capture(app: &AppHandle) {
     let manager = app.state::<PinManager>().inner().clone();

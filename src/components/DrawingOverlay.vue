@@ -3332,7 +3332,7 @@ function discardZoom(reason: string) {
 function finishZoomSession() {
   const mode = zoomRestoreMode
   zoomRestoreMode = 'drawing'
-  if (mode === 'drawing') return
+  // Called for 'drawing' too: Rust also puts the pins back above the overlay.
   invoke('zoom_finish', { restoreMode: mode }).catch((err) => {
     console.error('Failed to restore overlay mode after zoom:', err)
   })

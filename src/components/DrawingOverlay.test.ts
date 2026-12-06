@@ -615,8 +615,9 @@ describe('static zoom (issue #92)', () => {
     expect(native.state?.canClear).toBe(true)
     await key({ key: 'z', ctrlKey: true })
     expect(native.state?.canClear).toBe(false)
-    // Zoom started inside a drawing session, so the session simply continues.
-    expect(callsOf('zoom_finish')).toHaveLength(0)
+    // Zoom started inside a drawing session: the session continues, and Rust still
+    // gets the call so it can lift the pins back above the overlay.
+    expect(callsOf('zoom_finish').map((call) => call.payload)).toEqual([{ restoreMode: 'drawing' }])
   })
 
   it('swallows drawing shortcuts while panning; a tool key freezes the view and picks the tool', async () => {

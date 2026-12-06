@@ -593,6 +593,58 @@ describe('useDrawing', () => {
     })
   })
 
+  describe('stashScene / restoreScene', () => {
+    function drawStroke(x: number) {
+      drawing.startDraw({ x, y: 0 })
+      drawing.draw({ x: x + 40, y: 40 })
+      drawing.endDraw()
+    }
+
+    it('hides the scene behind an empty canvas and brings it back with its history', () => {
+      drawStroke(0)
+      drawStroke(100)
+      drawing.undo()
+      expect(drawing.canClear.value).toBe(true)
+      expect(drawing.canRedo.value).toBe(true)
+
+      const scene = drawing.stashScene()
+      expect(scene.actions).toHaveLength(1)
+      expect(drawing.canClear.value).toBe(false)
+      expect(drawing.canUndo.value).toBe(false)
+      expect(drawing.canRedo.value).toBe(false)
+
+      drawing.restoreScene(scene)
+      expect(drawing.canClear.value).toBe(true)
+      expect(drawing.canUndo.value).toBe(true)
+      expect(drawing.canRedo.value).toBe(true)
+      // The restored redo entry still works.
+      drawing.redo()
+      expect(drawing.findActionAt({ x: 120, y: 20 }, 4)).not.toBeNull()
+    })
+
+    it('drops whatever was drawn on the temporary scene', () => {
+      drawStroke(0)
+      const scene = drawing.stashScene()
+      drawStroke(500)
+      expect(drawing.findActionAt({ x: 520, y: 20 }, 4)).not.toBeNull()
+
+      drawing.restoreScene(scene)
+      expect(drawing.findActionAt({ x: 520, y: 20 }, 4)).toBeNull()
+      expect(drawing.findActionAt({ x: 20, y: 20 }, 4)).not.toBeNull()
+      // The temporary stroke never entered the restored undo history.
+      drawing.undo()
+      expect(drawing.canClear.value).toBe(false)
+    })
+
+    it('restores an empty scene as an empty canvas', () => {
+      const scene = drawing.stashScene()
+      drawStroke(0)
+      drawing.restoreScene(scene)
+      expect(drawing.canClear.value).toBe(false)
+      expect(drawing.canUndo.value).toBe(false)
+    })
+  })
+
   describe('drawBatch', () => {
     it('processes multiple points in one call', () => {
       drawing.startDraw({ x: 0, y: 0 })

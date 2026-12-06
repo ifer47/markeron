@@ -10,58 +10,6 @@ pub fn parse_shortcut(accel: &str) -> Option<Shortcut> {
     accel.parse::<Shortcut>().ok()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parse_valid_shortcuts() {
-        assert!(parse_shortcut("Ctrl+Shift+D").is_some());
-        assert!(parse_shortcut("Ctrl+Shift+C").is_some());
-        assert!(parse_shortcut("Ctrl+Alt+X").is_some());
-        assert!(parse_shortcut("Shift+A").is_some());
-        assert!(parse_shortcut("Ctrl+Z").is_some());
-    }
-
-    #[test]
-    fn parse_invalid_shortcuts() {
-        assert!(parse_shortcut("").is_none());
-        assert!(parse_shortcut("NotAKey").is_none());
-        assert!(parse_shortcut("+++").is_none());
-    }
-
-    #[test]
-    fn parse_single_modifier_only_is_invalid() {
-        assert!(parse_shortcut("Ctrl").is_none());
-        assert!(parse_shortcut("Shift").is_none());
-        assert!(parse_shortcut("Alt").is_none());
-    }
-
-    #[test]
-    fn parse_function_keys() {
-        assert!(parse_shortcut("F1").is_some());
-        assert!(parse_shortcut("Ctrl+F5").is_some());
-        assert!(parse_shortcut("Alt+F12").is_some());
-    }
-
-    #[test]
-    fn parse_bare_escape() {
-        // The preserved-ink layer binds Esc globally; both spellings must resolve.
-        assert_eq!(parse_shortcut("Esc"), parse_shortcut("Escape"));
-        assert!(parse_shortcut("Esc").is_some());
-    }
-
-    #[test]
-    fn parse_default_shortcuts_are_valid() {
-        let defaults = crate::config::default_shortcuts();
-        assert!(parse_shortcut(&defaults.toggle_drawing).is_some());
-        assert!(parse_shortcut(&defaults.clear_drawing).is_some());
-        assert!(parse_shortcut(&defaults.toggle_penetration).is_some());
-        assert!(parse_shortcut(&defaults.screenshot).is_some());
-        assert!(parse_shortcut(&defaults.pin_from_clipboard).is_some());
-    }
-}
-
 /// Release every OS-global hotkey.
 ///
 /// Called on quit before the event loop starts tearing down. Without this, a
@@ -238,7 +186,103 @@ pub fn register_shortcuts(app: &AppHandle) {
         }
     }
 
+    if let Some(shortcut) = parse_shortcut(&config.shortcuts.zoom) {
+        let app_handle = app.clone();
+        if let Err(e) =
+            app.global_shortcut()
+                .on_shortcut(shortcut, move |_app, _shortcut, event| {
+                    if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                        let state = app_handle.state::<AppState>();
+                        log_backend_event(
+                            &state,
+                            "action",
+                            "zoom toggle requested",
+                            Some(serde_json::json!({ "reason": "global-shortcut" })),
+                            "info",
+                        );
+                        crate::zoom::toggle(&app_handle);
+                    }
+                })
+        {
+            warn!("Failed to register zoom shortcut: {}", e);
+        } else {
+            info!("Registered zoom shortcut: {}", config.shortcuts.zoom);
+        }
+    }
+
     // `unregister_all` dropped the preserved-layer Esc binding along with the configured
     // shortcuts; re-register it if the ink is still on screen.
     crate::overlay::sync_preserved_escape(app);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_valid_shortcuts() {
+        assert!(parse_shortcut("Ctrl+Shift+D").is_some());
+        assert!(parse_shortcut("Ctrl+Shift+C").is_some());
+        assert!(parse_shortcut("Ctrl+Alt+X").is_some());
+        assert!(parse_shortcut("Shift+A").is_some());
+        assert!(parse_shortcut("Ctrl+Z").is_some());
+    }
+
+    #[test]
+    fn parse_invalid_shortcuts() {
+        assert!(parse_shortcut("").is_none());
+        assert!(parse_shortcut("NotAKey").is_none());
+        assert!(parse_shortcut("+++").is_none());
+    }
+
+    #[test]
+    fn parse_single_modifier_only_is_invalid() {
+        assert!(parse_shortcut("Ctrl").is_none());
+        assert!(parse_shortcut("Shift").is_none());
+        assert!(parse_shortcut("Alt").is_none());
+    }
+
+    #[test]
+    fn parse_function_keys() {
+        assert!(parse_shortcut("F1").is_some());
+        assert!(parse_shortcut("Ctrl+F5").is_some());
+        assert!(parse_shortcut("Alt+F12").is_some());
+    }
+
+    #[test]
+    fn parse_bare_escape() {
+        // The preserved-ink layer binds Esc globally; both spellings must resolve.
+        assert_eq!(parse_shortcut("Esc"), parse_shortcut("Escape"));
+        assert!(parse_shortcut("Esc").is_some());
+    }
+
+    #[test]
+    fn parse_default_shortcuts_are_valid() {
+        let defaults = crate::config::default_shortcuts();
+        assert!(parse_shortcut(&defaults.toggle_drawing).is_some());
+        assert!(parse_shortcut(&defaults.clear_drawing).is_some());
+        assert!(parse_shortcut(&defaults.toggle_penetration).is_some());
+        assert!(parse_shortcut(&defaults.screenshot).is_some());
+        assert!(parse_shortcut(&defaults.pin_from_clipboard).is_some());
+        assert!(parse_shortcut(&defaults.zoom).is_some());
+    }
+
+    #[test]
+    fn default_zoom_shortcut_is_distinct_from_the_other_defaults() {
+        let d = crate::config::default_shortcuts();
+        let zoom = parse_shortcut(&d.zoom);
+        for other in [
+            &d.toggle_drawing,
+            &d.clear_drawing,
+            &d.toggle_penetration,
+            &d.screenshot,
+            &d.pin_from_clipboard,
+        ] {
+            assert_ne!(
+                parse_shortcut(other),
+                zoom,
+                "zoom default collides with {other}"
+            );
+        }
+    }
 }

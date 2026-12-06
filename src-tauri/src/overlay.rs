@@ -697,6 +697,7 @@ fn is_escape_configured(app: &AppHandle) -> bool {
         &config.shortcuts.toggle_penetration,
         &config.shortcuts.screenshot,
         &config.shortcuts.pin_from_clipboard,
+        &config.shortcuts.zoom,
     ]
     .iter()
     .filter_map(|accel| crate::shortcuts::parse_shortcut(accel))
@@ -804,7 +805,7 @@ pub(crate) fn sync_preserved_escape(app: &AppHandle) {
 /// The overlay stays visible above the desktop but becomes click-through, so the user can
 /// keep working in the apps underneath while the annotations stay painted. The next
 /// activation re-enables pointer input and keeps the ink, so it can be edited or cleared.
-fn preserve_drawing(app: &AppHandle, state: &AppState) {
+pub(crate) fn preserve_drawing(app: &AppHandle, state: &AppState) {
     monitor::release_drawing_cursor_clip();
     set_mode(state, OverlayMode::Preserved);
     // Whiteboard background is a frontend CSS fill; the frontend drops it on mode change,
@@ -827,7 +828,7 @@ fn preserve_drawing(app: &AppHandle, state: &AppState) {
 /// Take the overlay off screen without touching the canvas.
 ///
 /// `preserveDrawings` keeps the ink in the webview, so the next activation restores it.
-fn hide_overlay(app: &AppHandle, state: &AppState) {
+pub(crate) fn hide_overlay(app: &AppHandle, state: &AppState) {
     monitor::release_drawing_cursor_clip();
     set_mode(state, OverlayMode::Hidden);
     *lock_or_recover(&state.whiteboard_mode) = false;
@@ -1201,6 +1202,7 @@ mod tests {
     /// `SetWindowPos` branch. CI on macOS runners executes this test.
     #[test]
     #[cfg(target_os = "macos")]
+    #[allow(clippy::assertions_on_constants)] // compile-time guard, not a runtime check
     fn macos_raise_toolbar_uses_nswindow_reorder_not_win32() {
         assert!(
             !cfg!(windows),
@@ -1210,6 +1212,7 @@ mod tests {
 
     #[test]
     #[cfg(windows)]
+    #[allow(clippy::assertions_on_constants)] // compile-time guard, not a runtime check
     fn windows_raise_toolbar_uses_win32_topmost_reorder() {
         assert!(
             cfg!(windows),

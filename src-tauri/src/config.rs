@@ -16,6 +16,14 @@ pub struct Shortcuts {
     pub screenshot: String,
     #[serde(default = "default_pin_from_clipboard", rename = "pinFromClipboard")]
     pub pin_from_clipboard: String,
+    /// Freeze the screen and magnify it (ZoomIt-style static zoom, issue #92).
+    #[serde(default = "default_zoom", rename = "zoom")]
+    pub zoom: String,
+}
+
+/// Alt+Shift+Z instead of Alt+Z: the NVIDIA overlay owns Alt+Z on many Windows PCs.
+fn default_zoom() -> String {
+    "Alt+Shift+Z".into()
 }
 
 fn default_screenshot() -> String {
@@ -578,6 +586,7 @@ pub fn default_shortcuts() -> Shortcuts {
             toggle_penetration: "Command+Shift+X".into(),
             screenshot: "Alt+S".into(),
             pin_from_clipboard: "Alt+D".into(),
+            zoom: default_zoom(),
         }
     }
     #[cfg(not(target_os = "macos"))]
@@ -588,6 +597,7 @@ pub fn default_shortcuts() -> Shortcuts {
             toggle_penetration: "Ctrl+Shift+X".into(),
             screenshot: "Alt+S".into(),
             pin_from_clipboard: "Alt+D".into(),
+            zoom: default_zoom(),
         }
     }
 }
@@ -1066,7 +1076,7 @@ mod tests {
         assert_eq!(config.general.drag_mode(), DragMode::Off);
         assert_eq!(config.general.locale, None);
         assert!(!config.general.preserve_drawings);
-        assert_eq!(config.general.whiteboard_preserve_drawings, true);
+        assert!(config.general.whiteboard_preserve_drawings);
         assert_eq!(config.general.angle_snap_step, 15.0);
     }
 
@@ -1530,6 +1540,7 @@ mod tests {
                 toggle_penetration: "Command+Shift+P".into(),
                 screenshot: "Command+Shift+A".into(),
                 pin_from_clipboard: "Alt+D".into(),
+                zoom: "Alt+Shift+Z".into(),
             };
             assert_eq!(shortcuts.normalized().toggle_penetration, "Command+Shift+X");
         }
@@ -1541,6 +1552,7 @@ mod tests {
                 toggle_penetration: "Ctrl+Shift+P".into(),
                 screenshot: "Ctrl+Shift+A".into(),
                 pin_from_clipboard: "Alt+D".into(),
+                zoom: "Alt+Shift+Z".into(),
             };
             assert_eq!(shortcuts.normalized().toggle_penetration, "Ctrl+Shift+X");
         }
@@ -1559,6 +1571,37 @@ mod tests {
         assert!(shortcuts.toggle_penetration.contains('+'));
         assert_eq!(shortcuts.screenshot, "Alt+S");
         assert_eq!(shortcuts.pin_from_clipboard, "Alt+D");
+        assert_eq!(shortcuts.zoom, "Alt+Shift+Z");
+    }
+
+    #[test]
+    fn config_without_zoom_shortcut_gets_the_default() {
+        // Configs written before issue #92 have no `zoom` key; they must still load.
+        let legacy = r#"{
+            "configVersion": 2,
+            "shortcuts": {
+                "toggleDrawing": "Ctrl+Shift+D",
+                "clearDrawing": "Ctrl+Shift+C",
+                "togglePenetration": "Ctrl+Shift+X",
+                "screenshot": "Alt+S",
+                "pinFromClipboard": "Alt+D"
+            },
+            "general": {}
+        }"#;
+        let config = serde_json::from_str::<AppConfig>(legacy)
+            .unwrap()
+            .migrated();
+        assert_eq!(config.shortcuts.zoom, "Alt+Shift+Z");
+
+        // An explicitly cleared (unbound) zoom shortcut stays unbound.
+        let cleared = legacy.replace(
+            r#""pinFromClipboard": "Alt+D""#,
+            r#""pinFromClipboard": "Alt+D", "zoom": """#,
+        );
+        let config = serde_json::from_str::<AppConfig>(&cleared)
+            .unwrap()
+            .migrated();
+        assert_eq!(config.shortcuts.zoom, "");
     }
 
     #[test]

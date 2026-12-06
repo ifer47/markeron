@@ -14,6 +14,8 @@ export interface AppConfig {
     togglePenetration: string
     screenshot: string
     pinFromClipboard: string
+    /** Static zoom (freeze + magnify the screen). Empty = unbound. */
+    zoom: string
   }
   general: {
     dragMode?: DragMode

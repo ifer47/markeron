@@ -3,7 +3,13 @@ import { ref, shallowRef, onMounted, onUnmounted, nextTick, computed, watch } fr
 import { invoke } from '@tauri-apps/api/core'
 import { listen, emit, type UnlistenFn } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { useDrawing, type Tool, type DrawAction, type InputPointLike } from '../composables/useDrawing'
+import {
+  useDrawing,
+  type Tool,
+  type DrawAction,
+  type DrawingSceneSnapshot,
+  type InputPointLike,
+} from '../composables/useDrawing'
 import type { TextOutlineStyle } from '../composables/drawingTypes'
 import { useTooltip } from '../composables/useTooltip'
 import {
@@ -31,7 +37,9 @@ import {
 import type { AppConfig } from '../types/app'
 import { applyTheme, watchSystemTheme, type ThemePreference } from '../composables/useAppTheme'
 import TextBox from './TextBox.vue'
+import ZoomLayer from './ZoomLayer.vue'
 import {
+  TOOL_DEFS,
   TOOL_ICON_MAP,
   WIDTH_PRESETS,
   textSizeForLineWidth,
@@ -100,6 +108,18 @@ import { resolveInkTaper } from '../utils/inkTaper'
 import { resolveModifierTempTool } from '../utils/modifierTempTool'
 import { isAirPenSample } from '../utils/penContact'
 import { noteStableViewportSample } from '../utils/overlayViewport'
+import {
+  encodeZoomFrame,
+  formatZoomLevel,
+  initialZoomLevel,
+  normalizeZoomRestoreMode,
+  parseZoomFrame,
+  viewRectToSourcePixels,
+  zoomKeyIntent,
+  type ZoomPhase,
+  type ZoomPoint,
+  type ZoomRestoreMode,
+} from '../utils/staticZoom'
 import { normalizePressure } from '../constants/sweptStylus'
 import { useI18n } from '../i18n'
 
@@ -143,6 +163,28 @@ const whiteboardMode = ref(false)
 const defaultEntryMode = ref<DefaultEntryMode>('screen')
 const whiteboardBackground = ref<WhiteboardBackground>('white')
 const whiteboardBgColor = computed(() => whiteboardBackgroundColor(whiteboardBackground.value))
+
+// Static zoom (issue #92): `pan` magnifies the frozen screen, `draw` annotates the frozen view.
+const zoomPhase = ref<ZoomPhase>('off')
+const zoomActive = computed(() => zoomPhase.value !== 'off')
+const zoomSource = shallowRef<HTMLCanvasElement | null>(null)
+const zoomFocus = ref<ZoomPoint>({ x: 0, y: 0 })
+const zoomLayerRef = ref<InstanceType<typeof ZoomLayer> | null>(null)
+/** Level the next zoom opens at: the last level used in this run (in memory only). */
+const zoomInitialScale = ref(initialZoomLevel(null))
+let lastZoomLevel: number | null = null
+/** Annotations that were on screen before zoom; drawings made while zoomed are discarded. */
+let zoomScene: DrawingSceneSnapshot | null = null
+/** Overlay mode before the zoom shortcut, handed back to Rust on exit. */
+let zoomRestoreMode: ZoomRestoreMode = 'drawing'
+/** Between the zoom shortcut and the frozen frame landing (the fresh session skips whiteboard entry). */
+let zoomEntryPending = false
+/** Bumped to cancel an in-flight zoom start (or exit animation). */
+let zoomStartToken = 0
+/** The zoom-out animation is running; input waits for it. */
+let zoomExiting = false
+/** Something was drawn on a zoomed view (baked or still editable); it is dropped on exit. */
+let zoomHadDrawings = false
 
 const toolLabelMap = computed<Record<Tool, string>>(() => ({
   select: t('tools.select'),
@@ -333,6 +375,15 @@ function onContextMenu(e: MouseEvent) {
 }
 
 function onWheel(e: WheelEvent) {
+  // Drawing on a frozen zoom view: a plain wheel bakes the ink into the frame and goes
+  // back to zooming (Ctrl / ⌘ + wheel still changes the stroke width).
+  if (zoomPhase.value === 'draw' && !e.ctrlKey && !e.metaKey) {
+    if (!isDrawing.value && !textBoxPos.value) {
+      e.preventDefault()
+      resumeZoomPanning('wheel', e)
+    }
+    return
+  }
   if (!active.value || !e.ctrlKey) return
   e.preventDefault()
   const tool = currentTool.value
@@ -417,6 +468,8 @@ const {
   exportAsDataURL,
   exportCaptureInkLayer,
   hardReset,
+  stashScene,
+  restoreScene,
   redrawAll,
   beginDrag,
   beginDragMany,
@@ -1260,6 +1313,7 @@ function finishMarqueeSelection(clientX: number, clientY: number) {
 }
 
 function onDoubleClick(e: MouseEvent) {
+  if (zoomEntryPending) return
   if (e.button !== 0) return
   if (penetrationMode.value || showQuickColors.value) return
 
@@ -1423,6 +1477,9 @@ function finishActivePointerInteraction() {
 }
 
 async function onPointerDown(e: PointerEvent) {
+  // The zoom shortcut is still swapping the scene: ignore presses that would land on
+  // the outgoing canvas and then be swallowed into the stashed pre-zoom scene.
+  if (zoomEntryPending) return
   if (e.button === 2) {
     await onRmbPointerDown(e)
     return
@@ -2140,6 +2197,7 @@ const wantsCustomCursor = computed(
   () =>
     active.value &&
     customCursorPositionReady.value &&
+    zoomPhase.value !== 'pan' &&
     !penetrationMode.value &&
     !textBoxPos.value &&
     !hideUiForCapture.value &&
@@ -2221,6 +2279,7 @@ function syncOverlayStateToToolbar() {
     canUndo: canUndo.value,
     canRedo: canRedo.value,
     canClear: canClear.value,
+    zoomActive: zoomActive.value,
   })
 }
 
@@ -2354,6 +2413,8 @@ async function handleToolbarAction(action: ToolbarAction) {
       clearAll()
       break
     case 'toggleWhiteboard':
+      // The zoomed view is its own temporary scene; W is blocked there as well.
+      if (zoomActive.value) break
       await toggleWhiteboardFromToolbar()
       break
     case 'copy':
@@ -2390,15 +2451,60 @@ watch(
     canRedo,
     canClear,
     sessionActive,
+    zoomActive,
   ],
   () => syncOverlayStateToToolbar(),
 )
 
 function onKeyDown(e: KeyboardEvent) {
   if (props.captureActive || hideUiForCapture.value) return
+  if (zoomActive.value && handleZoomKeyDown(e)) return
   syncPointerModFromKey(e)
   syncReshapeConstraintFromKey(e)
   handleDrawingKeyDown(e)
+}
+
+/** Zoom-owned keys; returns true when the key must not reach the drawing shortcuts. */
+function handleZoomKeyDown(e: KeyboardEvent): boolean {
+  if (zoomExiting || (e.key === 'Escape' && e.repeat)) return true
+  const toolDef = e.key.length === 1 ? TOOL_DEFS.find((def) => def.key === e.key.toUpperCase()) : undefined
+  const intent = zoomKeyIntent(e, {
+    phase: zoomPhase.value,
+    localEscape: !!textBoxPos.value || showQuickColors.value || selectedActions.value.length > 0,
+    toolKey: toolDef ? (toolDef.id === currentTool.value ? 'current' : 'other') : null,
+  })
+  switch (intent) {
+    case 'exit':
+      e.preventDefault()
+      void exitZoom('keyboard')
+      return true
+    case 'resumePan':
+      e.preventDefault()
+      resumeZoomPanning('keyboard')
+      return true
+    case 'zoomIn':
+    case 'zoomOut':
+      e.preventDefault()
+      zoomLayerRef.value?.zoomBy(intent === 'zoomIn' ? 1 : -1)
+      return true
+    case 'copy':
+      e.preventDefault()
+      if (!e.repeat) void copyZoomView('keyboard')
+      return true
+    case 'lock':
+      e.preventDefault()
+      zoomLayerRef.value?.lockAtPointer()
+      return true
+    case 'lockAndPass':
+      // Freeze first, then let the drawing shortcuts switch to the pressed tool.
+      zoomLayerRef.value?.lockAtPointer()
+      return false
+    case 'block':
+      e.preventDefault()
+      return true
+    case 'pass':
+      return false
+  }
 }
 
 function syncPointerModFromKey(e: KeyboardEvent) {
@@ -2524,6 +2630,8 @@ onMounted(async () => {
     if (capturePrepareInFlight) return
     capturePrepareInFlight = true
     try {
+      // A zoom still waiting for its frame cannot be shown in the screenshot; drop it.
+      if (zoomEntryPending && !zoomActive.value) discardZoom('capture')
       hideUiForCapture.value = true
       commitCurrentTextBox()
       // Finish (do not drop) an in-progress stroke so Alt+D includes it.
@@ -2533,6 +2641,9 @@ onMounted(async () => {
       textBoxPos.value = null
       showQuickColors.value = false
       disposeTooltip()
+      // Alt+S while zoomed captures what is on screen: the magnified view and its ink.
+      // The zoom stays on, so Esc in the capture UI returns to it.
+      if (zoomActive.value && (await submitZoomCaptureFrame())) return
       // Overlay is excluded from BitBlt — export a tight ink bounds payload
       // immediately so Rust can publish the pin buffer without a full-screen PNG.
       let payload: {
@@ -2598,6 +2709,11 @@ onMounted(async () => {
       const mode = event.payload as OverlaySessionMode
       const previousMode = lastOverlayMode
       lastOverlayMode = mode
+      // Leaving the drawing session in any way (Esc, toolbar exit, click-through, global
+      // shortcut) ends zoom first, so the hide / preserve logic below sees the real scene.
+      if (mode !== 'drawing' && (zoomActive.value || zoomEntryPending)) {
+        discardZoom('mode-change')
+      }
       logSessionEvent('overlay mode changed', { from: previousMode, to: mode })
       penetrationMode.value = mode === 'penetration'
       preservedMode.value = mode === 'preserved'
@@ -2653,7 +2769,8 @@ onMounted(async () => {
             toolBeforeModifier = null
             currentTool.value = entryTool
           }
-          applyDefaultEntryOnActivate()
+          // A session opened by the zoom shortcut magnifies the screen, never the whiteboard.
+          if (!zoomEntryPending) applyDefaultEntryOnActivate()
         }
         void (async () => {
           await scheduleOverlayResize()
@@ -2698,6 +2815,18 @@ onMounted(async () => {
         logActionEvent('canvas hard reset', { reason: 'clear-drawing-event' })
       }
       syncOverlayStateToToolbar()
+    }),
+  )
+
+  unlisteners.push(
+    await listen<{ restoreMode?: string }>('zoom-toggle', (event) => {
+      if (zoomActive.value || zoomEntryPending) {
+        logActionEvent('zoom exit requested', { reason: 'global-shortcut' })
+        void exitZoom('shortcut')
+        return
+      }
+      logActionEvent('zoom requested', { reason: 'global-shortcut', from: event.payload?.restoreMode })
+      void startZoom(normalizeZoomRestoreMode(event.payload?.restoreMode))
     }),
   )
 
@@ -2870,6 +2999,11 @@ function onPointerLeave(e: PointerEvent) {
 }
 
 async function copyScreen(reason = 'unknown') {
+  // The screen under a zoom is not what the user sees; copy the magnified view instead.
+  if (zoomActive.value) {
+    await copyZoomView(reason)
+    return
+  }
   if (isCopying) {
     logDiagnostic('copy', 'copyScreen skipped', { reason, cause: 'already-copying' }, 'warn')
     return
@@ -2925,6 +3059,275 @@ async function copyWhiteboard(reason = 'unknown') {
   }
 }
 
+/**
+ * Alt+S during zoom: hand Rust the opaque magnified view (+ ink) as the layer to bake
+ * over the desktop. Raw RGBA over binary IPC: a 4K PNG encode would not fit the
+ * capture's ink wait. Returns false when nothing could be exported (plain ink path).
+ */
+async function submitZoomCaptureFrame(): Promise<boolean> {
+  let frame: Uint8Array<ArrayBuffer> | null = null
+  try {
+    const view = zoomLayerRef.value?.viewCanvas() ?? null
+    if (!view || view.width < 1 || view.height < 1) return false
+    const canvas = document.createElement('canvas')
+    canvas.width = view.width
+    canvas.height = view.height
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })
+    if (!ctx) return false
+    ctx.drawImage(view, 0, 0)
+    const ink = historyCanvasRef.value
+    if (ink && ink.width > 0 && ink.height > 0) ctx.drawImage(ink, 0, 0, canvas.width, canvas.height)
+    const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data
+    frame = encodeZoomFrame(canvas.width, canvas.height, pixels)
+  } catch (err) {
+    console.error('Failed to export zoom capture frame:', err)
+    return false
+  }
+  // Same rule as the ink path: retry once, never submit an empty layer on failure.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await invoke('submit_capture_frame', frame)
+      return true
+    } catch (err) {
+      console.error('Failed to submit zoom capture frame:', err)
+    }
+  }
+  // The plain-ink fallback would publish the unzoomed desktop with magnified ink on
+  // top, so drop the capture instead of handing back a wrong screenshot.
+  await abortZoomCapture()
+  return true
+}
+
+/** Stop an Alt+S whose magnified frame could not reach Rust, and explain why. */
+async function abortZoomCapture() {
+  try {
+    const generation = await invoke<number>('get_capture_generation')
+    await invoke('capture_cancel', { generation })
+  } catch (err) {
+    console.error('Failed to cancel the zoom capture:', err)
+  }
+  showTip(t('overlay.zoomCaptureFailed'))
+}
+
+/** Magnified view + the ink drawn on it, as one image on the clipboard. */
+async function copyZoomView(reason = 'unknown') {
+  if (isCopying) return
+  const view = zoomLayerRef.value?.viewCanvas() ?? null
+  const dataUrl = exportAsDataURL(undefined, view)
+  if (!dataUrl) return
+  isCopying = true
+  try {
+    await invoke('copy_whiteboard', { dataUrl })
+    logDiagnostic('copy', 'clipboard tip shown', { type: 'zoom', reason })
+    showTip(t('overlay.copiedToClipboard'))
+  } catch (err) {
+    console.error('Copy zoom view failed:', err)
+    logDiagnostic('copy', 'copyZoomView failed', { reason, error: String(err) }, 'error')
+    showTip(t('overlay.copyFailed'))
+  } finally {
+    isCopying = false
+  }
+}
+
+function delay(ms: number) {
+  return new Promise<void>((resolve) => setTimeout(resolve, ms))
+}
+
+/**
+ * Wait until the drawing session the zoom shortcut opened has a settled layout.
+ * Polls with timers: a just-shown overlay webview may still throttle rAF.
+ */
+async function waitForZoomSession(token: number, timeoutMs = 1500): Promise<boolean> {
+  const POLL_MS = 16
+  for (let waited = 0; waited <= timeoutMs; waited += POLL_MS) {
+    if (token !== zoomStartToken) return false
+    if (active.value && overlayLayoutReady.value && !props.captureActive && !hideUiForCapture.value) return true
+    await delay(POLL_MS)
+  }
+  return false
+}
+
+/** Frozen screen for the zoom: desktop frame (or the whiteboard fill) with the ink on top. */
+async function buildZoomSource(): Promise<HTMLCanvasElement> {
+  const ink = historyCanvasRef.value
+  const canvas = document.createElement('canvas')
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('2D canvas unavailable')
+  if (whiteboardMode.value) {
+    // Nothing to read from the desktop: the board is our own fill.
+    canvas.width = Math.max(1, ink?.width ?? Math.round(window.innerWidth * (window.devicePixelRatio || 1)))
+    canvas.height = Math.max(1, ink?.height ?? Math.round(window.innerHeight * (window.devicePixelRatio || 1)))
+    ctx.fillStyle = whiteboardBgColor.value
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+  } else {
+    const body = await invoke<ArrayBuffer | Uint8Array | number[]>('zoom_capture')
+    const frame = parseZoomFrame(body)
+    if (!frame) throw new Error('Malformed zoom frame')
+    canvas.width = frame.width
+    canvas.height = frame.height
+    ctx.putImageData(new ImageData(frame.pixels, frame.width, frame.height), 0, 0)
+  }
+  // The overlay is excluded from the desktop read, so composite our own ink back in.
+  if (ink && ink.width > 0 && ink.height > 0) {
+    ctx.drawImage(ink, 0, 0, canvas.width, canvas.height)
+  }
+  return canvas
+}
+
+/** Leave every in-progress gesture / panel so the scene can be swapped cleanly. */
+function settleUiForZoomSwap() {
+  if (isDrawing.value || isDragging || isMarqueeSelecting || capturedPointerId !== null) {
+    abortActivePointerInteraction()
+  }
+  cancelSelectGestures()
+  clearSelection()
+  showQuickColors.value = false
+  showToolbarPopup.value = false
+  disposeTooltip()
+}
+
+async function startZoom(restoreMode: ZoomRestoreMode) {
+  const token = ++zoomStartToken
+  zoomEntryPending = true
+  zoomRestoreMode = restoreMode
+  try {
+    if (!(await waitForZoomSession(token))) {
+      if (token === zoomStartToken) throw new Error('drawing session not ready')
+      return
+    }
+    // Keep typed text: it belongs to the real scene and becomes part of the frozen frame.
+    commitCurrentTextBox()
+    textBoxPos.value = null
+    settleUiForZoomSwap()
+    const source = await buildZoomSource()
+    if (token !== zoomStartToken || !active.value) return
+    zoomScene = stashScene()
+    zoomHadDrawings = false
+    zoomInitialScale.value = initialZoomLevel(lastZoomLevel)
+    zoomSource.value = source
+    zoomFocus.value = { x: lastPointerX, y: lastPointerY }
+    zoomPhase.value = 'pan'
+    logSessionEvent('zoom entered', { from: restoreMode, whiteboard: whiteboardMode.value })
+    showTip(t('overlay.zoomHint'))
+  } catch (err) {
+    if (token !== zoomStartToken) return
+    console.error('Zoom failed:', err)
+    logDiagnostic('zoom', 'zoom start failed', { error: String(err) }, 'error')
+    showTip(t('overlay.zoomFailed'))
+    discardZoom('start-failed')
+    finishZoomSession()
+  } finally {
+    if (token === zoomStartToken) zoomEntryPending = false
+  }
+}
+
+/** Left click while panning: freeze the magnified view and draw on it. */
+function onZoomLock(point: ZoomPoint) {
+  if (zoomPhase.value !== 'pan') return
+  zoomPhase.value = 'draw'
+  lastPointerX = point.x
+  lastPointerY = point.y
+  logActionEvent('zoom view locked', { reason: 'pointer' })
+  void refreshCustomCursorPosition()
+}
+
+/**
+ * Esc or the wheel while drawing on the frozen view: keep what was drawn by baking it
+ * into the frozen frame, then pan / zoom again (the baked ink moves with the content).
+ */
+function resumeZoomPanning(reason: 'keyboard' | 'wheel', wheel?: WheelEvent) {
+  if (zoomPhase.value !== 'draw') return
+  settleUiForZoomSwap()
+  const baked = bakeZoomDrawings()
+  if (baked) zoomHadDrawings = true
+  zoomPhase.value = 'pan'
+  logActionEvent('zoom panning resumed', { reason, baked })
+  if (wheel) zoomLayerRef.value?.zoomByWheel(wheel)
+}
+
+/** Paint the temporary zoom scene into the frozen frame at the spot it was drawn on. */
+function bakeZoomDrawings(): boolean {
+  if (!canClear.value) return false
+  const source = zoomSource.value
+  const ink = historyCanvasRef.value
+  const layer = zoomLayerRef.value
+  const ctx = source?.getContext('2d')
+  if (!source || !ink || !layer || !ctx || ink.width < 1 || ink.height < 1) return false
+  const dest = viewRectToSourcePixels(
+    layer.viewRect(),
+    { width: window.innerWidth, height: window.innerHeight },
+    { width: source.width, height: source.height },
+  )
+  if (dest.width <= 0 || dest.height <= 0) return false
+  ctx.imageSmoothingEnabled = true
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(ink, 0, 0, ink.width, ink.height, dest.x, dest.y, dest.width, dest.height)
+  // The ink now lives in the frame; the stashed pre-zoom scene is untouched.
+  hardReset()
+  layer.refresh()
+  return true
+}
+
+/** Short feedback for every zoom step, so the level and the limits are visible. */
+function onZoomChange(change: { scale: number; limit: 'max' | 'min' | null }) {
+  lastZoomLevel = change.scale
+  const level = formatZoomLevel(change.scale)
+  if (change.limit === 'max') showTip(t('overlay.zoomMax', { level }))
+  else if (change.limit === 'min') showTip(t('overlay.zoomMin'))
+  else showTip(t('overlay.zoomLevel', { level }))
+}
+
+/** Drop the zoom (temporary scene included) and bring back the annotations from before. */
+function discardZoom(reason: string) {
+  zoomStartToken++
+  zoomEntryPending = false
+  zoomExiting = false
+  if (!zoomActive.value && !zoomScene) return
+  settleUiForZoomSwap()
+  // Text typed on the zoomed view goes away with it.
+  if (textBoxPos.value) commitCurrentTextBox(true)
+  textBoxPos.value = null
+  zoomPhase.value = 'off'
+  zoomSource.value = null
+  if (zoomScene) {
+    restoreScene(zoomScene)
+    zoomScene = null
+  }
+  logSessionEvent('zoom exited', { reason })
+  syncOverlayStateToToolbar()
+}
+
+/** Return the session to the mode it had before the zoom shortcut. */
+function finishZoomSession() {
+  const mode = zoomRestoreMode
+  zoomRestoreMode = 'drawing'
+  if (mode === 'drawing') return
+  invoke('zoom_finish', { restoreMode: mode }).catch((err) => {
+    console.error('Failed to restore overlay mode after zoom:', err)
+  })
+}
+
+async function exitZoom(reason: 'keyboard' | 'shortcut') {
+  if (zoomExiting) return
+  const layer = zoomLayerRef.value
+  // Zoom back out to 1x first: the frozen frame then matches the live screen underneath.
+  if (zoomPhase.value === 'pan' && layer) {
+    const token = zoomStartToken
+    zoomExiting = true
+    try {
+      await layer.animateOut()
+    } finally {
+      zoomExiting = false
+    }
+    // A mode change or capture discarded the zoom during the animation.
+    if (token !== zoomStartToken) return
+  }
+  const droppedDrawings = zoomHadDrawings || (zoomPhase.value === 'draw' && canClear.value)
+  discardZoom(reason)
+  finishZoomSession()
+  if (droppedDrawings) showTip(t('overlay.zoomDrawingsDiscarded'))
+}
+
 function exitDrawing(reason: 'keyboard' | 'toolbar' | 'unknown' = 'unknown') {
   logActionEvent('exit drawing', { reason })
   commitCurrentTextBox()
@@ -2944,11 +3347,22 @@ function exitDrawing(reason: 'keyboard' | 'toolbar' | 'unknown' = 'unknown') {
       whiteboardMode ? { backgroundColor: whiteboardBgColor } : undefined,
     ]"
   >
+    <!-- Static zoom: above the canvases while panning, the still backdrop while drawing. -->
+    <ZoomLayer
+      v-if="zoomPhase !== 'off' && zoomSource"
+      ref="zoomLayerRef"
+      :source="zoomSource"
+      :phase="zoomPhase"
+      :initial-focus="zoomFocus"
+      :initial-scale="zoomInitialScale"
+      @lock="onZoomLock"
+      @zoom-change="onZoomChange"
+    />
     <canvas
       ref="historyCanvasRef"
       class="absolute top-0 left-0 w-full h-full pointer-events-none"
       style="contain: strict"
-      :style="whiteboardMode ? { backgroundColor: whiteboardBgColor } : undefined"
+      :style="whiteboardMode && !zoomActive ? { backgroundColor: whiteboardBgColor } : undefined"
     />
     <canvas
       ref="previewCanvasRef"

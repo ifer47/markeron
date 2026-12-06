@@ -57,6 +57,7 @@ winget install --id 9N6623X973JV --source msstore
 - **轻量高效** — 安装包仅 ~1.5 MB（Rust + Canvas），内存占用极低；托盘静默运行（无多余服务、无遥测）
 - **随处标注** — 在任何应用上方绘制，覆盖全屏包括任务栏
 - **截图与贴图** — 按 <kbd>Alt</kbd> + <kbd>S</kbd> 冻结屏幕并框选区域，可复制或把截图贴在桌面上；按 <kbd>Alt</kbd> + <kbd>D</kbd> 把剪贴板里的图片贴到桌面
+- **屏幕放大** — 按 <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd>（或点工具栏的放大镜按钮、托盘菜单）冻结屏幕并放大（最多 8 倍，类似 ZoomIt）：移动鼠标平移，滚轮缩放，单击后可在放大画面上标注；按 <kbd>Esc</kbd> 回到平移（已画内容跟随画面），再按一次 <kbd>Esc</kbd> 退出，原有标注保持不变
 - **可交互贴图** — 在贴图上滚动滚轮以鼠标位置为中心缩放，<kbd>Ctrl</kbd>/<kbd>⌘</kbd> + 滚轮调透明度，<kbd>L</kbd> 锁定位置，<kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>0</kbd> 重置视图
 - **11 种工具** — 选择、画笔、荧光笔、激光笔、箭头、矩形、椭圆、直线、橡皮擦、文字、序号
 - **线型切换** — 按 <kbd>D</kbd> 循环实线 → 虚线 → 点线（<kbd>Shift</kbd>+<kbd>D</kbd> 反向），适用于画笔、直线、箭头、矩形、椭圆
@@ -95,6 +96,19 @@ winget install --id 9N6623X973JV --source msstore
 | 切换穿透模式 | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>X</kbd> | <kbd>Command</kbd> + <kbd>Shift</kbd> + <kbd>X</kbd> |
 | 截图（框选区域） | <kbd>Alt</kbd> + <kbd>S</kbd> | <kbd>Option</kbd> + <kbd>S</kbd> |
 | 贴图（剪贴板图片） | <kbd>Alt</kbd> + <kbd>D</kbd> | <kbd>Option</kbd> + <kbd>D</kbd> |
+| 屏幕放大（再按一次退出） | <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd> | <kbd>Option</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd> |
+
+### 屏幕放大
+
+| 功能 | Windows | macOS |
+| :--- | :--- | :--- |
+| 放大 / 缩小（1–8 倍） | 滚轮、<kbd>↑</kbd> / <kbd>↓</kbd> | 滚轮、<kbd>↑</kbd> / <kbd>↓</kbd> |
+| 平移 | 移动鼠标 | 移动鼠标 |
+| 冻结画面并开始标注 | 左键单击，或按工具键（<kbd>1</kbd>–<kbd>8</kbd>、<kbd>V</kbd>、<kbd>T</kbd>、<kbd>N</kbd>）同时切换工具 | 同左 |
+| 回到平移（已画内容跟随画面） | <kbd>Esc</kbd> 或滚轮 | <kbd>Esc</kbd> 或滚轮 |
+| 复制放大后的画面 | <kbd>Ctrl</kbd> + <kbd>C</kbd> | <kbd>Command</kbd> + <kbd>C</kbd> |
+| 截取放大后的画面（截图后仍保持放大） | <kbd>Alt</kbd> + <kbd>S</kbd> | <kbd>Option</kbd> + <kbd>S</kbd> |
+| 平移时退出（放大画面上的标注不保留） | <kbd>Esc</kbd> | <kbd>Esc</kbd> |
 
 ### 贴图窗口
 

@@ -77,6 +77,17 @@ const NUDGE_COALESCE_MS = 600
 
 export type SelectionRect = { x1: number; y1: number; x2: number; y2: number }
 
+/**
+ * Opaque copy of the canvas contents and undo history, taken by `stashScene` and put
+ * back by `restoreScene` (static zoom draws on a temporary scene, issue #92).
+ */
+export interface DrawingSceneSnapshot {
+  readonly actions: readonly DrawAction[]
+  /** Undo / redo entries; their shape is private to `useDrawing`. */
+  readonly undo: readonly unknown[]
+  readonly redo: readonly unknown[]
+}
+
 function normalizeSelectionRect(r: SelectionRect): SelectionRect {
   return {
     x1: Math.min(r.x1, r.x2),
@@ -3370,7 +3381,11 @@ export function useDrawing(
     flushRender()
   }
 
-  function exportAsDataURL(backgroundColor?: string) {
+  /**
+   * PNG of the committed ink (plus live laser strokes).
+   * `backgroundImage` is stretched under the ink, e.g. the frozen view of static zoom.
+   */
+  function exportAsDataURL(backgroundColor?: string, backgroundImage?: HTMLCanvasElement | null) {
     const canvas = historyCanvasRef.value
     if (!canvas) return null
 
@@ -3380,7 +3395,9 @@ export function useDrawing(
     const ctx = exportCanvas.getContext('2d')
     if (!ctx) return canvas.toDataURL('image/png')
 
-    if (backgroundColor) {
+    if (backgroundImage && backgroundImage.width > 0 && backgroundImage.height > 0) {
+      ctx.drawImage(backgroundImage, 0, 0, exportCanvas.width, exportCanvas.height)
+    } else if (backgroundColor) {
       ctx.fillStyle = backgroundColor
       ctx.fillRect(0, 0, exportCanvas.width, exportCanvas.height)
     }
@@ -3528,6 +3545,35 @@ export function useDrawing(
     dragOffsetY = 0
     resetLineLockState()
     clearStrokeCanvas()
+    previewDirty = true
+    markHistoryStacksChanged()
+    flushRender()
+  }
+
+  /**
+   * Move the current scene (actions + undo / redo) aside and start from an empty canvas.
+   * The vector clipboard is kept, like `hardReset`. Pair with `restoreScene`.
+   */
+  function stashScene(): DrawingSceneSnapshot {
+    const snapshot: DrawingSceneSnapshot = {
+      actions: [...history],
+      undo: [...undoStack],
+      redo: [...redoStack],
+    }
+    hardReset()
+    return snapshot
+  }
+
+  /** Replace whatever is on the canvas with a scene taken by `stashScene`. */
+  function restoreScene(snapshot: DrawingSceneSnapshot) {
+    hardReset()
+    history.push(...snapshot.actions)
+    undoStack.push(...(snapshot.undo as UndoEntry[]))
+    redoStack.push(...(snapshot.redo as UndoEntry[]))
+    // Same bookkeeping as undoing a clear: rebuild hit order and the bitmap cache.
+    hitGridDirty = true
+    historyIndexDirty = true
+    invalidateCache()
     previewDirty = true
     markHistoryStacksChanged()
     flushRender()
@@ -3694,6 +3740,8 @@ export function useDrawing(
     exportAsDataURL,
     exportCaptureInkLayer,
     hardReset,
+    stashScene,
+    restoreScene,
     redrawAll,
     beginDrag,
     beginDragMany,

@@ -28,7 +28,7 @@ const INK_WAIT_MS: u64 = 450;
 const INK_GRACE_MS: u64 = 150;
 const CAPTURE_WAIT_TIMEOUT: Duration = Duration::from_secs(10);
 
-type MonitorRect = (i32, i32, u32, u32);
+pub(crate) type MonitorRect = (i32, i32, u32, u32);
 
 /// Filled by a background thread so the overlay can appear before the full
 /// monitor bitmap is ready.
@@ -204,6 +204,17 @@ impl CaptureState {
 
     fn with<R>(&self, f: impl FnOnce(&CaptureSession) -> R) -> Option<R> {
         self.inner.lock().ok()?.as_ref().map(f)
+    }
+
+    /// A zoom frame replaces the whole desktop view, so the frozen window rectangles no
+    /// longer line up with what the user sees. Drop them before the capture UI can use
+    /// hover-select and outline a window at the wrong place in the magnified image.
+    fn clear_window_bounds(&self) {
+        if let Ok(mut guard) = self.inner.lock() {
+            if let Some(session) = guard.as_mut() {
+                session.window_bounds.clear();
+            }
+        }
     }
 
     fn take_for_finish(&self, generation: u64) -> Option<CaptureSession> {
@@ -524,7 +535,10 @@ enum OverlayBounds {
 /// On Windows builds before 2004 the exclusion API degrades to a black box, so
 /// `win32` refuses it and this returns false — the caller must hide the window
 /// around the BitBlt instead. macOS always reports true (sharingType).
-fn set_overlay_excluded_from_capture(overlay: &tauri::WebviewWindow, exclude: bool) -> bool {
+pub(crate) fn set_overlay_excluded_from_capture(
+    overlay: &tauri::WebviewWindow,
+    exclude: bool,
+) -> bool {
     #[cfg(target_os = "windows")]
     {
         overlay.hwnd().ok().is_some_and(|hwnd| {
@@ -548,7 +562,7 @@ fn set_overlay_excluded_from_capture(overlay: &tauri::WebviewWindow, exclude: bo
 /// turns the affinity into `WDA_MONITOR` (a black box), and Windows 10 up to
 /// 22H2 can still return the excluded area as a black rectangle to GDI BitBlt
 /// even when the API reports success (#103). Windows 11 removes it cleanly.
-fn exclude_overlay_from_capture(overlay: &tauri::WebviewWindow) -> bool {
+pub(crate) fn exclude_overlay_from_capture(overlay: &tauri::WebviewWindow) -> bool {
     #[cfg(target_os = "windows")]
     if !crate::win32::gdi_capture_honors_exclusion() {
         return false;
@@ -1212,6 +1226,41 @@ pub fn submit_capture_ink(
     Ok(())
 }
 
+/// Alt+S during static zoom (issue #92): the overlay shows an opaque magnified view, so it
+/// submits that whole frame (view + ink) as the layer to bake over the desktop.
+///
+/// The body is raw `[width u32 LE][height u32 LE][RGBA8]` rather than base64 / PNG: a 4K
+/// frame would not encode inside the ink wait window.
+#[tauri::command]
+pub fn submit_capture_frame(
+    state: tauri::State<'_, CaptureState>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<(), String> {
+    if !state.is_active() {
+        return Ok(());
+    }
+    let generation = state.generation();
+    let tauri::ipc::InvokeBody::Raw(body) = request.body() else {
+        return Err("Capture frame must be sent as raw bytes".into());
+    };
+    let (width, height, pixels) =
+        crate::zoom::decode_frame(body).ok_or_else(|| "Malformed capture frame".to_string())?;
+    let image = RgbaImage::from_raw(width, height, pixels.to_vec())
+        .ok_or_else(|| "Capture frame size mismatch".to_string())?;
+    // The magnified frame is not the desktop, so window hover-select rectangles from
+    // the freeze would highlight the wrong region; hover-snap is off for this capture.
+    state.clear_window_bounds();
+    state.submit_ink_overlay(
+        generation,
+        Some(InkLayer {
+            image,
+            offset_x: 0,
+            offset_y: 0,
+        }),
+    );
+    Ok(())
+}
+
 /// True when the frame is uniformly black within a small tolerance.
 ///
 /// Only used to flag capture paths that ignored the overlay exclusion: a real
@@ -1236,7 +1285,7 @@ fn is_uniformly_black(image: &RgbaImage) -> bool {
     true
 }
 
-fn capture_monitor_image(rect: MonitorRect) -> Result<RgbaImage, String> {
+pub(crate) fn capture_monitor_image(rect: MonitorRect) -> Result<RgbaImage, String> {
     #[cfg(target_os = "windows")]
     {
         crate::win32::capture_monitor_rgba(rect.0, rect.1, rect.2, rect.3)
@@ -1982,6 +2031,39 @@ mod tests {
             assert!(session.toolbar_was_visible);
             assert!(state.take_for_finish(generation).is_none());
         }
+    }
+
+    #[test]
+    fn zoom_frame_drops_frozen_window_hover_bounds() {
+        let state = CaptureState::default();
+        let generation = state.next_generation();
+        state.set(CaptureSession {
+            generation,
+            resume_overlay: None,
+            image: Arc::new(CaptureImage::new()),
+            window_origin: (0, 0),
+            window_scale: 1.0,
+            settings_was_focused: false,
+            toolbar_was_visible: true,
+            default_selection: SelectionRect {
+                x: 0.0,
+                y: 0.0,
+                width: 100.0,
+                height: 100.0,
+            },
+            window_bounds: vec![SelectionRect {
+                x: 0.0,
+                y: 0.0,
+                width: 400.0,
+                height: 300.0,
+            }],
+            focus_target: None,
+            bake_ink: true,
+        });
+
+        state.clear_window_bounds();
+        let bounds = state.with(|session| session.window_bounds.clone()).unwrap();
+        assert!(bounds.is_empty());
     }
 
     #[test]

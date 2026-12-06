@@ -33,6 +33,8 @@ export interface OverlayStateSync {
   canUndo: boolean
   canRedo: boolean
   canClear: boolean
+  /** Static zoom is on (toolbar shows the zoom button as active). Optional for old payloads. */
+  zoomActive?: boolean
 }
 
 export type ToolbarAction =

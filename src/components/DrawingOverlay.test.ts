@@ -19,6 +19,11 @@ const native = {
   /** When set, `raise_toolbar` stays pending so a pointerup can land during the await. */
   raiseToolbarBarrier: null as Promise<unknown> | null,
   diagnostics: [] as { message?: string; detail?: { pointCount?: number } }[],
+  calls: [] as { command: string; payload: unknown }[],
+  /** Overrides the zoom_capture reply; default is a small valid frame. */
+  zoomCapture: null as (() => unknown) | null,
+  /** Overrides the submit_capture_frame reply; default accepts the frame. */
+  submitCaptureFrame: null as (() => unknown) | null,
   config: {
     shortcuts: {
       toggleDrawing: 'Control+Shift+D',
@@ -26,6 +31,7 @@ const native = {
       togglePenetration: 'Control+Shift+P',
       screenshot: 'Alt+S',
       pinFromClipboard: 'Alt+D',
+      zoom: 'Alt+Shift+Z',
     },
     general: {
       preserveDrawings: false,
@@ -121,6 +127,15 @@ function strokeEndPointCounts(): number[] {
     .map((event) => event.detail?.pointCount ?? -1)
 }
 
+/** `zoom_capture` IPC body: `[width u32 LE][height u32 LE][RGBA]`. */
+function zoomFrame(width: number, height: number): ArrayBuffer {
+  const buffer = new ArrayBuffer(8 + width * height * 4)
+  const view = new DataView(buffer)
+  view.setUint32(0, width, true)
+  view.setUint32(4, height, true)
+  return buffer
+}
+
 /** Draw one pen stroke so the canvas reports `canClear`. */
 async function drawStroke() {
   await pointerDown({})
@@ -132,6 +147,9 @@ beforeEach(async () => {
   native.state = null
   native.raiseToolbarBarrier = null
   native.diagnostics = []
+  native.calls = []
+  native.zoomCapture = null
+  native.submitCaptureFrame = null
   native.config.general.defaultEntryMode = 'screen'
   native.config.general.preserveDrawings = false
   native.config.general.autoRevertToPen = false
@@ -140,7 +158,11 @@ beforeEach(async () => {
   mockWindows('overlay')
   mockIPC(
     (command, payload) => {
+      native.calls.push({ command, payload })
       if (command === 'get_config') return native.config
+      if (command === 'zoom_capture') return native.zoomCapture ? native.zoomCapture() : zoomFrame(4, 4)
+      if (command === 'submit_capture_frame' && native.submitCaptureFrame) return native.submitCaptureFrame()
+      if (command === 'get_capture_generation') return 7
       if (command === 'raise_toolbar' && native.raiseToolbarBarrier) return native.raiseToolbarBarrier
       const event =
         payload && typeof payload === 'object' && 'event' in payload
@@ -185,6 +207,10 @@ beforeEach(async () => {
       fillText: vi.fn(),
       strokeText: vi.fn(),
       measureText: vi.fn(() => ({ width: 50 })),
+      putImageData: vi.fn(),
+      getImageData: vi.fn((_x: number, _y: number, w: number, h: number) => ({
+        data: new Uint8ClampedArray(w * h * 4),
+      })),
     } as unknown as CanvasRenderingContext2D
   })
   host = document.createElement('div')
@@ -513,6 +539,378 @@ describe('pen hover after lift', () => {
 
     await pointerMove({ ...pen, pressure: 0, buttons: 0, clientX: 400, clientY: 300 })
     expect(strokeEndPointCounts()).toEqual([1])
+    expect(native.state?.canClear).toBe(true)
+  })
+})
+
+describe('static zoom (issue #92)', () => {
+  beforeEach(() => {
+    // jsdom has no ImageData; the overlay only hands it to the (mocked) 2D context.
+    vi.stubGlobal(
+      'ImageData',
+      class {
+        constructor(
+          public data: Uint8ClampedArray,
+          public width: number,
+          public height: number,
+        ) {}
+      },
+    )
+  })
+
+  function zoomLayer(): HTMLCanvasElement | null {
+    return host.querySelector('canvas.zoom-layer')
+  }
+
+  /** The drawing input canvas; the zoom layer shifts canvas indexes while it is mounted. */
+  function inputCanvas(): Element {
+    return host.querySelector('canvas.touch-none')!
+  }
+
+  async function key(init: KeyboardEventInit) {
+    window.dispatchEvent(new KeyboardEvent('keydown', init))
+    await settle()
+    // Leaving zoom animates back to 1x first (capped at ~320ms).
+    await vi.advanceTimersByTimeAsync(400)
+    await nextTick()
+  }
+
+  async function lockZoomView() {
+    zoomLayer()!.dispatchEvent(pointerEvent('pointerdown', { clientX: 200, clientY: 150 }))
+    await settle()
+  }
+
+  function callsOf(command: string) {
+    return native.calls.filter((call) => call.command === command)
+  }
+
+  it('freezes the screen, draws on the zoomed view and brings the old annotations back on Esc', async () => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await drawStroke()
+    expect(native.state?.canClear).toBe(true)
+
+    await sendEvent('zoom-toggle', { restoreMode: 'drawing' })
+    expect(callsOf('zoom_capture')).toHaveLength(1)
+    expect(zoomLayer()?.classList.contains('zoom-layer--pan')).toBe(true)
+    // The annotations are part of the frozen frame and leave the live canvas.
+    expect(native.state?.canClear).toBe(false)
+
+    await lockZoomView()
+    expect(zoomLayer()?.classList.contains('zoom-layer--draw')).toBe(true)
+    inputCanvas().dispatchEvent(pointerEvent('pointerdown', { clientX: 300, clientY: 300 }))
+    await settle()
+    inputCanvas().dispatchEvent(pointerEvent('pointerup', { clientX: 340, clientY: 340 }))
+    await settle()
+    expect(native.state?.canClear).toBe(true)
+
+    // First Esc goes back to panning, the second leaves zoom.
+    await key({ key: 'Escape' })
+    expect(zoomLayer()?.classList.contains('zoom-layer--pan')).toBe(true)
+    await key({ key: 'Escape' })
+    expect(zoomLayer()).toBeNull()
+    // Exactly the original stroke is back: one undo empties the canvas.
+    expect(native.state?.canClear).toBe(true)
+    await key({ key: 'z', ctrlKey: true })
+    expect(native.state?.canClear).toBe(false)
+    // Zoom started inside a drawing session, so the session simply continues.
+    expect(callsOf('zoom_finish')).toHaveLength(0)
+  })
+
+  it('swallows drawing shortcuts while panning; a tool key freezes the view and picks the tool', async () => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await sendEvent('zoom-toggle', { restoreMode: 'drawing' })
+    const color = native.state?.currentColor
+
+    // Q (previous color) does nothing while the view still moves.
+    await key({ key: 'q' })
+    expect(native.state?.currentColor).toBe(color)
+    expect(zoomLayer()?.classList.contains('zoom-layer--pan')).toBe(true)
+
+    await key({ key: '3' })
+    expect(zoomLayer()?.classList.contains('zoom-layer--draw')).toBe(true)
+    expect(native.state?.currentTool).toBe('arrow')
+
+    // W would leave the zoomed scene for the whiteboard.
+    await key({ key: 'w' })
+    expect(native.state?.whiteboardMode).toBe(false)
+    expect(zoomLayer()).not.toBeNull()
+  })
+
+  it('freezes on the current tool key without cycling that tool', async () => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await sendEvent('zoom-toggle', { restoreMode: 'drawing' })
+
+    await key({ key: '1' })
+    expect(zoomLayer()?.classList.contains('zoom-layer--draw')).toBe(true)
+    expect(native.state?.currentTool).toBe('pen')
+    expect(native.diagnostics.some((event) => event.message === 'pen cursor style cycled')).toBe(false)
+  })
+
+  it('tells the user that drawings on the zoomed view are dropped on exit', async () => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await sendEvent('zoom-toggle', { restoreMode: 'drawing' })
+    await lockZoomView()
+    inputCanvas().dispatchEvent(pointerEvent('pointerdown', { clientX: 300, clientY: 300 }))
+    await settle()
+    inputCanvas().dispatchEvent(pointerEvent('pointerup', { clientX: 340, clientY: 340 }))
+    await settle()
+
+    await key({ key: 'Escape' })
+    await key({ key: 'Escape' })
+    expect(zoomLayer()).toBeNull()
+    expect(host.textContent).toContain('drawings on the zoomed view were not kept')
+  })
+
+  it('exits without that notice when nothing was drawn while zoomed', async () => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await sendEvent('zoom-toggle', { restoreMode: 'drawing' })
+    await key({ key: 'Escape' })
+    expect(zoomLayer()).toBeNull()
+    expect(host.textContent).not.toContain('were not kept')
+  })
+
+  it('does not hand the session back twice when it ends during the exit animation', async () => {
+    await mountOverlay()
+    await sendEvent('zoom-toggle', { restoreMode: 'hidden' })
+    await sendEvent('overlay-mode-changed', 'drawing')
+    expect(zoomLayer()).not.toBeNull()
+
+    // Esc starts the zoom-out; the global toggle ends the session before it finishes.
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await emit('overlay-mode-changed', 'hidden')
+    await vi.advanceTimersByTimeAsync(400)
+    await nextTick()
+
+    expect(zoomLayer()).toBeNull()
+    expect(callsOf('zoom_finish')).toHaveLength(0)
+  })
+
+  it('reports zoom to the toolbar so its button can show the state', async () => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    expect(native.state?.zoomActive).toBe(false)
+    await sendEvent('zoom-toggle', { restoreMode: 'drawing' })
+    expect(native.state?.zoomActive).toBe(true)
+    await key({ key: 'Escape' })
+    expect(native.state?.zoomActive).toBe(false)
+  })
+
+  it('hands a session opened by the zoom shortcut back to the mode it came from', async () => {
+    native.config.general.defaultEntryMode = 'whiteboard'
+    await mountOverlay()
+    // Rust emits zoom-toggle first, then activates the drawing session.
+    await sendEvent('zoom-toggle', { restoreMode: 'hidden' })
+    await sendEvent('overlay-mode-changed', 'drawing')
+    expect(zoomLayer()).not.toBeNull()
+    // The zoom shortcut magnifies the screen even when whiteboard is the default entry.
+    expect(native.state?.whiteboardMode).toBe(false)
+
+    await key({ key: 'Escape' })
+    expect(zoomLayer()).toBeNull()
+    expect(callsOf('zoom_finish').map((call) => call.payload)).toEqual([{ restoreMode: 'hidden' }])
+  })
+
+  it('copies the magnified view, not the desktop under it', async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,AA==')
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await sendEvent('zoom-toggle', { restoreMode: 'drawing' })
+
+    await key({ key: 'c', ctrlKey: true })
+    await lockZoomView()
+    await key({ key: 'Control' })
+    await key({ key: 'c', ctrlKey: true })
+
+    expect(callsOf('copy_whiteboard')).toHaveLength(2)
+    expect(callsOf('copy_screen')).toHaveLength(0)
+  })
+
+  it('bakes the magnified view into Alt+S and keeps zooming after the screenshot', async () => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await sendEvent('zoom-toggle', { restoreMode: 'drawing' })
+    await lockZoomView()
+
+    await sendEvent('capture-prepare')
+    const frames = callsOf('submit_capture_frame')
+    expect(frames).toHaveLength(1)
+    // Full-viewport RGBA behind an 8-byte [width][height] header, sent as raw bytes.
+    const body = frames[0].payload as Uint8Array
+    expect(body).toBeInstanceOf(Uint8Array)
+    const view = new DataView(body.buffer, body.byteOffset, 8)
+    const width = view.getUint32(0, true)
+    const height = view.getUint32(4, true)
+    expect(width).toBeGreaterThan(0)
+    expect(body.byteLength).toBe(8 + width * height * 4)
+    // The sparse-ink path would bake the bare desktop under the screenshot.
+    expect(callsOf('submit_capture_ink')).toHaveLength(0)
+
+    await sendEvent('capture-ended')
+    expect(zoomLayer()?.classList.contains('zoom-layer--draw')).toBe(true)
+  })
+
+  it('cancels Alt+S instead of publishing an unzoomed frame when the zoom frame cannot be sent', async () => {
+    native.submitCaptureFrame = () => {
+      throw new Error('ipc failed')
+    }
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await sendEvent('zoom-toggle', { restoreMode: 'drawing' })
+    await lockZoomView()
+
+    await sendEvent('capture-prepare')
+    expect(callsOf('submit_capture_frame')).toHaveLength(2)
+    // The plain-ink fallback would bake magnified ink over the unzoomed desktop.
+    expect(callsOf('submit_capture_ink')).toHaveLength(0)
+    expect(callsOf('capture_cancel').map((call) => call.payload)).toEqual([{ generation: 7 }])
+  })
+
+  it('keeps the frozen whiteboard view visible while drawing on it', async () => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'toggleWhiteboard' })
+    expect(native.state?.whiteboardMode).toBe(true)
+    const inkCanvas = () => host.querySelector('canvas.pointer-events-none') as HTMLCanvasElement
+    expect(inkCanvas().style.backgroundColor).not.toBe('')
+
+    await sendEvent('zoom-toggle', { restoreMode: 'drawing' })
+    expect(zoomLayer()).not.toBeNull()
+    // An opaque ink canvas above the zoom layer would hide the frozen board.
+    expect(inkCanvas().style.backgroundColor).toBe('')
+
+    await key({ key: 'Escape' })
+    expect(inkCanvas().style.backgroundColor).not.toBe('')
+  })
+
+  function zoomResumes() {
+    return native.diagnostics
+      .filter((event) => event.message === 'zoom panning resumed')
+      .map((event) => (event.detail as { reason?: string; baked?: boolean } | undefined) ?? {})
+  }
+
+  it('bakes the drawings into the frozen view when Esc goes back to panning', async () => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await sendEvent('zoom-toggle', { restoreMode: 'drawing' })
+    await lockZoomView()
+    inputCanvas().dispatchEvent(pointerEvent('pointerdown', { clientX: 300, clientY: 300 }))
+    await settle()
+    inputCanvas().dispatchEvent(pointerEvent('pointerup', { clientX: 340, clientY: 340 }))
+    await settle()
+    expect(native.state?.canClear).toBe(true)
+
+    await key({ key: 'Escape' })
+    expect(zoomLayer()?.classList.contains('zoom-layer--pan')).toBe(true)
+    // The stroke now lives in the frozen image, not on the editable canvas.
+    expect(native.state?.canClear).toBe(false)
+    expect(zoomResumes()).toEqual([{ reason: 'keyboard', baked: true }])
+  })
+
+  it('lets Esc clear a selection before it leaves the frozen view', async () => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await sendEvent('zoom-toggle', { restoreMode: 'drawing' })
+    await lockZoomView()
+    inputCanvas().dispatchEvent(pointerEvent('pointerdown', { clientX: 300, clientY: 300 }))
+    await settle()
+    inputCanvas().dispatchEvent(pointerEvent('pointerup', { clientX: 340, clientY: 340 }))
+    await settle()
+    // Double-press V selects everything (the presses must stay inside the double-press window).
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'v' }))
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'v' }))
+    await settle()
+
+    await key({ key: 'Escape' })
+    expect(zoomLayer()?.classList.contains('zoom-layer--draw')).toBe(true)
+    await key({ key: 'Escape' })
+    expect(zoomLayer()?.classList.contains('zoom-layer--pan')).toBe(true)
+  })
+
+  it('goes back to panning on a plain wheel, keeping what was drawn', async () => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await sendEvent('zoom-toggle', { restoreMode: 'drawing' })
+    await lockZoomView()
+    inputCanvas().dispatchEvent(pointerEvent('pointerdown', { clientX: 300, clientY: 300 }))
+    await settle()
+    inputCanvas().dispatchEvent(pointerEvent('pointerup', { clientX: 340, clientY: 340 }))
+    await settle()
+
+    inputCanvas().dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true }))
+    await settle()
+    expect(zoomLayer()?.classList.contains('zoom-layer--pan')).toBe(true)
+    expect(zoomResumes()).toEqual([{ reason: 'wheel', baked: true }])
+  })
+
+  it('shows the zoom level, flags the limit and reopens at the last level', async () => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await sendEvent('zoom-toggle', { restoreMode: 'drawing' })
+
+    await key({ key: 'ArrowUp' })
+    expect(host.textContent).toContain('Zoom 2.5×')
+    await key({ key: 'Escape' })
+
+    // The next zoom opens at 2.5×, so one step lands on 3.1×.
+    await sendEvent('zoom-toggle', { restoreMode: 'drawing' })
+    await key({ key: 'ArrowUp' })
+    expect(host.textContent).toContain('Zoom 3.1×')
+
+    for (let i = 0; i < 12; i++) await key({ key: 'ArrowUp' })
+    expect(host.textContent).toContain('Maximum zoom (8×)')
+  })
+
+  it('leaves zoom when the zoom shortcut is pressed again', async () => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await sendEvent('zoom-toggle', { restoreMode: 'drawing' })
+    expect(zoomLayer()).not.toBeNull()
+    await sendEvent('zoom-toggle', { restoreMode: 'drawing' })
+    await vi.advanceTimersByTimeAsync(400)
+    await nextTick()
+    expect(zoomLayer()).toBeNull()
+  })
+
+  it('ends zoom and restores the annotations when the session leaves drawing mode', async () => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await drawStroke()
+    await sendEvent('zoom-toggle', { restoreMode: 'drawing' })
+    expect(native.state?.canClear).toBe(false)
+
+    await sendEvent('overlay-mode-changed', 'penetration')
+    expect(zoomLayer()).toBeNull()
+    expect(native.state?.canClear).toBe(true)
+  })
+
+  it('reports a failed screen read and returns to the previous mode', async () => {
+    native.zoomCapture = () => {
+      throw new Error('screen capture denied')
+    }
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await mountOverlay()
+    await sendEvent('zoom-toggle', { restoreMode: 'preserved' })
+    await sendEvent('overlay-mode-changed', 'drawing')
+
+    expect(zoomLayer()).toBeNull()
+    expect(callsOf('zoom_finish').map((call) => call.payload)).toEqual([{ restoreMode: 'preserved' }])
+  })
+
+  it('rejects a malformed frame instead of zooming garbage', async () => {
+    native.zoomCapture = () => new ArrayBuffer(3)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await drawStroke()
+    await sendEvent('zoom-toggle', { restoreMode: 'drawing' })
+
+    expect(zoomLayer()).toBeNull()
     expect(native.state?.canClear).toBe(true)
   })
 })

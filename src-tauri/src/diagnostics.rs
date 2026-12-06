@@ -958,7 +958,7 @@ mod tests {
 
     #[test]
     fn summarize_counts_levels_and_categories() {
-        let events = vec![
+        let events = [
             DiagnosticEvent {
                 ts: 1,
                 level: "error".into(),

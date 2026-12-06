@@ -57,6 +57,7 @@ winget install --id 9N6623X973JV --source msstore
 - **Lightweight & fast** — ~1.5 MB installer (Rust + Canvas), minimal memory; runs quietly in the system tray (no extra daemons or telemetry)
 - **Annotate anywhere** — draw over any app, including the taskbar
 - **Screenshot & pin** — press <kbd>Alt</kbd> + <kbd>S</kbd> to freeze the screen and select a region, then copy it or pin it above other apps; press <kbd>Alt</kbd> + <kbd>D</kbd> to pin an image from the clipboard
+- **Screen zoom** — press <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd> (or the toolbar's magnifier button / the tray menu) to freeze the screen and magnify it (up to 8×, like ZoomIt): move to pan, scroll to zoom, click to draw on the zoomed view, <kbd>Esc</kbd> to pan again (what you drew moves with the image), <kbd>Esc</kbd> once more to go back with your earlier annotations intact
 - **Live pins** — scroll over a pin to zoom around the pointer, <kbd>Ctrl</kbd>/<kbd>Command</kbd> + scroll to change opacity, <kbd>L</kbd> to lock its position, and <kbd>Ctrl</kbd>/<kbd>Command</kbd> + <kbd>0</kbd> to reset the view
 - **11 tools** — select, pen, highlighter, laser, arrow, rectangle, ellipse, line, eraser, text, stamp
 - **Stroke styles** — press <kbd>D</kbd> to cycle solid → dashed → dotted (<kbd>Shift</kbd>+<kbd>D</kbd> reverses) for pen, line, arrow, rectangle, and ellipse
@@ -109,6 +110,19 @@ On **macOS**, use <kbd>Command</kbd> (⌘) in place of <kbd>Ctrl</kbd>, and <kbd
 | Toggle click-through mode | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>X</kbd> | <kbd>Command</kbd> + <kbd>Shift</kbd> + <kbd>X</kbd> |
 | Screenshot region | <kbd>Alt</kbd> + <kbd>S</kbd> | <kbd>Option</kbd> + <kbd>S</kbd> |
 | Pin clipboard image | <kbd>Alt</kbd> + <kbd>D</kbd> | <kbd>Option</kbd> + <kbd>D</kbd> |
+| Screen zoom (press again to exit) | <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd> | <kbd>Option</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd> |
+
+### Screen Zoom
+
+| Action | Windows | macOS |
+| :--- | :--- | :--- |
+| Zoom in / out (1×–8×) | Scroll, <kbd>↑</kbd> / <kbd>↓</kbd> | Scroll, <kbd>↑</kbd> / <kbd>↓</kbd> |
+| Pan | Move the pointer | Move the pointer |
+| Freeze the view and draw on it | Left-click, or a tool key (<kbd>1</kbd>–<kbd>8</kbd>, <kbd>V</kbd>, <kbd>T</kbd>, <kbd>N</kbd>) to also switch tools | Same |
+| Back to panning (drawings move with the image) | <kbd>Esc</kbd> or scroll | <kbd>Esc</kbd> or scroll |
+| Copy the zoomed view | <kbd>Ctrl</kbd> + <kbd>C</kbd> | <kbd>Command</kbd> + <kbd>C</kbd> |
+| Screenshot the zoomed view (zoom stays on) | <kbd>Alt</kbd> + <kbd>S</kbd> | <kbd>Option</kbd> + <kbd>S</kbd> |
+| Exit while panning (drawings on the zoomed view are discarded) | <kbd>Esc</kbd> | <kbd>Esc</kbd> |
 
 ### Pin Window
 

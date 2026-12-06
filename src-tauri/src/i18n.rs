@@ -16,6 +16,7 @@ pub struct Strings {
     pub toggle_penetration: &'static str,
     pub pin_from_clipboard: &'static str,
     pub pin_failed: &'static str,
+    pub zoom: &'static str,
 }
 
 const ZH: Strings = Strings {
@@ -34,6 +35,7 @@ const ZH: Strings = Strings {
     toggle_penetration: "切换穿透模式",
     pin_from_clipboard: "贴图",
     pin_failed: "贴图失败",
+    zoom: "屏幕放大",
 };
 
 const EN: Strings = Strings {
@@ -52,6 +54,7 @@ const EN: Strings = Strings {
     toggle_penetration: "Toggle click-through",
     pin_from_clipboard: "Pin image",
     pin_failed: "Pin failed",
+    zoom: "Zoom",
 };
 
 static USE_CHINESE: AtomicBool = AtomicBool::new(false);

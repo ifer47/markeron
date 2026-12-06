@@ -18,6 +18,7 @@ fn duplicate_shortcut_errors(shortcuts: &Shortcuts) -> Vec<String> {
         (s.toggle_penetration, shortcuts.toggle_penetration.as_str()),
         (s.screenshot, shortcuts.screenshot.as_str()),
         (s.pin_from_clipboard, shortcuts.pin_from_clipboard.as_str()),
+        (s.zoom, shortcuts.zoom.as_str()),
     ];
     let mut failed = Vec::new();
     for i in 0..actions.len() {
@@ -46,6 +47,7 @@ fn invalid_shortcut_errors(shortcuts: &Shortcuts) -> Vec<String> {
         (s.toggle_penetration, shortcuts.toggle_penetration.as_str()),
         (s.screenshot, shortcuts.screenshot.as_str()),
         (s.pin_from_clipboard, shortcuts.pin_from_clipboard.as_str()),
+        (s.zoom, shortcuts.zoom.as_str()),
     ];
     let mut failed = Vec::new();
     for (label, accel) in actions {
@@ -127,6 +129,7 @@ pub fn save_shortcuts(
         (s.toggle_penetration, &shortcuts.toggle_penetration),
         (s.screenshot, &shortcuts.screenshot),
         (s.pin_from_clipboard, &shortcuts.pin_from_clipboard),
+        (s.zoom, &shortcuts.zoom),
     ];
 
     // Soft validation: OS/other-app occupation — still persist config so one

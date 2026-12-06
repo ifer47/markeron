@@ -12,6 +12,7 @@ import {
   Pin,
   X,
   Feather,
+  ZoomIn,
 } from '@lucide/vue'
 import type { Tool } from '../composables/useDrawing'
 import { isMacOS } from '../utils/platform'
@@ -74,6 +75,10 @@ const props = defineProps<{
   canClear: boolean
   /** Global "clear annotations" accelerator, e.g. `Ctrl+Shift+C`. */
   clearShortcut?: string
+  /** Static zoom is on: the zoom button reads as active (click leaves zoom). */
+  zoomActive?: boolean
+  /** Global zoom accelerator for the tooltip, e.g. `Alt+Shift+Z`. */
+  zoomShortcut?: string
   anchorX: number
   anchorY: number
   pointerX: number
@@ -95,11 +100,15 @@ const emit = defineEmits<{
   togglePenetration: []
   togglePin: []
   exitDrawing: []
+  toggleZoom: []
   panelHover: [hovering: boolean]
   panelDrag: [dragging: boolean]
 }>()
 
 const tools = computed(() => DRAWING_TOOL_DEFS.map((d) => ({ ...d, label: t(`tools.${d.id}`) })))
+const zoomTitle = computed(() =>
+  withShortcut(props.zoomActive ? t('toolbar.exitZoom') : t('toolbar.zoom'), props.zoomShortcut || undefined),
+)
 const selectToolLabel = computed(() => t(`tools.${SELECT_TOOL_DEF.id}`))
 const selectToolTitle = computed(() => withShortcut(selectToolLabel.value, SELECT_TOOL_DEF.key))
 const colors = COLOR_ROWS
@@ -1021,11 +1030,23 @@ onUnmounted(() => {
           </div>
         </div>
 
-        <!-- More / collapse -->
-        <div class="pb-3" :class="showFullPanel ? 'px-3.5' : 'px-3'">
+        <!-- Zoom + more / collapse: the action row above is already full. -->
+        <div class="pb-3 flex items-center gap-1.5" :class="showFullPanel ? 'px-3.5' : 'px-3'">
           <button
             type="button"
-            class="w-full flex items-center justify-center gap-1.5 h-8 border-none rounded-lg cursor-pointer overlay-tool-btn text-[11px] font-sans"
+            class="overlay-toolbar-action shrink-0"
+            :class="zoomActive ? 'overlay-toolbar-action--active' : ''"
+            :title="zoomTitle"
+            :aria-label="zoomTitle"
+            :aria-pressed="!!zoomActive"
+            style="width: 32px; height: 32px; border-radius: 8px"
+            @click="emit('toggleZoom')"
+          >
+            <ZoomIn :size="15" />
+          </button>
+          <button
+            type="button"
+            class="flex-1 min-w-0 flex items-center justify-center gap-1.5 h-8 border-none rounded-lg cursor-pointer overlay-tool-btn text-[11px] font-sans"
             @click="toggleExpanded"
           >
             <component :is="expanded ? ChevronUp : MoreHorizontal" :size="14" />

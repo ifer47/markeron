@@ -41,6 +41,8 @@ const canUndo = ref(false)
 const canRedo = ref(false)
 const canClear = ref(false)
 const clearShortcut = ref('')
+const zoomShortcut = ref('')
+const zoomActive = ref(false)
 const toolbarVisibility = ref<ToolbarVisibility>('space')
 const toolbarPinned = computed(() => isToolbarPinned(toolbarVisibility.value))
 const toolToolbarRef = ref<InstanceType<typeof ToolToolbar> | null>(null)
@@ -67,6 +69,7 @@ function applyOverlayState(state: OverlayStateSync) {
   canUndo.value = state.canUndo
   canRedo.value = state.canRedo
   canClear.value = state.canClear
+  zoomActive.value = state.zoomActive ?? false
 }
 
 function onPointerMove(e: PointerEvent) {
@@ -91,6 +94,13 @@ async function onToolbarPointerUp() {
   // Only notify overlay when a pointer was likely captured there (drawing/dragging).
   // Avoids spurious overlay events on ordinary toolbar clicks.
   await emit(TOOLBAR_POINTER_UP_EVENT)
+}
+
+/** Same path as the global zoom shortcut (it also leaves click-through first). */
+async function onToggleZoom() {
+  // A space popup would sit on top of the magnified view; tuck it away.
+  if (!toolbarPinned.value) await onToolbarClose()
+  await invoke('toggle_zoom')
 }
 
 async function onTogglePenetration() {
@@ -149,6 +159,7 @@ onMounted(async () => {
     const cfg = await invoke<AppConfig>('get_config')
     toolbarVisibility.value = resolveToolbarVisibility(cfg.general)
     clearShortcut.value = cfg.shortcuts.clearDrawing
+    zoomShortcut.value = cfg.shortcuts.zoom ?? ''
     currentTheme = resolveThemePref(cfg.general)
     await applyTheme(currentTheme)
     stopThemeWatch = watchSystemTheme(() => currentTheme)
@@ -193,6 +204,7 @@ onMounted(async () => {
     await listen<AppConfig>('config-changed', (event) => {
       toolbarVisibility.value = resolveToolbarVisibility(event.payload.general)
       clearShortcut.value = event.payload.shortcuts.clearDrawing
+      zoomShortcut.value = event.payload.shortcuts.zoom ?? ''
       currentTheme = resolveThemePref(event.payload.general)
       void applyTheme(currentTheme)
     }),
@@ -254,6 +266,8 @@ onUnmounted(() => {
       :can-redo="canRedo"
       :can-clear="canClear"
       :clear-shortcut="clearShortcut"
+      :zoom-active="zoomActive"
+      :zoom-shortcut="zoomShortcut"
       :anchor-x="pointerX"
       :anchor-y="pointerY"
       :pointer-x="pointerX"
@@ -269,6 +283,7 @@ onUnmounted(() => {
       @toggle-whiteboard="emitToolbarAction({ type: 'toggleWhiteboard' })"
       @copy="emitToolbarAction({ type: 'copy' })"
       @toggle-penetration="onTogglePenetration"
+      @toggle-zoom="onToggleZoom"
       @toggle-pin="emitToolbarAction({ type: 'togglePin' })"
       @exit-drawing="emitToolbarAction({ type: 'exitDrawing' })"
       @close="onToolbarClose"

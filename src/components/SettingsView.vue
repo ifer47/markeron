@@ -37,6 +37,7 @@ const defaultShortcutStrings = computed(() =>
         togglePenetration: 'Command+Shift+X',
         screenshot: 'Alt+S',
         pinFromClipboard: 'Alt+D',
+        zoom: 'Alt+Shift+Z',
       }
     : {
         toggleDrawing: 'Ctrl+Shift+D',
@@ -44,13 +45,21 @@ const defaultShortcutStrings = computed(() =>
         togglePenetration: 'Ctrl+Shift+X',
         screenshot: 'Alt+S',
         pinFromClipboard: 'Alt+D',
+        zoom: 'Alt+Shift+Z',
       },
 )
 
 const helpGlobalKeys = computed(() =>
   isMacOS()
-    ? { toggle: '⌘+⇧+D', clear: '⌘+⇧+C', through: '⌘+⇧+X', screenshot: '⌥+S', pin: '⌥+D' }
-    : { toggle: 'Ctrl+Shift+D', clear: 'Ctrl+Shift+C', through: 'Ctrl+Shift+X', screenshot: 'Alt+S', pin: 'Alt+D' },
+    ? { toggle: '⌘+⇧+D', clear: '⌘+⇧+C', through: '⌘+⇧+X', screenshot: '⌥+S', pin: '⌥+D', zoom: '⌥+⇧+Z' }
+    : {
+        toggle: 'Ctrl+Shift+D',
+        clear: 'Ctrl+Shift+C',
+        through: 'Ctrl+Shift+X',
+        screenshot: 'Alt+S',
+        pin: 'Alt+D',
+        zoom: 'Alt+Shift+Z',
+      },
 )
 
 const helpTools = [
@@ -96,6 +105,7 @@ const helpSections = computed<HelpSectionData[]>(() => {
         { label: t('help.togglePenetration'), keys: global.through, tip: t('help.tips.togglePenetration') },
         { label: t('help.screenshot'), keys: global.screenshot, tip: t('help.tips.screenshot') },
         { label: t('help.pin'), keys: global.pin, tip: t('help.tips.pin') },
+        { label: t('help.zoom'), keys: global.zoom, tip: t('help.tips.zoom') },
       ],
     },
     {
@@ -148,6 +158,24 @@ const helpSections = computed<HelpSectionData[]>(() => {
       ],
     },
     {
+      title: t('help.zoomMode'),
+      rows: [
+        {
+          label: t('help.zoomInOut'),
+          keys: `${t('help.scrollWheel')} / ↑↓`,
+          tip: t('help.tips.zoomInOut'),
+        },
+        { label: t('help.zoomPan'), desc: t('help.zoomPanHint') },
+        { label: t('help.zoomDraw'), desc: t('help.zoomDrawHint'), tip: t('help.tips.zoomDraw') },
+        {
+          label: t('help.zoomResume'),
+          keys: `Esc / ${t('help.scrollWheel')}`,
+          tip: t('help.tips.zoomResume'),
+        },
+        { label: t('help.zoomExit'), keys: 'Esc', tip: t('help.tips.zoomExit') },
+      ],
+    },
+    {
       title: t('help.whiteboardMode'),
       rows: [
         { label: t('help.toggleWhiteboard'), keys: 'W', tip: t('help.tips.toggleWhiteboard') },
@@ -192,6 +220,7 @@ const shortcuts = reactive<AppConfig['shortcuts']>({
   togglePenetration: '',
   screenshot: '',
   pinFromClipboard: '',
+  zoom: '',
 })
 
 const labels = computed<Record<keyof AppConfig['shortcuts'], string>>(() => ({
@@ -200,6 +229,7 @@ const labels = computed<Record<keyof AppConfig['shortcuts'], string>>(() => ({
   togglePenetration: t('settings.shortcutLabels.togglePenetration'),
   screenshot: t('settings.shortcutLabels.screenshot'),
   pinFromClipboard: t('settings.shortcutLabels.pinFromClipboard'),
+  zoom: t('settings.shortcutLabels.zoom'),
 }))
 
 const capturing = ref<keyof AppConfig['shortcuts'] | null>(null)
@@ -318,6 +348,7 @@ async function resetDefaults() {
       togglePenetration: d.togglePenetration,
       screenshot: d.screenshot,
       pinFromClipboard: d.pinFromClipboard,
+      zoom: d.zoom,
     },
   })
   if (res.ok) {
@@ -326,6 +357,7 @@ async function resetDefaults() {
     shortcuts.togglePenetration = d.togglePenetration
     shortcuts.screenshot = d.screenshot
     shortcuts.pinFromClipboard = d.pinFromClipboard
+    shortcuts.zoom = d.zoom
     if (res.failed?.length) {
       message.value = {
         type: 'success',

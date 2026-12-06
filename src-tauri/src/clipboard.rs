@@ -44,7 +44,10 @@ pub fn copy_whiteboard(data_url: String) -> Result<(), String> {
 
 /// Hide / exclude the independent toolbar window so it does not appear in the
 /// clipboard screenshot, then restore it afterward.
-fn with_toolbar_excluded_from_capture<R>(app: &AppHandle, capture: impl FnOnce() -> R) -> R {
+pub(crate) fn with_toolbar_excluded_from_capture<R>(
+    app: &AppHandle,
+    capture: impl FnOnce() -> R,
+) -> R {
     let Some(toolbar) = app.get_webview_window("toolbar") else {
         return capture();
     };

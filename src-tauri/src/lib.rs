@@ -24,6 +24,7 @@ mod theme;
 mod video_compat;
 #[cfg(target_os = "windows")]
 mod win32;
+mod zoom;
 
 use std::sync::Mutex;
 use std::time::Duration;
@@ -123,12 +124,14 @@ pub fn rebuild_tray_menu(app: &AppHandle) -> Result<(), Box<dyn std::error::Erro
     let s = i18n::strings();
     if let Some(tray) = app.tray_by_id("main") {
         let screenshot_item = MenuItemBuilder::with_id("screenshot", s.screenshot).build(app)?;
+        let zoom_item = MenuItemBuilder::with_id("zoom", s.zoom).build(app)?;
         let settings_item = MenuItemBuilder::with_id("settings", s.settings).build(app)?;
         let help_item = MenuItemBuilder::with_id("help", s.help).build(app)?;
         let about_item = MenuItemBuilder::with_id("about", s.about).build(app)?;
         let quit_item = MenuItemBuilder::with_id("quit", s.quit).build(app)?;
         let menu = MenuBuilder::new(app)
             .item(&screenshot_item)
+            .item(&zoom_item)
             .separator()
             .item(&settings_item)
             .item(&help_item)
@@ -374,6 +377,7 @@ pub fn run() {
             capture::capture_is_active,
             capture::get_capture_generation,
             capture::submit_capture_ink,
+            capture::submit_capture_frame,
             capture::get_capture_default_rect,
             capture::get_capture_window_rects,
             capture::capture_hover_rect,
@@ -392,6 +396,9 @@ pub fn run() {
             pin::pin_copy,
             pin::pin_save,
             pin::pin_close,
+            zoom::zoom_capture,
+            zoom::toggle_zoom,
+            zoom::zoom_finish,
         ])
         .setup(|app| {
             let handle = app.handle().clone();
@@ -432,6 +439,7 @@ pub fn run() {
                             warn!("Screenshot failed: {err}");
                         }
                     }
+                    "zoom" => zoom::toggle_zoom_from_tray(app),
                     "settings" => open_settings(app),
                     "help" => open_settings_tab(app, Some("help")),
                     "about" => open_settings_tab(app, Some("about")),

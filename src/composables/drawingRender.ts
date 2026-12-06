@@ -8,7 +8,7 @@ import {
   sampleQuadratic,
   textInkBox,
 } from './drawingGeometry'
-import { isDashableTool, isNonSolidDashStyle, shapeDashPattern } from '../constants/tools'
+import { isDashableTool, isFilledShape, isNonSolidDashStyle, shapeDashPattern } from '../constants/tools'
 import { getActiveTextOutline } from '../constants/textOutline'
 import {
   stampContrastColor,
@@ -285,9 +285,14 @@ export function drawCurvedArrow(ctx: CanvasRenderingContext2D, points: Point[], 
   ctx.restore()
 }
 
-export function drawRect(ctx: CanvasRenderingContext2D, start: Point, end: Point) {
+/**
+ * Rectangle from diagonal corners. `fill` paints the interior with the current fill style
+ * first; the stroke still runs on top so the block keeps the outline's outer edge.
+ */
+export function drawRect(ctx: CanvasRenderingContext2D, start: Point, end: Point, fill = false) {
   ctx.beginPath()
   ctx.rect(start.x, start.y, end.x - start.x, end.y - start.y)
+  if (fill) ctx.fill()
   ctx.stroke()
 }
 
@@ -317,7 +322,7 @@ export function drawEllipse(
   ctx: CanvasRenderingContext2D,
   start: Point,
   end: Point,
-  options?: { lineWidth?: number; showCenter?: boolean },
+  options?: { lineWidth?: number; showCenter?: boolean; fill?: boolean },
 ) {
   const cx = (start.x + end.x) / 2
   const cy = (start.y + end.y) / 2
@@ -326,9 +331,11 @@ export function drawEllipse(
 
   ctx.beginPath()
   ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2)
+  if (options?.fill) ctx.fill()
   ctx.stroke()
 
-  const showCenter = options?.showCenter !== false && isAxisAlignedCircle(start, end)
+  // A filled disc hides its own centre dot, so skip it.
+  const showCenter = options?.showCenter !== false && !options?.fill && isAxisAlignedCircle(start, end)
   if (showCenter) {
     drawCircleCenter(ctx, cx, cy, options?.lineWidth ?? ctx.lineWidth)
   }
@@ -581,8 +588,9 @@ export function drawActionDirect(
         ctx.rotate(rot)
         ctx.translate(-cx, -cy)
       }
-      if (action.tool === 'rect') drawRect(ctx, pts[0], pts[1])
-      else drawEllipse(ctx, pts[0], pts[1], { lineWidth: action.lineWidth })
+      const fill = isFilledShape(action)
+      if (action.tool === 'rect') drawRect(ctx, pts[0], pts[1], fill)
+      else drawEllipse(ctx, pts[0], pts[1], { lineWidth: action.lineWidth, fill })
       break
     }
   }

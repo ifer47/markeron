@@ -132,9 +132,11 @@
       'helpPage.tools.arrowDesc':
         'Arrow pointer line; select it and drag the midpoint to bend; <kbd>D</kbd> cycles dash style',
       'helpPage.tools.rect': 'Rectangle',
-      'helpPage.tools.rectDesc': 'Rectangle outline; <kbd>D</kbd> cycles dash style',
+      'helpPage.tools.rectDesc':
+        'Rectangle; <kbd>D</kbd> cycles dash style; <kbd>F</kbd> toggles solid fill',
       'helpPage.tools.ellipse': 'Ellipse',
-      'helpPage.tools.ellipseDesc': 'Ellipse outline; <kbd>D</kbd> cycles dash style',
+      'helpPage.tools.ellipseDesc':
+        'Ellipse; <kbd>D</kbd> cycles dash style; <kbd>F</kbd> toggles solid fill',
       'helpPage.tools.line': 'Line',
       'helpPage.tools.lineDesc':
         'Straight line segment; select it and drag the midpoint to bend; <kbd>D</kbd> cycles dash style',
@@ -162,12 +164,15 @@
       'helpPage.session.widthKeys': '<kbd>Ctrl</kbd> + scroll',
       'helpPage.session.dash': 'Stroke style',
       'helpPage.session.dashKeys': '<kbd>D</kbd> / <kbd>Shift</kbd>+<kbd>D</kbd>',
+      'helpPage.session.fill': 'Solid fill',
       'helpPage.session.copy': 'Copy screen',
       'helpPage.session.copyKeys': `${copyCombo} <span class="help-key-sep" aria-hidden="true">/</span> ${copyComboMac}`,
       'helpPage.session.widthHint':
         'Pen, laser, arrow, rectangle, ellipse, and line share one width; highlighter and eraser each have their own; text and stamp share one size group. With a selection, edits the selected shapes.',
       'helpPage.session.dashHint':
         'Cycle solid → dashed → dotted for pen, line, arrow, rectangle, and ellipse; with a selection, edits the selected shapes. Shift+D reverses.',
+      'helpPage.session.fillHint':
+        'Toggle a solid fill on rectangles and ellipses, e.g. to cover content on screen; with a selection, edits the selected shapes.',
       'helpPage.draw.eyebrow': '04',
       'helpPage.draw.title': 'Drawing modifiers, colors & whiteboard',
       'helpPage.draw.lead':
@@ -190,6 +195,7 @@
       'helpPage.draw.colorsKeys': '<kbd>Q</kbd> / <kbd>E</kbd>',
       'helpPage.draw.dashStyle': 'Stroke style',
       'helpPage.draw.dashKeys': '<kbd>D</kbd> / <kbd>Shift</kbd>+<kbd>D</kbd>',
+      'helpPage.draw.fill': 'Solid fill',
       'helpPage.draw.rightClick': 'Hold to erase (release restores tool)',
       'helpPage.draw.rightClickKeys': 'Hold right-click',
       'helpPage.draw.boardTitle': 'Whiteboard',
@@ -403,9 +409,9 @@
       'helpPage.tools.arrow': '箭头',
       'helpPage.tools.arrowDesc': '带箭头指示线；选中后拖中点可弯曲；按 <kbd>D</kbd> 循环线型',
       'helpPage.tools.rect': '矩形',
-      'helpPage.tools.rectDesc': '矩形边框；按 <kbd>D</kbd> 循环线型',
+      'helpPage.tools.rectDesc': '矩形；按 <kbd>D</kbd> 循环线型；按 <kbd>F</kbd> 切换实色填充',
       'helpPage.tools.ellipse': '椭圆',
-      'helpPage.tools.ellipseDesc': '椭圆边框；按 <kbd>D</kbd> 循环线型',
+      'helpPage.tools.ellipseDesc': '椭圆；按 <kbd>D</kbd> 循环线型；按 <kbd>F</kbd> 切换实色填充',
       'helpPage.tools.line': '直线',
       'helpPage.tools.lineDesc': '直线段；选中后拖中点可弯曲；按 <kbd>D</kbd> 循环线型',
       'helpPage.tools.eraser': '橡皮擦',
@@ -432,12 +438,15 @@
       'helpPage.session.widthKeys': '<kbd>Ctrl</kbd> + 滚轮',
       'helpPage.session.dash': '线型',
       'helpPage.session.dashKeys': '<kbd>D</kbd> / <kbd>Shift</kbd>+<kbd>D</kbd>',
+      'helpPage.session.fill': '实色填充',
       'helpPage.session.copy': '复制屏幕',
       'helpPage.session.copyKeys': `${copyCombo} <span class="help-key-sep" aria-hidden="true">/</span> ${copyComboMac}`,
       'helpPage.session.widthHint':
         '画笔、激光笔与箭头 / 矩形 / 椭圆 / 直线共用粗细；荧光笔、橡皮擦各自独立；文字与序号共用字号组；选中图形时直接修改选中项。',
       'helpPage.session.dashHint':
         '画笔 / 直线 / 箭头 / 矩形 / 椭圆：实线 → 虚线 → 点线；选中图形时直接修改选中项；Shift+D 反向循环。',
+      'helpPage.session.fillHint':
+        '开关矩形、椭圆的实色填充，可用来遮挡屏幕内容；选中图形时直接修改选中项。',
       'helpPage.draw.eyebrow': '04',
       'helpPage.draw.title': '绘制修饰键、颜色与白板',
       'helpPage.draw.lead': '拖动时按住修饰键吸附形状；无需离开画布即可切换颜色与线型。',
@@ -459,6 +468,7 @@
       'helpPage.draw.colorsKeys': '<kbd>Q</kbd> / <kbd>E</kbd>',
       'helpPage.draw.dashStyle': '线型',
       'helpPage.draw.dashKeys': '<kbd>D</kbd> / <kbd>Shift</kbd>+<kbd>D</kbd>',
+      'helpPage.draw.fill': '实色填充',
       'helpPage.draw.rightClick': '按住擦除（松开恢复原工具）',
       'helpPage.draw.rightClickKeys': '按住右键',
       'helpPage.draw.boardTitle': '白板',

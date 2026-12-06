@@ -312,12 +312,12 @@
             <article class="help-tool-card t-scroll-reveal" data-reveal-delay="1">
               <kbd>4</kbd>
               <h3 data-i18n="helpPage.tools.rect">Rectangle</h3>
-              <p data-i18n="helpPage.tools.rectDesc">Rectangle outline</p>
+              <p data-i18n="helpPage.tools.rectDesc">Rectangle; press F to toggle solid fill</p>
             </article>
             <article class="help-tool-card t-scroll-reveal" data-reveal-delay="2">
               <kbd>5</kbd>
               <h3 data-i18n="helpPage.tools.ellipse">Ellipse</h3>
-              <p data-i18n="helpPage.tools.ellipseDesc">Ellipse outline</p>
+              <p data-i18n="helpPage.tools.ellipseDesc">Ellipse; press F to toggle solid fill</p>
             </article>
             <article class="help-tool-card t-scroll-reveal" data-reveal-delay="0">
               <kbd>6</kbd>
@@ -398,6 +398,10 @@
               </span>
             </div>
             <div class="help-shortcut-row" role="row">
+              <span class="help-shortcut-label" role="cell" data-i18n="helpPage.session.fill">Solid fill</span>
+              <span class="help-shortcut-keys" role="cell"><kbd>F</kbd></span>
+            </div>
+            <div class="help-shortcut-row" role="row">
               <span class="help-shortcut-label" role="cell" data-i18n="helpPage.session.copy">Copy screen</span>
               <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.session.copyKeys">
                 <span class="kbd-combo"><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>C</kbd></span>
@@ -411,6 +415,9 @@
           </p>
           <p class="help-note t-scroll-reveal" data-i18n="helpPage.session.dashHint">
             Cycle solid → dashed → dotted for pen, line, arrow, rectangle, and ellipse; with a selection, edits the selected shapes. Shift+D reverses.
+          </p>
+          <p class="help-note t-scroll-reveal" data-i18n="helpPage.session.fillHint">
+            Toggle a solid fill on rectangles and ellipses, e.g. to cover content on screen; with a selection, edits the selected shapes.
           </p>
         </div>
       </section>
@@ -494,6 +501,10 @@
                     <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.draw.dashKeys">
                       <kbd>D</kbd> / <kbd>Shift</kbd>+<kbd>D</kbd>
                     </span>
+                  </div>
+                  <div class="help-shortcut-row" role="row">
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.draw.fill">Solid fill</span>
+                    <span class="help-shortcut-keys" role="cell"><kbd>F</kbd></span>
                   </div>
                   <div class="help-shortcut-row" role="row">
                     <span class="help-shortcut-label" role="cell" data-i18n="helpPage.draw.rightClick">Color picker</span>

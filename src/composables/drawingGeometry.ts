@@ -1,7 +1,7 @@
 import type { DrawAction, Point } from './drawingTypes'
 import { textOutlinePadding } from '../constants/textOutline'
 import { stampBboxPad, stampRadius } from '../constants/stamp'
-import { isNonSolidDashStyle } from '../constants/tools'
+import { isFilledShape, isNonSolidDashStyle } from '../constants/tools'
 import {
   brushProfileFor,
   connectingQuadPoints,
@@ -377,7 +377,11 @@ export function perfectCircleCornersFromCenter(center: Point, pointer: Point): {
   }
 }
 
-export function hitTestAction(action: DrawAction, p: Point, extraMargin = 0): boolean {
+/**
+ * Point hit test against an action's visible ink. `fillInterior` = false treats a filled
+ * rect / ellipse as its outline only, so drawing on top of a solid block does not grab it.
+ */
+export function hitTestAction(action: DrawAction, p: Point, extraMargin = 0, fillInterior = true): boolean {
   const pts = action.points
   if (pts.length === 0) return false
 
@@ -463,6 +467,18 @@ export function hitTestAction(action: DrawAction, p: Point, extraMargin = 0): bo
       const cy = (rect.y0 + rect.y1) / 2
       const local = rot !== 0 ? rotatePointAround(p, cx, cy, -rot) : p
 
+      // A solid block is grabbable anywhere inside, not only on its outline.
+      if (
+        fillInterior &&
+        isFilledShape(action) &&
+        local.x >= rect.x0 &&
+        local.x <= rect.x1 &&
+        local.y >= rect.y0 &&
+        local.y <= rect.y1
+      ) {
+        return true
+      }
+
       const d1 = distToSeg(local.x, local.y, rect.x0, rect.y0, rect.x1, rect.y0)
       const d2 = distToSeg(local.x, local.y, rect.x1, rect.y0, rect.x1, rect.y1)
       const d3 = distToSeg(local.x, local.y, rect.x1, rect.y1, rect.x0, rect.y1)
@@ -495,6 +511,12 @@ export function hitTestAction(action: DrawAction, p: Point, extraMargin = 0): bo
         local.y > ellipse.cy + ellipse.ry + threshold
       )
         return false
+
+      if (fillInterior && isFilledShape(action)) {
+        const nx = (local.x - ellipse.cx) / ellipse.rx
+        const ny = (local.y - ellipse.cy) / ellipse.ry
+        if (nx * nx + ny * ny <= 1) return true
+      }
 
       let minDist = Infinity
       for (let j = 0; j < 32; j++) {
@@ -963,6 +985,8 @@ export function hitTestActionWithFootprint(action: DrawAction, footprint: Eraser
         { x: rect.x1, y: rect.y1 },
         { x: rect.x0, y: rect.y1 },
       ]
+      // A solid block is erased by touching its interior too.
+      if (isFilledShape(action) && distanceConvexPolygons(local, corners) <= reach) return true
       for (let i = 0; i < corners.length; i++) {
         if (distanceSegmentToConvexPolygon(corners[i], corners[(i + 1) % corners.length], local) <= reach) {
           return true
@@ -986,6 +1010,17 @@ export function hitTestActionWithFootprint(action: DrawAction, footprint: Eraser
       // Dense outline sampling: an eraser cannot tolerate the few-pixel chord error a
       // fixed 32-segment ring produces on a large ellipse.
       const { rx, ry } = ellipse
+      // A solid disc is erased by touching its interior too: a footprint vertex inside the
+      // ellipse, or the footprint covering the centre. Edge crossings fall to the ring test.
+      if (isFilledShape(action)) {
+        const centre = { x: ellipse.cx, y: ellipse.cy }
+        if (pointInConvexPolygon(centre, local)) return true
+        for (const v of local) {
+          const nx = (v.x - ellipse.cx) / rx
+          const ny = (v.y - ellipse.cy) / ry
+          if (nx * nx + ny * ny <= 1) return true
+        }
+      }
       const segments = ellipseRingSegments(rx, ry)
       let previous = { x: ellipse.cx + rx, y: ellipse.cy }
       for (let i = 1; i <= segments; i++) {

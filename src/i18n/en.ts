@@ -21,6 +21,8 @@ export default {
     strokeSolid: 'Solid',
     strokeDashed: 'Dashed',
     strokeDotted: 'Dotted',
+    shapeFilled: 'Solid fill',
+    shapeOutline: 'Outline',
   },
   toolDesc: {
     select:
@@ -30,8 +32,8 @@ export default {
     laser: 'Temporary ink that fades away; press 8 again to switch crosshair / dot cursor',
     arrow:
       'Arrow pointer line; press 3 again to switch crosshair / dot cursor; drag the midpoint to bend; D cycles dash style',
-    rect: 'Rectangle outline; press 4 again to switch crosshair / dot cursor; D cycles dash style',
-    ellipse: 'Ellipse outline; press 5 again to switch crosshair / dot cursor; D cycles dash style',
+    rect: 'Rectangle; press 4 again to switch crosshair / dot cursor; D cycles dash style; F toggles solid fill',
+    ellipse: 'Ellipse; press 5 again to switch crosshair / dot cursor; D cycles dash style; F toggles solid fill',
     line: 'Straight line segment; press 6 again to switch crosshair / dot cursor; drag the midpoint to bend; D cycles dash style',
     eraser: 'Stroke or object erase; press 7 again to switch',
     text: 'Double-click to place, scroll to resize',
@@ -289,6 +291,7 @@ export default {
     nextColor: 'Next color',
     toggleDash: 'Stroke style',
     reverseDash: 'Reverse style',
+    toggleFill: 'Solid fill',
     rightClickErase: 'Erase',
     mouseRightClick: 'right-click',
     toggleWhiteboard: 'Whiteboard',
@@ -337,6 +340,8 @@ export default {
       nextColor: 'Cycles colors the opposite way.',
       toggleDash: 'Solid → dashed → dotted for pen, line, arrow, rectangle and ellipse.',
       reverseDash: 'Cycles the other way round.',
+      toggleFill:
+        'Turns solid fill on or off for rectangles and ellipses, e.g. to cover content. With a selection, edits the selected shapes.',
       rightClickErase: 'Hold the right button to erase temporarily; release to go back.',
       toggleWhiteboard: 'Enter or leave the whiteboard; its content is kept separately.',
       exitWhiteboard: 'Esc leaves the whiteboard.',

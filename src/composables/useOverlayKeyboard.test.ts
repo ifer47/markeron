@@ -56,6 +56,7 @@ function createActions(): KeyboardActions & { calls: Record<string, unknown[][]>
     cycleCrosshairCursorStyle: make('cycleCrosshairCursorStyle') as KeyboardActions['cycleCrosshairCursorStyle'],
     showCrosshairTip: make('showCrosshairTip') as KeyboardActions['showCrosshairTip'],
     cycleShapeDash: make('cycleShapeDash') as KeyboardActions['cycleShapeDash'],
+    toggleShapeFill: make('toggleShapeFill') as KeyboardActions['toggleShapeFill'],
     nudgeSelected: make('nudgeSelected') as KeyboardActions['nudgeSelected'],
     selectAll: make('selectAll') as KeyboardActions['selectAll'],
     undo: make('undo') as KeyboardActions['undo'],
@@ -519,6 +520,27 @@ describe('useOverlayKeyboard', () => {
       expect(actions.calls.cycleShapeDash).toHaveLength(0)
       handler(key('d', { metaKey: true }))
       expect(actions.calls.cycleShapeDash).toHaveLength(0)
+    })
+  })
+
+  describe('shape fill toggle', () => {
+    it('F toggles fill', () => {
+      handler(key('f'))
+      handler(key('F'))
+      expect(actions.calls.toggleShapeFill).toHaveLength(2)
+    })
+
+    it('ignores auto-repeat so holding F does not flicker', () => {
+      handler(key('f', { repeat: true }))
+      expect(actions.calls.toggleShapeFill).toHaveLength(0)
+    })
+
+    it('ignores modified F chords (Ctrl/Cmd/Alt/Shift+F)', () => {
+      handler(key('f', { ctrlKey: true }))
+      handler(key('f', { metaKey: true }))
+      handler(key('f', { altKey: true }))
+      handler(key('F', { shiftKey: true }))
+      expect(actions.calls.toggleShapeFill).toHaveLength(0)
     })
   })
 

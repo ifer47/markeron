@@ -1787,6 +1787,99 @@ describe('useDrawing', () => {
     })
   })
 
+  describe('shape fill', () => {
+    function addShape(tool: 'rect' | 'ellipse' | 'line', x0: number, y0: number, x1: number, y1: number) {
+      drawing.currentTool.value = tool
+      drawing.startDraw({ x: x0, y: y0 })
+      drawing.draw({ x: x1, y: y1 })
+      drawing.endDraw()
+      // An ellipse does not pass through its drag corner; probe its rightmost point.
+      const probe = tool === 'ellipse' ? { x: x1, y: (y0 + y1) / 2 } : { x: x0, y: y0 }
+      return drawing.findActionAt(probe)!.action
+    }
+
+    it('records the session fill on rect / ellipse only, and selects filled shapes from inside', () => {
+      drawing.setShapeFill(true)
+
+      const rect = addShape('rect', 10, 10, 110, 110)
+      expect(rect.fill).toBe(true)
+      expect(drawing.findActionAt({ x: 60, y: 60 })?.action).toBe(rect)
+      // Outline-only lookup (drag hover with a drawing tool) leaves the interior drawable.
+      expect(drawing.findActionAt({ x: 60, y: 60 }, 0, false)).toBeNull()
+      expect(drawing.findActionAt({ x: 10, y: 60 }, 0, false)?.action).toBe(rect)
+
+      const ellipse = addShape('ellipse', 200, 10, 300, 110)
+      expect(ellipse.fill).toBe(true)
+
+      const line = addShape('line', 0, 200, 100, 200)
+      expect(line.fill).toBeUndefined()
+
+      drawing.setShapeFill(false)
+      const outline = addShape('rect', 400, 10, 500, 110)
+      expect(outline.fill).toBeUndefined()
+      expect(drawing.findActionAt({ x: 450, y: 60 })).toBeNull()
+    })
+
+    it('can switch fill mid-gesture on a shape', () => {
+      drawing.currentTool.value = 'rect'
+      drawing.startDraw({ x: 0, y: 0 })
+      drawing.draw({ x: 40, y: 30 })
+      drawing.setShapeFill(true)
+      drawing.endDraw()
+      expect(drawing.findActionAt({ x: 0, y: 0 })!.action.fill).toBe(true)
+    })
+
+    it('returns false without a fillable selection', () => {
+      expect(drawing.toggleSelectedFill()).toBe(false)
+
+      const line = addShape('line', 0, 200, 100, 200)
+      drawing.setSelection([line])
+      expect(drawing.toggleSelectedFill()).toBe(false)
+      expect(line.fill).toBeUndefined()
+      expect(drawing.shapeFill.value).toBe(false)
+    })
+
+    it('toggles the selected shapes, skips other tools, and is undoable', () => {
+      const rect = addShape('rect', 10, 10, 80, 60)
+      const ellipse = addShape('ellipse', 200, 10, 300, 110)
+      const line = addShape('line', 0, 200, 100, 200)
+      drawing.setSelection([rect, ellipse, line])
+
+      expect(drawing.toggleSelectedFill()).toBe(true)
+      expect(rect.fill).toBe(true)
+      expect(ellipse.fill).toBe(true)
+      expect(line.fill).toBeUndefined()
+      expect(drawing.shapeFill.value).toBe(true)
+
+      drawing.undo()
+      expect(rect.fill).toBeUndefined()
+      expect(ellipse.fill).toBeUndefined()
+      drawing.redo()
+      expect(rect.fill).toBe(true)
+      expect(ellipse.fill).toBe(true)
+
+      drawing.toggleSelectedFill()
+      expect(rect.fill).toBeUndefined()
+      expect(drawing.shapeFill.value).toBe(false)
+    })
+
+    it('makes a mixed selection follow the first shape', () => {
+      const rect = addShape('rect', 10, 10, 80, 60)
+      const ellipse = addShape('ellipse', 200, 10, 300, 110)
+      ellipse.fill = true
+      drawing.setSelection([rect, ellipse])
+
+      drawing.toggleSelectedFill()
+      expect(rect.fill).toBe(true)
+      expect(ellipse.fill).toBe(true)
+
+      // Only the rect changed, so undo restores the mixed state.
+      drawing.undo()
+      expect(rect.fill).toBeUndefined()
+      expect(ellipse.fill).toBe(true)
+    })
+  })
+
   describe('selected dash style', () => {
     function addRect(x0: number, y0: number, x1: number, y1: number) {
       drawing.currentTool.value = 'rect'

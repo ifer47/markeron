@@ -486,3 +486,74 @@ describe('drawingRender circle center', () => {
     expect(ctx.fill).not.toHaveBeenCalled()
   })
 })
+
+describe('drawingRender solid fill', () => {
+  function makeShapeContext(calls: string[]) {
+    let fillStyle = ''
+    return {
+      save: vi.fn(),
+      restore: vi.fn(),
+      beginPath: vi.fn(),
+      translate: vi.fn(),
+      rotate: vi.fn(),
+      rect: vi.fn(),
+      ellipse: vi.fn(),
+      arc: vi.fn(() => calls.push('arc')),
+      stroke: vi.fn(() => calls.push('stroke')),
+      fill: vi.fn(() => calls.push(`fill:${fillStyle}`)),
+      setLineDash: vi.fn(),
+      globalAlpha: 1,
+      globalCompositeOperation: 'source-over',
+      strokeStyle: '',
+      get fillStyle() {
+        return fillStyle
+      },
+      set fillStyle(value: string) {
+        fillStyle = value
+      },
+      lineWidth: 1,
+      lineCap: 'butt',
+      lineJoin: 'miter',
+    } as unknown as CanvasRenderingContext2D
+  }
+
+  function shape(tool: 'rect' | 'ellipse', overrides: Partial<DrawAction> = {}): DrawAction {
+    return {
+      tool,
+      color: '#123456',
+      lineWidth: 3,
+      opacity: 1,
+      points: [
+        { x: 0, y: 0 },
+        { x: 100, y: 100 },
+      ],
+      ...overrides,
+    }
+  }
+
+  it('fills a filled rect in its color, then strokes the outline on top', () => {
+    const calls: string[] = []
+    drawActionDirect(makeShapeContext(calls), shape('rect', { fill: true }))
+    expect(calls).toEqual(['fill:#123456', 'stroke'])
+  })
+
+  it('only strokes an outline rect', () => {
+    const calls: string[] = []
+    drawActionDirect(makeShapeContext(calls), shape('rect'))
+    expect(calls).toEqual(['stroke'])
+  })
+
+  it('fills a filled circle without drawing the hidden centre dot', () => {
+    const calls: string[] = []
+    drawActionDirect(makeShapeContext(calls), shape('ellipse', { fill: true }))
+    expect(calls).toEqual(['fill:#123456', 'stroke'])
+  })
+
+  it('ignores the fill flag on tools that cannot be filled', () => {
+    const calls: string[] = []
+    const ctx = makeShapeContext(calls)
+    Object.assign(ctx, { moveTo: vi.fn(), lineTo: vi.fn() })
+    drawActionDirect(ctx, { ...shape('rect', { fill: true }), tool: 'line' })
+    expect(calls).toEqual(['stroke'])
+  })
+})

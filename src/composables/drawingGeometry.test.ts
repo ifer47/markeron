@@ -765,6 +765,41 @@ describe('hitTestAction', () => {
       expect(hitTestAction(action, { x: 100, y: 100 })).toBe(false)
     })
 
+    it('hits anywhere inside a filled rectangle', () => {
+      const action = makeAction({
+        tool: 'rect',
+        lineWidth: 3,
+        fill: true,
+        points: [
+          { x: 0, y: 0 },
+          { x: 200, y: 200 },
+        ],
+        bbox: { x1: -15, y1: -15, x2: 215, y2: 215 },
+      })
+      expect(hitTestAction(action, { x: 100, y: 100 })).toBe(true)
+      // Outline-only probe (drag mode with a drawing tool): the interior stays free to draw on.
+      expect(hitTestAction(action, { x: 100, y: 100 }, 0, false)).toBe(false)
+      expect(hitTestAction(action, { x: 100, y: 1 }, 0, false)).toBe(true)
+    })
+
+    it('hits inside a filled rotated rectangle only within its rotated frame', () => {
+      const action = makeAction({
+        tool: 'rect',
+        lineWidth: 2,
+        fill: true,
+        rotation: Math.PI / 4,
+        points: [
+          { x: 0, y: 0 },
+          { x: 200, y: 200 },
+        ],
+        bbox: { x1: -50, y1: -50, x2: 250, y2: 250 },
+      })
+      updateShapeHitCache(action)
+      expect(hitTestAction(action, { x: 100, y: 100 })).toBe(true)
+      // Inside the upright square but beyond the edge of the 45° rotated one.
+      expect(hitTestAction(action, { x: 20, y: 20 })).toBe(false)
+    })
+
     it('uses cached rectHit when available', () => {
       const action = makeAction({
         tool: 'rect',
@@ -817,6 +852,24 @@ describe('hitTestAction', () => {
         bbox: { x1: -15, y1: -15, x2: 215, y2: 215 },
       })
       expect(hitTestAction(action, { x: 100, y: 100 })).toBe(false)
+    })
+
+    it('hits inside a filled ellipse but not in its bbox corners', () => {
+      const action = makeAction({
+        tool: 'ellipse',
+        lineWidth: 3,
+        fill: true,
+        points: [
+          { x: 0, y: 0 },
+          { x: 200, y: 200 },
+        ],
+        ellipseHit: { cx: 100, cy: 100, rx: 100, ry: 100 },
+        bbox: { x1: -15, y1: -15, x2: 215, y2: 215 },
+      })
+      expect(hitTestAction(action, { x: 100, y: 100 })).toBe(true)
+      expect(hitTestAction(action, { x: 20, y: 20 })).toBe(false)
+      expect(hitTestAction(action, { x: 100, y: 100 }, 0, false)).toBe(false)
+      expect(hitTestAction(action, { x: 200, y: 100 }, 0, false)).toBe(true)
     })
 
     it('hits a degenerate (tiny) ellipse at its center', () => {
@@ -1396,6 +1449,70 @@ describe('hitTestActionWithFootprint', () => {
       expect(hitTestActionWithFootprint(ellipse, squareProbe(205 - 0.01, 50, 4))).toBe(true)
       expect(hitTestActionWithFootprint(ellipse, squareProbe(205 + 0.01, 50, 4))).toBe(false)
       expect(hitTestActionWithFootprint(ellipse, squareProbe(100, 50, 4))).toBe(false)
+    })
+
+    it('erases a filled rect from its interior, but not from outside', () => {
+      const rect = makeAction({
+        tool: 'rect',
+        lineWidth: 4,
+        fill: true,
+        points: [
+          { x: 0, y: 0 },
+          { x: 100, y: 100 },
+        ],
+        bbox: { x1: -20, y1: -20, x2: 120, y2: 120 },
+      })
+      expect(hitTestActionWithFootprint(rect, squareProbe(50, 50, 4))).toBe(true)
+      expect(hitTestActionWithFootprint(rect, squareProbe(106 + 0.01, 50, 4))).toBe(false)
+    })
+
+    it('erases a filled rotated rect inside its rotated frame only', () => {
+      const rect = makeAction({
+        tool: 'rect',
+        lineWidth: 2,
+        fill: true,
+        rotation: Math.PI / 4,
+        points: [
+          { x: 50, y: 50 },
+          { x: 150, y: 150 },
+        ],
+        bbox: { x1: -50, y1: -50, x2: 250, y2: 250 },
+      })
+      updateShapeHitCache(rect)
+      expect(hitTestActionWithFootprint(rect, squareProbe(100, 100, 2))).toBe(true)
+      // (55, 55) is inside the upright square but outside the 45° rotated one.
+      expect(hitTestActionWithFootprint(rect, squareProbe(55, 55, 2))).toBe(false)
+    })
+
+    it('erases a filled ellipse from its interior, including a probe covering the centre', () => {
+      const ellipse = makeAction({
+        tool: 'ellipse',
+        lineWidth: 2,
+        fill: true,
+        points: [
+          { x: 0, y: 0 },
+          { x: 200, y: 100 },
+        ],
+        bbox: { x1: -20, y1: -20, x2: 220, y2: 120 },
+      })
+      expect(hitTestActionWithFootprint(ellipse, squareProbe(150, 50, 4))).toBe(true)
+      expect(hitTestActionWithFootprint(ellipse, squareProbe(100, 50, 4))).toBe(true)
+      // Bbox corner region lies outside the ellipse.
+      expect(hitTestActionWithFootprint(ellipse, squareProbe(10, 8, 2))).toBe(false)
+    })
+
+    it('ignores the fill flag on tools that cannot be filled', () => {
+      const line = makeAction({
+        tool: 'line',
+        lineWidth: 2,
+        fill: true,
+        points: [
+          { x: 0, y: 0 },
+          { x: 100, y: 100 },
+        ],
+        bbox: { x1: -10, y1: -10, x2: 110, y2: 110 },
+      })
+      expect(hitTestActionWithFootprint(line, squareProbe(80, 20, 4))).toBe(false)
     })
   })
 

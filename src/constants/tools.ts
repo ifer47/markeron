@@ -133,6 +133,9 @@ const STROKE_TOOLS = new Set<Tool>(['pen', 'laser', 'arrow', 'rect', 'ellipse', 
 /** Tools that honor the session stroke dash style (D / Shift+D). */
 const DASHABLE_TOOLS = new Set<Tool>(['pen', 'line', 'arrow', 'rect', 'ellipse'])
 
+/** Closed shapes that can be painted as a solid block (F). */
+const FILLABLE_TOOLS = new Set<Tool>(['rect', 'ellipse'])
+
 /** Solid → dashed → dotted → solid (D); Shift+D reverses. */
 export const STROKE_DASH_STYLES: readonly StrokeDashStyle[] = ['solid', 'dashed', 'dotted']
 
@@ -150,6 +153,15 @@ export function isStrokeTool(tool: Tool): boolean {
 
 export function isDashableTool(tool: Tool): boolean {
   return DASHABLE_TOOLS.has(tool)
+}
+
+export function isFillableTool(tool: Tool): boolean {
+  return FILLABLE_TOOLS.has(tool)
+}
+
+/** True when the action is a closed shape painted as a solid block. */
+export function isFilledShape(action: { tool: Tool; fill?: boolean }): boolean {
+  return action.fill === true && FILLABLE_TOOLS.has(action.tool)
 }
 
 export function normalizeStrokeDashStyle(value: unknown): StrokeDashStyle {

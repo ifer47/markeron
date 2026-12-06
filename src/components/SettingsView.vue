@@ -143,6 +143,7 @@ const helpSections = computed<HelpSectionData[]>(() => {
         { label: t('help.nextColor'), keys: 'E', tip: t('help.tips.nextColor') },
         { label: t('help.toggleDash'), keys: 'D', tip: t('help.tips.toggleDash') },
         { label: t('help.reverseDash'), keys: `${shift}+D`, tip: t('help.tips.reverseDash') },
+        { label: t('help.toggleFill'), keys: 'F', tip: t('help.tips.toggleFill') },
         { label: t('help.rightClickErase'), keys: t('help.mouseRightClick'), tip: t('help.tips.rightClickErase') },
       ],
     },

@@ -59,6 +59,8 @@ export interface KeyboardActions {
   showCrosshairTip?: () => void
   /** Cycle solid → dashed → dotted (D) or reverse (Shift+D). */
   cycleShapeDash?: (direction: 1 | -1) => void
+  /** Toggle solid fill for rect / ellipse (F). */
+  toggleShapeFill?: () => void
   /** Arrow-key nudge of the current selection (Shift = 10px). */
   nudgeSelected?: (dx: number, dy: number) => boolean
   /** Double-press V: select all, or clear when everything is selected. */
@@ -273,6 +275,14 @@ export function createKeyDownHandler(ctx: KeyboardContext, actions: KeyboardActi
     if ((e.key === 'd' || e.key === 'D') && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault()
       actions.cycleShapeDash?.(e.shiftKey ? -1 : 1)
+      return
+    }
+
+    // Solid fill toggle (rect, ellipse): F. Ignore modifiers so OS chords (⌘F / Ctrl+F) pass.
+    if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+      e.preventDefault()
+      if (e.repeat) return
+      actions.toggleShapeFill?.()
       return
     }
 

@@ -39,6 +39,7 @@ import {
   eraserCursorDiameter,
   toStoredLineWidths,
   isDashableTool,
+  isFillableTool,
   nextStrokeDashStyle,
   resolveLineWidths,
   type StrokeDashStyle,
@@ -374,6 +375,9 @@ const {
   shapeDashStyle,
   setShapeDashStyle,
   cycleSelectedDashStyle,
+  shapeFill,
+  setShapeFill,
+  toggleSelectedFill,
   setSelectedColor,
   cycleSelectedColor,
   setSelectedLineWidth,
@@ -1670,7 +1674,9 @@ function onPointerMove(e: PointerEvent) {
             !textBoxPos.value &&
             wantsHoverHitTest()
           ) {
-            hoveredActionInfo.value = findActionAt(mousePos.value)
+            // Only the select tool grabs a solid block by its interior; drawing tools in
+            // drag mode keep the outline so strokes can land on top of the block.
+            hoveredActionInfo.value = findActionAt(mousePos.value, 0, currentTool.value === 'select')
             if (currentTool.value === 'select') {
               const handle =
                 selectedActions.value.length > 1
@@ -1968,6 +1974,26 @@ function cycleShapeDash(direction: 1 | -1 = 1, reason: 'keyboard' = 'keyboard') 
   logActionEvent('shape dash cycled', { style: next, direction, reason })
 }
 
+function showShapeFillTip() {
+  showTip(shapeFill.value ? t('tools.shapeFilled') : t('tools.shapeOutline'))
+}
+
+function toggleShapeFill(reason: 'keyboard' = 'keyboard') {
+  // A selection wins over the session fill: F edits the selected shapes instead
+  // of only preparing the next one. Skip it while a gesture owns the canvas —
+  // right-button erase keeps the selection alive, so a mid-erase F must not edit
+  // the hidden shapes.
+  if (!isDrawing.value && toggleSelectedFill()) {
+    showShapeFillTip()
+    logActionEvent('shape fill toggled', { fill: shapeFill.value, reason, target: 'selection' })
+    return
+  }
+  if (!isFillableTool(currentTool.value)) return
+  setShapeFill(!shapeFill.value)
+  showShapeFillTip()
+  logActionEvent('shape fill toggled', { fill: shapeFill.value, reason })
+}
+
 function resetStampCounter() {
   const label = resetActiveStampCounter()
   showTip(t('tools.stampReset', { label }))
@@ -2010,6 +2036,7 @@ const handleDrawingKeyDown = createKeyDownHandler(
     cycleCrosshairCursorStyle,
     showCrosshairTip,
     cycleShapeDash,
+    toggleShapeFill,
     nudgeSelected,
     selectAll: () => {
       selectAllAnnotations('keyboard')

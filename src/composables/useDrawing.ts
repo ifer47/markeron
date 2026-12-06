@@ -93,6 +93,7 @@ import {
   eraserLineWidth,
   highlighterLineWidth,
   isDashableTool,
+  isFillableTool,
   isNonSolidDashStyle,
   isStrokeTool,
   nextStrokeDashStyle,
@@ -145,6 +146,8 @@ export function useDrawing(
   const laserMode = ref<LaserMode>('trail')
   /** Session stroke dash style for pen / shapes (D / Shift+D). */
   const shapeDashStyle = ref<StrokeDashStyle>('solid')
+  /** Session solid fill for rect / ellipse (F). */
+  const shapeFill = ref(false)
 
   /** Live ink buffer needs rebake (declared early for mid-gesture width sync). */
   let inkPreviewDirty = true
@@ -265,6 +268,53 @@ export function useDrawing(
     }
 
     // Pen ink is a baked ribbon; drop the history cache so the new dash is used.
+    invalidateCache()
+    previewDirty = true
+    flushRender()
+    return true
+  }
+
+  /** Set the session fill used by the next rect / ellipse; also applies to the shape being drawn. */
+  function setShapeFill(fill: boolean) {
+    shapeFill.value = fill
+    const action = currentAction.value
+    if (isDrawing.value && action && isFillableTool(action.tool)) {
+      action.fill = fill ? true : undefined
+      previewDirty = true
+      scheduleRender()
+    }
+  }
+
+  /**
+   * Toggle solid fill on the selected rect / ellipse actions (F).
+   * Mixed selections all follow the first target's flipped state.
+   * Returns false when the selection has no fillable action, so the caller can
+   * fall back to the session fill used by the next drawing.
+   */
+  function toggleSelectedFill(): boolean {
+    const targets = selectedActions.value.filter(
+      (action) => isFillableTool(action.tool) && history.indexOf(action) !== -1,
+    )
+    if (targets.length === 0) return false
+
+    const next = targets[0].fill !== true
+    const nextFill = next ? true : undefined
+    const items: { action: DrawAction; before: boolean | undefined; after: boolean | undefined }[] = []
+    for (const action of targets) {
+      if (action.fill === nextFill) continue
+      items.push({ action, before: action.fill, after: nextFill })
+      action.fill = nextFill
+    }
+
+    // Keep the session fill (next shape) aligned with the edit.
+    shapeFill.value = next
+
+    if (items.length > 0) {
+      undoStack.push({ type: 'fill', items })
+      redoStack.length = 0
+      markHistoryStacksChanged()
+    }
+
     invalidateCache()
     previewDirty = true
     flushRender()
@@ -504,6 +554,10 @@ export function useDrawing(
     | {
         type: 'style'
         items: { action: DrawAction; before: StrokeDashStyle | undefined; after: StrokeDashStyle | undefined }[]
+      }
+    | {
+        type: 'fill'
+        items: { action: DrawAction; before: boolean | undefined; after: boolean | undefined }[]
       }
     | {
         type: 'color'
@@ -2039,6 +2093,7 @@ export function useDrawing(
       points: [startPoint],
       pointerType: point.pointerType ?? 'mouse',
       ...(dashNow ? { dashStyle: dashNow } : {}),
+      ...(shapeFill.value && isFillableTool(currentTool.value) ? { fill: true } : {}),
     }
     previewDirty = true
     if (useInkBuffer) {
@@ -3041,6 +3096,7 @@ export function useDrawing(
       case 'dragBatch':
       case 'nudge':
       case 'style':
+      case 'fill':
       case 'color':
       case 'lineWidth':
         actions = entry.items.map((item) => item.action)
@@ -3091,6 +3147,8 @@ export function useDrawing(
         item.action.dashStyle = item.before
         pathCache.delete(item.action)
       }
+    } else if (entry.type === 'fill') {
+      for (const item of entry.items) item.action.fill = item.before
     } else if (entry.type === 'color') {
       for (const item of entry.items) {
         item.action.color = item.before
@@ -3195,6 +3253,8 @@ export function useDrawing(
         item.action.dashStyle = item.after
         pathCache.delete(item.action)
       }
+    } else if (entry.type === 'fill') {
+      for (const item of entry.items) item.action.fill = item.after
     } else if (entry.type === 'color') {
       for (const item of entry.items) {
         item.action.color = item.after
@@ -3473,7 +3533,8 @@ export function useDrawing(
     flushRender()
   }
 
-  function findActionAt(p: Point, extraMargin = 0): { action: DrawAction; index: number } | null {
+  /** Topmost action under `p`. `fillInterior` = false ignores the inside of solid blocks. */
+  function findActionAt(p: Point, extraMargin = 0, fillInterior = true): { action: DrawAction; index: number } | null {
     ensureHitGrid()
     ensureHistoryIndex()
 
@@ -3497,7 +3558,7 @@ export function useDrawing(
         }
       }
 
-      if (hitTestAction(action, p, extraMargin)) {
+      if (hitTestAction(action, p, extraMargin, fillInterior)) {
         const index = historyIndexMap.get(action)
         if (index !== undefined && index < history.length && history[index] === action) {
           return { action, index }
@@ -3573,6 +3634,9 @@ export function useDrawing(
     shapeDashStyle,
     setShapeDashStyle,
     cycleSelectedDashStyle,
+    shapeFill,
+    setShapeFill,
+    toggleSelectedFill,
     setSelectedColor,
     cycleSelectedColor,
     setSelectedLineWidth,

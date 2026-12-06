@@ -66,6 +66,11 @@ export interface DrawAction {
    */
   dashStyle?: StrokeDashStyle
   /**
+   * Rect / ellipse painted as a solid block in `color` (F), e.g. to cover content.
+   * Omitted or false = outline only.
+   */
+  fill?: boolean
+  /**
    * Pen / highlighter stroke locked to a straight line by holding still.
    * A bent locked stroke stores `[start, control, end]` like a curved line.
    */

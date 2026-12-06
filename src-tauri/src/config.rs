@@ -632,11 +632,40 @@ impl Default for AppConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SaveResult {
-    pub ok: bool,
+/// Why a shortcut could not be used.
+///
+/// `invalid` / `duplicate` block the whole save; `unavailable` (the OS or
+/// another app owns the chord) is a warning — the config is still persisted so
+/// one occupied binding cannot trap the user on a stale value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ShortcutIssueKind {
+    Invalid,
+    Duplicate,
+    Unavailable,
+}
+
+/// One per-action shortcut problem, rendered inline by the settings UI.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShortcutIssue {
+    /// Config key of the offending action, e.g. `zoom`.
+    pub action: &'static str,
+    pub kind: ShortcutIssueKind,
+    /// The accelerator as stored in config.
+    pub keys: String,
+    /// For duplicates: config key of the action this one collides with.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub failed: Option<Vec<String>>,
+    pub conflicts_with: Option<&'static str>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShortcutSaveResult {
+    /// False when a hard problem blocked the save; `issues` then lists every
+    /// offending action and the previously saved bindings stay in effect.
+    pub ok: bool,
+    pub issues: Vec<ShortcutIssue>,
 }
 
 pub struct AppState {
@@ -1489,21 +1518,28 @@ mod tests {
     }
 
     #[test]
-    fn save_result_serializes_correctly() {
-        let success = SaveResult {
+    fn shortcut_save_result_serializes_correctly() {
+        let success = ShortcutSaveResult {
             ok: true,
-            failed: None,
+            issues: Vec::new(),
         };
         let json = serde_json::to_string(&success).unwrap();
-        assert_eq!(json, r#"{"ok":true}"#);
+        assert_eq!(json, r#"{"ok":true,"issues":[]}"#);
 
-        let failure = SaveResult {
+        let failure = ShortcutSaveResult {
             ok: false,
-            failed: Some(vec!["Toggle: Bad+Key".to_string()]),
+            issues: vec![ShortcutIssue {
+                action: "zoom",
+                kind: ShortcutIssueKind::Duplicate,
+                keys: "Ctrl+Shift+Z".to_string(),
+                conflicts_with: Some("toggleDrawing"),
+            }],
         };
         let json = serde_json::to_string(&failure).unwrap();
-        assert!(json.contains("\"ok\":false"));
-        assert!(json.contains("Bad+Key"));
+        assert_eq!(
+            json,
+            r#"{"ok":false,"issues":[{"action":"zoom","kind":"duplicate","keys":"Ctrl+Shift+Z","conflictsWith":"toggleDrawing"}]}"#
+        );
     }
 
     #[test]

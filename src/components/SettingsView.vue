@@ -2,7 +2,13 @@
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import type { AppConfig, SaveResult } from '../types/app'
+import type { AppConfig, ShortcutIssue, ShortcutSaveResult } from '../types/app'
+import {
+  evaluateShortcut,
+  isBlockingConflict,
+  type ShortcutAction,
+  type ShortcutConflict,
+} from '../utils/shortcutConflicts'
 import { resolveDragMode, type DragMode } from '../utils/dragMode'
 import { applyTheme, watchSystemTheme, type ThemePreference } from '../composables/useAppTheme'
 import { resolveDefaultEntryMode, type DefaultEntryMode } from '../utils/entryMode'
@@ -232,10 +238,23 @@ const labels = computed<Record<keyof AppConfig['shortcuts'], string>>(() => ({
   zoom: t('settings.shortcutLabels.zoom'),
 }))
 
-const capturing = ref<keyof AppConfig['shortcuts'] | null>(null)
+const capturing = ref<ShortcutAction | null>(null)
 const capturedKeys = ref('')
 const saving = ref(false)
 const message = ref<{ type: 'success' | 'error'; text: string } | null>(null)
+
+/** A captured combo that must not be applied as-is (conflict or invalid format). */
+interface PendingShortcut {
+  action: ShortcutAction
+  keys: string
+  conflicts: ShortcutConflict[]
+}
+
+/** An issue attached to a row: recorder conflicts plus OS registration failures. */
+type RowIssue = ShortcutConflict | { kind: 'unavailable'; keys: string }
+
+const pendingShortcut = ref<PendingShortcut | null>(null)
+const rowIssues = ref<Partial<Record<ShortcutAction, RowIssue[]>>>({})
 
 const keyMap: Record<string, string> = {
   ArrowUp: 'Up',
@@ -248,16 +267,102 @@ const keyMap: Record<string, string> = {
   AudioVolumeMute: 'VolumeMute',
 }
 
-function startCapture(action: keyof AppConfig['shortcuts']) {
+function startCapture(action: ShortcutAction) {
   capturing.value = action
   capturedKeys.value = ''
+  pendingShortcut.value = null
   message.value = null
+  delete rowIssues.value[action]
 }
 
 function cancelCapture() {
   capturing.value = null
   capturedKeys.value = ''
+  pendingShortcut.value = null
 }
+
+function issueText(issue: RowIssue): string {
+  switch (issue.kind) {
+    case 'duplicate':
+      return t('settings.shortcutConflictDuplicate', {
+        action: issue.action ? labels.value[issue.action] : '',
+      })
+    case 'session':
+      return t('settings.shortcutConflictSession', {
+        action: issue.nameKey ? t(issue.nameKey) : '',
+      })
+    case 'system':
+      return t('settings.shortcutConflictSystem')
+    case 'invalid':
+      return t('settings.shortcutConflictInvalid')
+    case 'unavailable':
+      return t('settings.shortcutUnavailable')
+  }
+}
+
+function issueClass(issue: RowIssue): string {
+  return issue.kind === 'duplicate' || issue.kind === 'invalid' ? 'settings-text-error' : 'settings-text-warn'
+}
+
+/** Localized names of the affected actions, for the summary message. */
+function issueActionLabels(issues: ShortcutIssue[]): string {
+  return [...new Set(issues.map((issue) => labels.value[issue.action]))].join(', ')
+}
+
+/** Map a `save_shortcuts` response onto the rows it belongs to. */
+function applySaveIssues(issues: ShortcutIssue[]) {
+  rowIssues.value = {}
+  for (const issue of issues) {
+    const list = rowIssues.value[issue.action] ?? []
+    if (issue.kind === 'unavailable') {
+      list.push({ kind: 'unavailable', keys: issue.keys })
+    } else if (issue.kind === 'invalid') {
+      list.push({ kind: 'invalid', keys: issue.keys })
+    } else {
+      list.push({ kind: 'duplicate', action: issue.conflictsWith, keys: issue.keys })
+    }
+    rowIssues.value[issue.action] = list
+  }
+}
+
+function applyShortcut(action: ShortcutAction, keys: string) {
+  shortcuts[action] = keys
+  pendingShortcut.value = null
+  delete rowIssues.value[action]
+  void saveShortcuts()
+}
+
+/** "Use anyway": the combo is only a session/system warning, not a hard block. */
+function confirmPendingShortcut() {
+  const pending = pendingShortcut.value
+  if (!pending || isBlockingConflict(pending.conflicts)) return
+  applyShortcut(pending.action, pending.keys)
+}
+
+interface ShortcutRow {
+  action: ShortcutAction
+  label: string
+  keys: string
+  /** Captured but not applied yet; null when the row shows its saved binding. */
+  pendingKeys: string | null
+  issues: RowIssue[]
+  /** True when the pending combo cannot be overridden (duplicate / invalid). */
+  blocking: boolean
+}
+
+const shortcutRows = computed<ShortcutRow[]>(() =>
+  (Object.keys(labels.value) as ShortcutAction[]).map((action) => {
+    const pending = pendingShortcut.value?.action === action ? pendingShortcut.value : null
+    return {
+      action,
+      label: labels.value[action],
+      keys: shortcuts[action],
+      pendingKeys: pending?.keys ?? null,
+      issues: pending ? pending.conflicts : (rowIssues.value[action] ?? []),
+      blocking: pending ? isBlockingConflict(pending.conflicts) : false,
+    }
+  }),
+)
 
 function onKeyDown(e: KeyboardEvent) {
   if (!capturing.value) return
@@ -274,10 +379,9 @@ function onKeyDown(e: KeyboardEvent) {
   // Backspace / Delete with no modifiers clears (unbinds) the shortcut.
   if ((e.key === 'Backspace' || e.key === 'Delete') && !hasMod) {
     const action = capturing.value
-    shortcuts[action] = ''
     capturing.value = null
     capturedKeys.value = ''
-    void saveShortcuts()
+    applyShortcut(action, '')
     return
   }
 
@@ -301,33 +405,46 @@ function onKeyDown(e: KeyboardEvent) {
   parts.push(name)
 
   const result = parts.join('+')
-  capturedKeys.value = result
-  shortcuts[capturing.value] = result
+  const action = capturing.value
   capturing.value = null
-  void saveShortcuts()
+  capturedKeys.value = ''
+
+  // Never apply a conflicting combo silently: the OS-global binding would win
+  // over the drawing session's own key handler and break that feature.
+  const conflicts = evaluateShortcut(result, action, shortcuts)
+  if (conflicts.length) {
+    pendingShortcut.value = { action, keys: result, conflicts }
+    return
+  }
+
+  applyShortcut(action, result)
 }
 
 async function saveShortcuts() {
   saving.value = true
   message.value = null
   try {
-    const res = await invoke<SaveResult>('save_shortcuts', { shortcuts: { ...shortcuts } })
+    const res = await invoke<ShortcutSaveResult>('save_shortcuts', { shortcuts: { ...shortcuts } })
+    applySaveIssues(res.issues)
     if (res.ok) {
-      if (res.failed?.length) {
+      if (res.issues.length) {
         message.value = {
           type: 'success',
-          text: t('settings.shortcutsSavedPartial', { keys: res.failed.join(', ') }),
+          text: t('settings.shortcutsSavedPartial', { keys: issueActionLabels(res.issues) }),
         }
       } else {
         message.value = { type: 'success', text: t('settings.shortcutsSaved') }
       }
     } else {
+      // Hard block: nothing was persisted, so revert only the offending rows.
+      const cfg = await invoke<AppConfig>('get_config')
+      for (const issue of res.issues) {
+        shortcuts[issue.action] = cfg.shortcuts[issue.action]
+      }
       message.value = {
         type: 'error',
-        text: t('settings.shortcutsConflict', { keys: res.failed?.join(', ') ?? '' }),
+        text: t('settings.shortcutsBlocked', { action: issueActionLabels(res.issues) }),
       }
-      const cfg = await invoke<AppConfig>('get_config')
-      Object.assign(shortcuts, cfg.shortcuts)
     }
   } catch {
     message.value = { type: 'error', text: t('settings.saveFailed') }
@@ -335,13 +452,17 @@ async function saveShortcuts() {
     saving.value = false
     setTimeout(() => {
       message.value = null
-    }, 3000)
+    }, 4000)
   }
 }
 
 async function resetDefaults() {
   const d = defaultShortcutStrings.value
-  const res = await invoke<SaveResult>('save_shortcuts', {
+  capturing.value = null
+  capturedKeys.value = ''
+  pendingShortcut.value = null
+  message.value = null
+  const res = await invoke<ShortcutSaveResult>('save_shortcuts', {
     shortcuts: {
       toggleDrawing: d.toggleDrawing,
       clearDrawing: d.clearDrawing,
@@ -351,6 +472,7 @@ async function resetDefaults() {
       zoom: d.zoom,
     },
   })
+  applySaveIssues(res.issues)
   if (res.ok) {
     shortcuts.toggleDrawing = d.toggleDrawing
     shortcuts.clearDrawing = d.clearDrawing
@@ -358,18 +480,23 @@ async function resetDefaults() {
     shortcuts.screenshot = d.screenshot
     shortcuts.pinFromClipboard = d.pinFromClipboard
     shortcuts.zoom = d.zoom
-    if (res.failed?.length) {
+    if (res.issues.length) {
       message.value = {
         type: 'success',
-        text: t('settings.shortcutsSavedPartial', { keys: res.failed.join(', ') }),
+        text: t('settings.shortcutsSavedPartial', { keys: issueActionLabels(res.issues) }),
       }
     } else {
       message.value = { type: 'success', text: t('settings.restoredDefaults') }
     }
-    setTimeout(() => {
-      message.value = null
-    }, 3000)
+  } else {
+    message.value = {
+      type: 'error',
+      text: t('settings.shortcutsBlocked', { action: issueActionLabels(res.issues) }),
+    }
   }
+  setTimeout(() => {
+    message.value = null
+  }, 4000)
 }
 
 const autoStartEnabled = ref(true)
@@ -620,39 +747,72 @@ onUnmounted(() => {
 
         <div class="flex flex-col gap-2">
           <div
-            v-for="(label, action) in labels"
-            :key="action"
-            class="settings-card settings-card-row"
-            :class="{ 'settings-card--active': capturing === action }"
+            v-for="row in shortcutRows"
+            :key="row.action"
+            class="settings-card"
+            :class="{
+              'settings-card--active': capturing === row.action || row.pendingKeys !== null,
+            }"
           >
-            <span class="settings-text-label">{{ label }}</span>
+            <div class="settings-card-row">
+              <span class="settings-text-label">{{ row.label }}</span>
 
-            <div class="flex items-center gap-2">
-              <template v-if="capturing === action">
-                <span class="settings-text-capture font-medium min-w-22.5 text-right tracking-wide">
-                  {{ capturedKeys || t('settings.pressComboHint') }}
-                </span>
-                <button
-                  class="px-2.5 py-1 rounded-md ui-btn-outline settings-text-btn cursor-pointer"
-                  @click="cancelCapture"
-                >
-                  {{ t('settings.cancel') }}
-                </button>
-              </template>
-              <template v-else>
-                <kbd v-if="shortcuts[action]" class="ui-kbd--shortcut">
-                  {{ shortcuts[action] }}
-                </kbd>
-                <span v-else class="settings-text-muted min-w-22.5 text-right">
-                  {{ t('settings.shortcutNotSet') }}
-                </span>
-                <button
-                  class="px-2.5 py-1 rounded-md ui-btn-outline settings-text-btn-strong cursor-pointer shadow-sm"
-                  @click="startCapture(action)"
-                >
-                  {{ t('settings.edit') }}
-                </button>
-              </template>
+              <div class="flex items-center gap-2">
+                <template v-if="capturing === row.action">
+                  <span class="settings-text-capture font-medium min-w-22.5 text-right tracking-wide">
+                    {{ capturedKeys || t('settings.pressComboHint') }}
+                  </span>
+                  <button
+                    class="px-2.5 py-1 rounded-md ui-btn-outline settings-text-btn cursor-pointer"
+                    @click="cancelCapture"
+                  >
+                    {{ t('settings.cancel') }}
+                  </button>
+                </template>
+                <template v-else-if="row.pendingKeys !== null">
+                  <kbd class="ui-kbd--shortcut">{{ row.pendingKeys }}</kbd>
+                  <button
+                    v-if="!row.blocking"
+                    class="px-2.5 py-1 rounded-md ui-btn-outline settings-text-btn-strong cursor-pointer shadow-sm"
+                    @click="confirmPendingShortcut"
+                  >
+                    {{ t('settings.shortcutUseAnyway') }}
+                  </button>
+                  <button
+                    class="px-2.5 py-1 rounded-md ui-btn-outline settings-text-btn cursor-pointer"
+                    @click="startCapture(row.action)"
+                  >
+                    {{ t('settings.shortcutChooseAnother') }}
+                  </button>
+                  <button
+                    v-if="row.blocking"
+                    class="px-2.5 py-1 rounded-md ui-btn-outline settings-text-btn cursor-pointer"
+                    @click="cancelCapture"
+                  >
+                    {{ t('settings.cancel') }}
+                  </button>
+                </template>
+                <template v-else>
+                  <kbd v-if="row.keys" class="ui-kbd--shortcut">
+                    {{ row.keys }}
+                  </kbd>
+                  <span v-else class="settings-text-muted min-w-22.5 text-right">
+                    {{ t('settings.shortcutNotSet') }}
+                  </span>
+                  <button
+                    class="px-2.5 py-1 rounded-md ui-btn-outline settings-text-btn-strong cursor-pointer shadow-sm"
+                    @click="startCapture(row.action)"
+                  >
+                    {{ t('settings.edit') }}
+                  </button>
+                </template>
+              </div>
+            </div>
+
+            <div v-if="row.issues.length" class="settings-shortcut-notes">
+              <p v-for="(issue, index) in row.issues" :key="index" :class="issueClass(issue)">
+                {{ issueText(issue) }}
+              </p>
             </div>
           </div>
         </div>

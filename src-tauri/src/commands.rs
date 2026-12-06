@@ -4,61 +4,69 @@ use tauri_plugin_opener::OpenerExt;
 use tracing::{info, warn};
 
 use crate::config::{
-    lock_or_recover, AppConfig, AppState, GeneralConfig, LineWidthsConfig, SaveResult, Shortcuts,
-    ToolbarPositionConfig,
+    lock_or_recover, AppConfig, AppState, GeneralConfig, LineWidthsConfig, ShortcutIssue,
+    ShortcutIssueKind, ShortcutSaveResult, Shortcuts, ToolbarPositionConfig,
 };
 use crate::error::{AppError, AppResult};
 use crate::shortcuts::{parse_shortcut, register_shortcuts};
 
-fn duplicate_shortcut_errors(shortcuts: &Shortcuts) -> Vec<String> {
-    let s = crate::i18n::strings();
-    let actions = [
-        (s.toggle_drawing, shortcuts.toggle_drawing.as_str()),
-        (s.clear_drawing, shortcuts.clear_drawing.as_str()),
-        (s.toggle_penetration, shortcuts.toggle_penetration.as_str()),
-        (s.screenshot, shortcuts.screenshot.as_str()),
-        (s.pin_from_clipboard, shortcuts.pin_from_clipboard.as_str()),
-        (s.zoom, shortcuts.zoom.as_str()),
-    ];
-    let mut failed = Vec::new();
-    for i in 0..actions.len() {
-        for j in (i + 1)..actions.len() {
-            // Empty = unbound; multiple unbound shortcuts are allowed.
-            if actions[i].1.is_empty() || actions[j].1.is_empty() {
-                continue;
-            }
-            if actions[i].1 == actions[j].1 {
-                failed.push(format!(
-                    "Duplicate shortcut: {} and {}",
-                    actions[i].0, actions[j].0
-                ));
-            }
-        }
-    }
-    failed
+/// (config key, accelerator) for every configurable global shortcut. The key is
+/// what the settings UI uses to attach an issue to the right row.
+fn shortcut_bindings(shortcuts: &Shortcuts) -> [(&'static str, &str); 6] {
+    [
+        ("toggleDrawing", shortcuts.toggle_drawing.as_str()),
+        ("clearDrawing", shortcuts.clear_drawing.as_str()),
+        ("togglePenetration", shortcuts.toggle_penetration.as_str()),
+        ("screenshot", shortcuts.screenshot.as_str()),
+        ("pinFromClipboard", shortcuts.pin_from_clipboard.as_str()),
+        ("zoom", shortcuts.zoom.as_str()),
+    ]
 }
 
 /// Non-empty accel that fails to parse is a hard validation error.
-fn invalid_shortcut_errors(shortcuts: &Shortcuts) -> Vec<String> {
-    let s = crate::i18n::strings();
-    let actions = [
-        (s.toggle_drawing, shortcuts.toggle_drawing.as_str()),
-        (s.clear_drawing, shortcuts.clear_drawing.as_str()),
-        (s.toggle_penetration, shortcuts.toggle_penetration.as_str()),
-        (s.screenshot, shortcuts.screenshot.as_str()),
-        (s.pin_from_clipboard, shortcuts.pin_from_clipboard.as_str()),
-        (s.zoom, shortcuts.zoom.as_str()),
-    ];
-    let mut failed = Vec::new();
-    for (label, accel) in actions {
-        if accel.is_empty() {
-            continue;
-        }
-        if parse_shortcut(accel).is_none() {
-            failed.push(format!("{}: {}", label, accel));
+fn invalid_shortcut_issues(shortcuts: &Shortcuts) -> Vec<ShortcutIssue> {
+    shortcut_bindings(shortcuts)
+        .into_iter()
+        .filter(|(_, accel)| !accel.is_empty() && parse_shortcut(accel).is_none())
+        .map(|(action, accel)| ShortcutIssue {
+            action,
+            kind: ShortcutIssueKind::Invalid,
+            keys: accel.to_string(),
+            conflicts_with: None,
+        })
+        .collect()
+}
+
+/// Hard validation: two actions cannot own the same OS chord.
+///
+/// Compares parsed shortcuts instead of strings so `Ctrl+Shift+Z`,
+/// `ctrl+shift+z` and `Shift+Ctrl+Z` are recognised as the same binding (the
+/// OS parser accepts all three, and registration would otherwise fail on the
+/// second one with a confusing "saved but not registered" warning).
+fn duplicate_shortcut_issues(shortcuts: &Shortcuts) -> Vec<ShortcutIssue> {
+    let actions = shortcut_bindings(shortcuts);
+    let parsed: Vec<Option<_>> = actions
+        .iter()
+        .map(|(_, accel)| parse_shortcut(accel))
+        .collect();
+    let mut issues = Vec::new();
+    for i in 0..actions.len() {
+        for j in (i + 1)..actions.len() {
+            // Empty = unbound; multiple unbound shortcuts are allowed.
+            let (Some(left), Some(right)) = (&parsed[i], &parsed[j]) else {
+                continue;
+            };
+            if left == right {
+                issues.push(ShortcutIssue {
+                    action: actions[j].0,
+                    kind: ShortcutIssueKind::Duplicate,
+                    keys: actions[j].1.to_string(),
+                    conflicts_with: Some(actions[i].0),
+                });
+            }
         }
     }
-    failed
+    issues
 }
 
 #[tauri::command]
@@ -108,40 +116,32 @@ pub fn save_shortcuts(
     app: AppHandle,
     state: tauri::State<'_, AppState>,
     shortcuts: Shortcuts,
-) -> SaveResult {
+) -> ShortcutSaveResult {
     // Hard validation: invalid format or in-app duplicates block the whole save.
-    let mut hard_failed = invalid_shortcut_errors(&shortcuts);
-    hard_failed.extend(duplicate_shortcut_errors(&shortcuts));
+    let mut issues = invalid_shortcut_issues(&shortcuts);
+    issues.extend(duplicate_shortcut_issues(&shortcuts));
 
-    if !hard_failed.is_empty() {
-        return SaveResult {
-            ok: false,
-            failed: Some(hard_failed),
-        };
+    if !issues.is_empty() {
+        return ShortcutSaveResult { ok: false, issues };
     }
 
     app.global_shortcut().unregister_all().ok();
 
-    let s = crate::i18n::strings();
-    let actions: Vec<(&str, &str)> = vec![
-        (s.toggle_drawing, &shortcuts.toggle_drawing),
-        (s.clear_drawing, &shortcuts.clear_drawing),
-        (s.toggle_penetration, &shortcuts.toggle_penetration),
-        (s.screenshot, &shortcuts.screenshot),
-        (s.pin_from_clipboard, &shortcuts.pin_from_clipboard),
-        (s.zoom, &shortcuts.zoom),
-    ];
-
     // Soft validation: OS/other-app occupation — still persist config so one
     // occupied binding cannot block changing or clearing the others.
     let mut warnings = Vec::new();
-    for (label, accel) in &actions {
+    for (action, accel) in shortcut_bindings(&shortcuts) {
         if accel.is_empty() {
             continue;
         }
         if let Some(shortcut) = parse_shortcut(accel) {
             if app.global_shortcut().register(shortcut).is_err() {
-                warnings.push(format!("{}: {}", label, accel));
+                warnings.push(ShortcutIssue {
+                    action,
+                    kind: ShortcutIssueKind::Unavailable,
+                    keys: accel.to_string(),
+                    conflicts_with: None,
+                });
             }
         }
     }
@@ -156,19 +156,13 @@ pub fn save_shortcuts(
 
     if warnings.is_empty() {
         info!("Shortcuts saved successfully");
-        SaveResult {
-            ok: true,
-            failed: None,
-        }
     } else {
-        warn!(
-            "Shortcuts saved with OS registration warnings: {:?}",
-            warnings
-        );
-        SaveResult {
-            ok: true,
-            failed: Some(warnings),
-        }
+        warn!("Shortcuts saved with unregistered bindings: {:?}", warnings);
+    }
+
+    ShortcutSaveResult {
+        ok: true,
+        issues: warnings,
     }
 }
 
@@ -381,41 +375,58 @@ mod tests {
     use crate::config::default_shortcuts;
 
     #[test]
-    fn duplicate_shortcut_errors_empty_for_defaults() {
-        assert!(duplicate_shortcut_errors(&default_shortcuts()).is_empty());
+    fn duplicate_shortcut_issues_empty_for_defaults() {
+        assert!(duplicate_shortcut_issues(&default_shortcuts()).is_empty());
     }
 
     #[test]
-    fn duplicate_shortcut_errors_detects_collision() {
+    fn duplicate_shortcut_issues_detects_collision() {
         let mut shortcuts = default_shortcuts();
         shortcuts.clear_drawing = shortcuts.toggle_drawing.clone();
-        let errors = duplicate_shortcut_errors(&shortcuts);
-        assert_eq!(errors.len(), 1);
-        assert!(errors[0].contains("Duplicate shortcut"));
+        let issues = duplicate_shortcut_issues(&shortcuts);
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].action, "clearDrawing");
+        assert_eq!(issues[0].conflicts_with, Some("toggleDrawing"));
+        assert_eq!(issues[0].kind, ShortcutIssueKind::Duplicate);
     }
 
     #[test]
-    fn duplicate_shortcut_errors_ignores_empty_bindings() {
+    fn duplicate_shortcut_issues_compares_parsed_bindings() {
+        // Same chord, different case / modifier order: the OS treats these as one
+        // shortcut, so validation must too.
+        let mut shortcuts = default_shortcuts();
+        shortcuts.toggle_drawing = "Ctrl+Shift+D".into();
+        shortcuts.clear_drawing = "shift+ctrl+d".into();
+        let issues = duplicate_shortcut_issues(&shortcuts);
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].action, "clearDrawing");
+        assert_eq!(issues[0].keys, "shift+ctrl+d");
+    }
+
+    #[test]
+    fn duplicate_shortcut_issues_ignores_empty_bindings() {
         let mut shortcuts = default_shortcuts();
         shortcuts.clear_drawing = String::new();
         shortcuts.toggle_penetration = String::new();
-        assert!(duplicate_shortcut_errors(&shortcuts).is_empty());
+        assert!(duplicate_shortcut_issues(&shortcuts).is_empty());
     }
 
     #[test]
-    fn invalid_shortcut_errors_allows_empty() {
+    fn invalid_shortcut_issues_allows_empty() {
         let mut shortcuts = default_shortcuts();
         shortcuts.clear_drawing = String::new();
-        assert!(invalid_shortcut_errors(&shortcuts).is_empty());
+        assert!(invalid_shortcut_issues(&shortcuts).is_empty());
     }
 
     #[test]
-    fn invalid_shortcut_errors_rejects_garbage() {
+    fn invalid_shortcut_issues_rejects_garbage() {
         let mut shortcuts = default_shortcuts();
         shortcuts.clear_drawing = "NotAKey".into();
-        let errors = invalid_shortcut_errors(&shortcuts);
-        assert_eq!(errors.len(), 1);
-        assert!(errors[0].contains("NotAKey"));
+        let issues = invalid_shortcut_issues(&shortcuts);
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].action, "clearDrawing");
+        assert_eq!(issues[0].keys, "NotAKey");
+        assert_eq!(issues[0].kind, ShortcutIssueKind::Invalid);
     }
 
     #[test]

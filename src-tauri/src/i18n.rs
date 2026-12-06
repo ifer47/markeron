@@ -11,10 +11,6 @@ pub struct Strings {
     pub quit: &'static str,
     pub window_title: &'static str,
     pub tray_tooltip: &'static str,
-    pub toggle_drawing: &'static str,
-    pub clear_drawing: &'static str,
-    pub toggle_penetration: &'static str,
-    pub pin_from_clipboard: &'static str,
     pub pin_failed: &'static str,
     pub zoom: &'static str,
 }
@@ -30,10 +26,6 @@ const ZH: Strings = Strings {
     quit: "退出",
     window_title: "MarkerOn 设置",
     tray_tooltip: "MarkerOn - 屏幕标注工具",
-    toggle_drawing: "开始标注",
-    clear_drawing: "清除标注",
-    toggle_penetration: "切换穿透模式",
-    pin_from_clipboard: "贴图",
     pin_failed: "贴图失败",
     zoom: "屏幕放大",
 };
@@ -49,10 +41,6 @@ const EN: Strings = Strings {
     quit: "Quit",
     window_title: "MarkerOn Settings",
     tray_tooltip: "MarkerOn - Screen annotation",
-    toggle_drawing: "Toggle annotation",
-    clear_drawing: "Clear annotations",
-    toggle_penetration: "Toggle click-through",
-    pin_from_clipboard: "Pin image",
     pin_failed: "Pin failed",
     zoom: "Zoom",
 };

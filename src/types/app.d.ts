@@ -65,7 +65,21 @@ export type LaserMode = 'trail' | 'writing'
 export type PenCursorStyle = 'pen' | 'dot'
 export type CrosshairCursorStyle = 'crosshair' | 'dot'
 
-export interface SaveResult {
+export type ShortcutIssueKind = 'invalid' | 'duplicate' | 'unavailable'
+
+/** One per-action shortcut problem returned by `save_shortcuts`. */
+export interface ShortcutIssue {
+  /** Config key of the offending action, e.g. `zoom`. */
+  action: keyof AppConfig['shortcuts']
+  kind: ShortcutIssueKind
+  /** The accelerator as stored in config. */
+  keys: string
+  /** For duplicates: the action that already owns the chord. */
+  conflictsWith?: keyof AppConfig['shortcuts']
+}
+
+export interface ShortcutSaveResult {
+  /** False when a hard problem blocked the save. */
   ok: boolean
-  failed?: string[]
+  issues: ShortcutIssue[]
 }

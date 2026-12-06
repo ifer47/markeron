@@ -831,6 +831,29 @@ html.settings .ui-select {
   font-size: var(--settings-fs-body, 13.5px);
 }
 
+/* Inline shortcut conflict notes stay under their row instead of a transient toast */
+.settings-shortcut-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 16px 12px;
+  margin-top: -4px;
+}
+
+.settings-shortcut-notes p {
+  margin: 0;
+  font-size: var(--settings-fs-caption, 12.5px);
+  line-height: 1.5;
+}
+
+.settings-text-warn {
+  color: var(--ui-msg-warn-text);
+}
+
+.settings-text-error {
+  color: var(--ui-msg-error-text);
+}
+
 .settings-sidebar-footer {
   position: relative;
   padding-top: 12px;

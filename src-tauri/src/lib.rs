@@ -315,6 +315,9 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
         on_second_instance(app);
     }));
+    // Overlay/toolbar become non-activating NSPanels in `macos::configure_*_window`.
+    #[cfg(target_os = "macos")]
+    let builder = builder.plugin(tauri_nspanel::init());
     builder
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
@@ -341,6 +344,7 @@ pub fn run() {
             commands::get_overlay_monitor_logical_bounds,
             commands::is_pointer_over_toolbar_panel,
             commands::set_overlay_ignore_cursor_events,
+            commands::focus_overlay,
             commands::save_shortcuts,
             commands::save_general,
             commands::save_line_widths,
@@ -465,7 +469,10 @@ pub fn run() {
             setup_overlay_size(&handle);
 
             #[cfg(target_os = "macos")]
-            macos::configure_overlay_window(&handle);
+            {
+                macos::configure_overlay_window(&handle);
+                overlay::precreate_toolbar_window(&handle);
+            }
 
             #[cfg(target_os = "windows")]
             {

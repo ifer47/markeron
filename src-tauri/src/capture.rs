@@ -1465,7 +1465,7 @@ fn restore_capture_ui(
             // the drawing surface before re-stacking pins.
             crate::overlay::suppress_penetration_for(&app.state::<crate::config::AppState>(), 600);
             if let Some(overlay) = app.get_webview_window(OVERLAY_LABEL) {
-                let _ = overlay.set_focus();
+                let _ = crate::overlay::focus_overlay(&overlay);
             }
             crate::overlay::raise_toolbar_above_overlay(app);
         } else if returns_to_click_through {
@@ -1678,7 +1678,7 @@ fn reveal_capture_window(app: &AppHandle, generation: u64) -> Result<(), String>
     // Focus can fail when another always-on-top webview is fighting for the
     // foreground; the overlay must still become visible and interactive.
     let _ = overlay.set_always_on_top(true);
-    let _ = overlay.set_focus();
+    let _ = crate::overlay::focus_overlay(&overlay);
     #[cfg(windows)]
     if let Ok(hwnd) = overlay.hwnd() {
         crate::win32::raise_window_topmost_no_activate(hwnd.0 as isize);

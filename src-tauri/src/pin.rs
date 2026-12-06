@@ -284,7 +284,7 @@ fn show_capture_pin(app: &AppHandle, window: &WebviewWindow) -> Result<(), Strin
     }
     if let Some(overlay) = previous {
         if window.is_focused().unwrap_or(false) {
-            overlay.set_focus().map_err(|e| e.to_string())?;
+            crate::overlay::focus_overlay(&overlay).map_err(|e| e.to_string())?;
         }
     }
     #[cfg(windows)]

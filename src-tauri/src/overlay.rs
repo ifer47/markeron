@@ -328,6 +328,18 @@ fn toolbar_always_visible(state: &AppState) -> bool {
     lock_or_recover(&state.config).general.toolbar_visibility == ToolbarVisibility::Always
 }
 
+/// Build the hidden toolbar at startup (macOS).
+///
+/// wry activates the app whenever it creates a webview (`NSApplication::activate`
+/// on macOS 14+). Creating the toolbar lazily on the first Cmd+Shift+D would do
+/// that over a fullscreen app and pull the user back to the desktop Space
+/// (issue #83). At startup the overlay webview already triggers the same
+/// activation, so this adds no new focus change.
+#[cfg(target_os = "macos")]
+pub fn precreate_toolbar_window(app: &AppHandle) {
+    create_toolbar_window(app);
+}
+
 fn create_toolbar_window(app: &AppHandle) {
     if app.get_webview_window("toolbar").is_some() {
         return;
@@ -902,7 +914,7 @@ pub fn activate_drawing(app: &AppHandle, state: &AppState) {
     ensure_toolbar_window(app, state);
 
     if let Some(window) = app.get_webview_window("overlay") {
-        window.set_focus().ok();
+        focus_overlay(&window).ok();
     }
     raise_toolbar_above_overlay(app);
 
@@ -910,6 +922,37 @@ pub fn activate_drawing(app: &AppHandle, state: &AppState) {
     emit_mode(app, OverlayMode::Drawing);
     sync_preserved_escape(app);
     info!("Drawing mode activated");
+    #[cfg(target_os = "macos")]
+    if let Some(window) = app.get_webview_window("overlay") {
+        crate::macos::log_overlay_space_state(&window);
+    }
+}
+
+/// Refocus the overlay from the frontend while drawing; a no-op in any other mode
+/// so a late IPC call cannot steal focus after annotation ended.
+pub fn refocus_overlay_for_drawing(app: &AppHandle, state: &AppState) {
+    if current_mode(state) != OverlayMode::Drawing {
+        return;
+    }
+    if let Some(window) = app.get_webview_window("overlay") {
+        focus_overlay(&window).ok();
+    }
+}
+
+/// Give the overlay keyboard focus.
+///
+/// macOS: make the overlay panel key without activating MarkerOn, so drawing over
+/// a fullscreen app stays on that app's Space (issue #83). Elsewhere: `set_focus`.
+pub(crate) fn focus_overlay(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::macos::focus_overlay_without_activation(window);
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        window.set_focus()
+    }
 }
 
 /// Whether the OS cursor is over the visible toolbar window (macOS drawing-mode panel hover).
@@ -1021,7 +1064,7 @@ pub fn exit_penetration_mode(app: &AppHandle, state: &AppState) {
     if let Some(window) = app.get_webview_window("overlay") {
         set_ignore_cursor_events(&window, false);
         window.set_always_on_top(true).ok();
-        window.set_focus().ok();
+        focus_overlay(&window).ok();
     }
 
     raise_toolbar_above_overlay(app);

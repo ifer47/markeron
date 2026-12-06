@@ -2160,12 +2160,11 @@ watch(showCustomCursor, (visible) => {
 })
 
 // Keep the existing drawing-mode focus handoff, but never activate the
-// overlay just because the pointer moved out of a pin.
+// overlay just because the pointer moved out of a pin. Go through the backend:
+// the webview's setFocus() activates MarkerOn, which drops the user out of a
+// fullscreen app's Space on macOS (issue #83).
 watch(wantsCustomCursor, (wanted) => {
-  if (wanted && isMacOS() && hoveredPin.value === null)
-    void getCurrentWindow()
-      .setFocus()
-      .catch(() => {})
+  if (wanted && isMacOS() && hoveredPin.value === null) void invoke('focus_overlay').catch(() => {})
 })
 
 /** Let the toolbar receive hover/clicks while the cursor is over the panel (macOS). */

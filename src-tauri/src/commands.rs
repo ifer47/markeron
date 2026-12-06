@@ -92,6 +92,15 @@ pub fn set_overlay_ignore_cursor_events(
     crate::overlay::set_overlay_ignore_cursor_events(&app, &state, ignore);
 }
 
+/// Give the drawing overlay keyboard focus again (macOS pen-cursor handoff).
+///
+/// Replaces the webview's `setFocus()`, which activates MarkerOn and pulls the
+/// user out of a fullscreen app's Space (issue #83).
+#[tauri::command]
+pub fn focus_overlay(app: AppHandle, state: tauri::State<'_, AppState>) {
+    crate::overlay::refocus_overlay_for_drawing(&app, &state);
+}
+
 #[tauri::command]
 pub fn save_shortcuts(
     app: AppHandle,

@@ -44,6 +44,8 @@ objc2-core-foundation = "0.3.2"
 objc2-core-graphics = "0.3.2"
 # Official plugin on macOS; Windows uses `single_instance_win` (hang/zombie-safe takeover).
 tauri-plugin-single-instance = "2"
+# NSPanel overlay/toolbar so drawing can sit above other apps' fullscreen Spaces (#83).
+tauri-nspanel = "2.1"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 winreg = "0.55"

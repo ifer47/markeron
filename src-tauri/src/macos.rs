@@ -3,8 +3,23 @@ use std::ffi::c_void;
 use dispatch2::DispatchQueue;
 use tauri::window::Color;
 use tauri::{ActivationPolicy, AppHandle, Manager, Theme, TitleBarStyle, WebviewWindow};
+use tauri_nspanel::{tauri_panel, ManagerExt, StyleMask, WebviewWindowExt};
+use tracing::{error, info};
 
 use crate::theme::ResolvedTheme;
+
+// Overlay and toolbar run as non-activating NSPanels. A plain NSWindow from another
+// app cannot sit above a third-party fullscreen Space, and activating MarkerOn there
+// makes macOS switch back to the desktop or hand focus straight back (issue #83).
+tauri_panel! {
+    panel!(MarkerOnPanel {
+        config: {
+            can_become_key_window: true,
+            is_floating_panel: true,
+            hides_on_deactivate: false
+        }
+    })
+}
 
 const SETTINGS_BG_DARK: Color = Color(30, 30, 32, 255); // #1e1e20
 const SETTINGS_BG_LIGHT: Color = Color(245, 245, 247, 255); // #f5f5f7
@@ -164,6 +179,25 @@ unsafe fn msg_send_uset(receiver: *mut c_void, sel: Sel, value: usize) {
     let f: unsafe extern "C" fn(*mut c_void, Sel, usize) =
         std::mem::transmute(objc_msgSend as *const c_void);
     f(receiver, sel, value);
+}
+
+unsafe fn msg_send_isize(receiver: *mut c_void, sel: Sel) -> isize {
+    let f: unsafe extern "C" fn(*mut c_void, Sel) -> isize =
+        std::mem::transmute(objc_msgSend as *const c_void);
+    f(receiver, sel)
+}
+
+unsafe fn msg_send_bool(receiver: *mut c_void, sel: Sel) -> bool {
+    // ObjC BOOL is a signed char on Apple platforms.
+    let f: unsafe extern "C" fn(*mut c_void, Sel) -> i8 =
+        std::mem::transmute(objc_msgSend as *const c_void);
+    f(receiver, sel) != 0
+}
+
+unsafe fn msg_send_bool_id(receiver: *mut c_void, sel: Sel, arg: *mut c_void) -> bool {
+    let f: unsafe extern "C" fn(*mut c_void, Sel, *mut c_void) -> i8 =
+        std::mem::transmute(objc_msgSend as *const c_void);
+    f(receiver, sel, arg) != 0
 }
 
 unsafe fn msg_send_add_child(receiver: *mut c_void, sel: Sel, child: *mut c_void, ordered: isize) {
@@ -572,10 +606,9 @@ pub fn configure_settings_window(window: &WebviewWindow, resolved: ResolvedTheme
 
 /// Let the window join every Space as a fullscreen auxiliary.
 ///
-/// Without this, showing the overlay while another app is fullscreen either does
-/// nothing visible or switches back to the desktop Space (issue #45 / #83).
-/// NSWindow selector only; the Accessory activation policy keeps AppKit from
-/// pulling the user to another Space when the overlay becomes key.
+/// Needed together with the non-activating panel conversion: the collection
+/// behavior makes the window eligible for a fullscreen app's Space, and the panel
+/// lets it take key there without activating MarkerOn (issue #45 / #83).
 fn join_all_spaces_now(ns_window: *mut c_void) {
     if ns_window.is_null() {
         return;
@@ -597,6 +630,7 @@ pub fn configure_overlay_window(app: &AppHandle) {
     // transparent windows; calling Objective-C selectors on WryWebView will crash.
     window.set_background_color(Some(Color(0, 0, 0, 0))).ok();
     run_on_appkit_main(move || {
+        convert_to_nonactivating_panel_now(&window);
         if let Ok(ns) = window.ns_window() {
             join_all_spaces_now(ns);
         }
@@ -611,9 +645,132 @@ pub fn configure_toolbar_window(window: &WebviewWindow) {
     // Join all Spaces like the overlay so the panel follows it onto a fullscreen app.
     let window = window.clone();
     run_on_appkit_main(move || {
+        convert_to_nonactivating_panel_now(&window);
         if let Ok(ns) = window.ns_window() {
             set_accepts_mouse_moved_now(ns, true);
             join_all_spaces_now(ns);
+        }
+    });
+}
+
+/// Swap the window's class to `MarkerOnPanel` and mark it non-activating.
+///
+/// Must run on the AppKit main thread. Idempotent per window label. Tauri keeps
+/// owning the window: show/hide, level, click-through and focus events still go
+/// through tao, and only the class and style mask change.
+fn convert_to_nonactivating_panel_now(window: &WebviewWindow) {
+    let label = window.label();
+    if window.app_handle().get_webview_panel(label).is_ok() {
+        return;
+    }
+    let ns = window.ns_window().unwrap_or(std::ptr::null_mut());
+    if ns.is_null() {
+        error!("Failed to convert {label} to an NSPanel: no NSWindow");
+        return;
+    }
+    // wry made WKWebView the first responder so keys reach the page. tao re-asserts
+    // a first responder after every `setStyleMask:` because AppKit can drop it;
+    // tauri-nspanel does not, so put the original one back ourselves.
+    let first_responder = unsafe { msg_send_ptr(ns, sel_registerName(c"firstResponder".as_ptr())) };
+    match window.to_panel::<MarkerOnPanel>() {
+        Ok(panel) => {
+            if let Err(err) = panel.add_style_mask(StyleMask::empty().nonactivating_panel().into())
+            {
+                // `focus_overlay_without_activation` sees the missing style bit and
+                // falls back to the old activating `set_focus`.
+                error!("Failed to make {label} a non-activating panel: {err}");
+            }
+        }
+        Err(err) => {
+            error!("Failed to convert {label} to an NSPanel: {err}");
+            return;
+        }
+    }
+    unsafe {
+        let current = msg_send_ptr(ns, sel_registerName(c"firstResponder".as_ptr()));
+        if !first_responder.is_null() && current != first_responder {
+            msg_send_bool_id(
+                ns,
+                sel_registerName(c"makeFirstResponder:".as_ptr()),
+                first_responder,
+            );
+        }
+    }
+}
+
+/// Whether the window carries `NSWindowStyleMaskNonactivatingPanel`.
+fn is_nonactivating_panel_now(ns_window: *mut c_void) -> bool {
+    !ns_window.is_null()
+        && unsafe { msg_send_usize(ns_window, sel_registerName(c"styleMask".as_ptr())) }
+            & NS_STYLE_MASK_NONACTIVATING_PANEL
+            != 0
+}
+
+/// Make the overlay key without activating MarkerOn.
+///
+/// Tauri's `set_focus` calls `activateIgnoringOtherApps:`, which pulls the user
+/// out of a fullscreen app's Space or lets that app take focus straight back.
+/// A non-activating panel can become key while the fullscreen app stays active.
+/// Falls back to `set_focus` unless the window really is a non-activating panel:
+/// `makeKeyWindow` on an activating window of an inactive app may not take key.
+pub fn focus_overlay_without_activation(window: &WebviewWindow) {
+    let window = window.clone();
+    run_on_appkit_main(move || {
+        let ns = window.ns_window().unwrap_or(std::ptr::null_mut());
+        if !is_nonactivating_panel_now(ns) {
+            let _ = window.set_focus();
+            return;
+        }
+        unsafe {
+            // Same ordering as `set_focus` (orderFront + key) minus app activation.
+            // Do not change the first responder: keys must keep reaching WKWebView.
+            msg_send_void(ns, sel_registerName(c"orderFrontRegardless".as_ptr()));
+            msg_send_void(ns, sel_registerName(c"makeKeyWindow".as_ptr()));
+        }
+    });
+}
+
+/// `NSWindowStyleMaskNonactivatingPanel`.
+const NS_STYLE_MASK_NONACTIVATING_PANEL: usize = 1 << 7;
+
+/// Log the overlay's Space/focus state after activation settles.
+///
+/// Issue #83 diagnostics could not tell whether the overlay joined the
+/// fullscreen Space; this line records it in the exported log tail.
+pub fn log_overlay_space_state(window: &WebviewWindow) {
+    let window = window.clone();
+    DispatchQueue::main().exec_async(move || {
+        let is_panel = window
+            .app_handle()
+            .get_webview_panel(window.label())
+            .is_ok();
+        let Ok(ns) = window.ns_window() else {
+            return;
+        };
+        if ns.is_null() {
+            return;
+        }
+        let nonactivating = is_nonactivating_panel_now(ns);
+        unsafe {
+            let behavior = msg_send_usize(ns, sel_registerName(c"collectionBehavior".as_ptr()));
+            let level = msg_send_isize(ns, sel_registerName(c"level".as_ptr()));
+            let on_active_space = msg_send_bool(ns, sel_registerName(c"isOnActiveSpace".as_ptr()));
+            let visible = msg_send_bool(ns, sel_registerName(c"isVisible".as_ptr()));
+            let key = msg_send_bool(ns, sel_registerName(c"isKeyWindow".as_ptr()));
+            let ns_app_class = objc_getClass(c"NSApplication".as_ptr());
+            let app_active = !ns_app_class.is_null() && {
+                let ns_app = msg_send_ptr(
+                    ns_app_class,
+                    sel_registerName(c"sharedApplication".as_ptr()),
+                );
+                !ns_app.is_null() && msg_send_bool(ns_app, sel_registerName(c"isActive".as_ptr()))
+            };
+            info!(
+                "Overlay space state: panel={is_panel} nonactivating={nonactivating} \
+                 level={level} collectionBehavior={behavior:#x} \
+                 onActiveSpace={on_active_space} visible={visible} key={key} \
+                 appActive={app_active}"
+            );
         }
     });
 }

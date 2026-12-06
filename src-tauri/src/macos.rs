@@ -281,6 +281,51 @@ fn run_on_appkit_main(f: impl FnOnce() + Send + 'static) {
     }
 }
 
+/// Flip a Tauri top-left screen Y into AppKit's bottom-left origin.
+///
+/// tao's `util::window_position` does the same: Y counts down from the primary display's
+/// top edge, so the AppKit Y is the primary display height minus it.
+fn appkit_y_from_top_left(top: f64, screen_height: f64) -> f64 {
+    screen_height - top
+}
+
+/// Move `window` to a top-left position in Tauri logical screen coordinates, synchronously.
+///
+/// tao dispatches `set_outer_position` with `exec_async` on macOS, but `show()` runs
+/// synchronously. A caller that positions and then shows in one IPC call would therefore
+/// display the window at its previous frame for a runloop turn and only then jump to the
+/// target (the Space-triggered toolbar looked like it slid from its old spot to the
+/// pointer). Applying the AppKit frame here keeps the move ahead of the show.
+///
+/// The Y flip matches tao's own conversion: the AppKit screen space starts at the
+/// bottom-left of the primary display.
+pub fn set_window_top_left_now(window: &WebviewWindow, x: f64, y: f64) {
+    use objc2_core_graphics::{CGDisplayBounds, CGMainDisplayID};
+
+    let window = window.clone();
+    run_on_appkit_main(move || {
+        let Ok(ns) = window.ns_window() else {
+            return;
+        };
+        if ns.is_null() {
+            return;
+        }
+        let screen_height = CGDisplayBounds(CGMainDisplayID()).size.height;
+        // `setFrameTopLeftPoint:` takes one NSPoint (two CGFloat doubles); passing the
+        // struct as two f64 arguments matches the ABI on both x86_64 and arm64.
+        unsafe {
+            let f: unsafe extern "C" fn(*mut c_void, Sel, f64, f64) =
+                std::mem::transmute(objc_msgSend as *const c_void);
+            f(
+                ns,
+                sel_registerName(c"setFrameTopLeftPoint:".as_ptr()),
+                x,
+                appkit_y_from_top_left(y, screen_height),
+            );
+        }
+    });
+}
+
 pub fn order_pin_front_without_focus(window: &WebviewWindow) {
     let window = window.clone();
     run_on_appkit_main(move || {
@@ -792,5 +837,12 @@ mod tests {
         let behavior = overlay_collection_behavior(NS_COLLECTION_MOVE_TO_ACTIVE_SPACE | (1 << 6));
         assert_eq!(behavior & NS_COLLECTION_MOVE_TO_ACTIVE_SPACE, 0);
         assert_ne!(behavior & (1 << 6), 0, "unrelated bits are preserved");
+    }
+
+    #[test]
+    fn top_left_y_flips_into_appkit_screen_space() {
+        assert_eq!(appkit_y_from_top_left(0.0, 800.0), 800.0);
+        assert_eq!(appkit_y_from_top_left(800.0, 800.0), 0.0);
+        assert_eq!(appkit_y_from_top_left(120.0, 800.0), 680.0);
     }
 }

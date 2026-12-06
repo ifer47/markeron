@@ -582,7 +582,14 @@ pub fn position_toolbar_at(
 
     #[cfg(not(windows))]
     {
+        // macOS: tao queues `set_outer_position` but applies `show()` immediately, so a
+        // popup positioned and shown in one call would flash at its old frame first.
+        // Apply the move synchronously before `set_toolbar_popup` shows the window.
+        #[cfg(target_os = "macos")]
+        crate::macos::set_window_top_left_now(&window, x, y);
+        #[cfg(not(target_os = "macos"))]
         window.set_position(tauri::LogicalPosition::new(x, y)).ok();
+
         if let Err(e) = app.emit("toolbar-window-positioned", ()) {
             warn!("Failed to emit toolbar-window-positioned: {}", e);
         }

@@ -8,7 +8,9 @@ import {
   consumeWheelSteps,
   easeZoomToward,
   easePointToward,
-  encodeZoomFrame,
+  CAPTURE_FRAME_HEIGHT_HEADER,
+  CAPTURE_FRAME_WIDTH_HEADER,
+  captureFrameHeaders,
   formatZoomLevel,
   initialZoomLevel,
   normalizeZoomRestoreMode,
@@ -296,6 +298,22 @@ describe('normalizeZoomRestoreMode', () => {
   })
 })
 
+describe('captureFrameHeaders', () => {
+  it('carries the frame size the Rust side validates the raw body against', () => {
+    expect(captureFrameHeaders(3840, 2160)).toEqual({
+      [CAPTURE_FRAME_WIDTH_HEADER]: '3840',
+      [CAPTURE_FRAME_HEIGHT_HEADER]: '2160',
+    })
+  })
+
+  it('never sends fractional or negative sizes', () => {
+    expect(captureFrameHeaders(100.7, -4)).toEqual({
+      [CAPTURE_FRAME_WIDTH_HEADER]: '100',
+      [CAPTURE_FRAME_HEIGHT_HEADER]: '0',
+    })
+  })
+})
+
 describe('parseZoomFrame', () => {
   it('reads dimensions and pixels from an ArrayBuffer body', () => {
     const bytes = frameBytes(2, 3)
@@ -319,14 +337,6 @@ describe('parseZoomFrame', () => {
     const frame = parseZoomFrame(outer.subarray(5))
     expect(frame?.width).toBe(1)
     expect(Array.from(frame!.pixels)).toEqual([0, 1, 2, 3])
-  })
-
-  it('round-trips a frame written by encodeZoomFrame', () => {
-    const pixels = new Uint8ClampedArray([10, 20, 30, 255, 40, 50, 60, 128])
-    const frame = parseZoomFrame(encodeZoomFrame(2, 1, pixels))
-    expect(frame?.width).toBe(2)
-    expect(frame?.height).toBe(1)
-    expect(Array.from(frame!.pixels)).toEqual(Array.from(pixels))
   })
 
   it('rejects empty, truncated and zero-sized frames', () => {

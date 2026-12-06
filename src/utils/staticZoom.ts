@@ -225,14 +225,20 @@ export interface ZoomFrame {
 
 const FRAME_HEADER_LEN = 8
 
-/** Encode RGBA pixels in the same `[width][height][RGBA]` layout (Alt+S during zoom). */
-export function encodeZoomFrame(width: number, height: number, pixels: ArrayLike<number>): Uint8Array<ArrayBuffer> {
-  const bytes = new Uint8Array(new ArrayBuffer(FRAME_HEADER_LEN + pixels.length))
-  const view = new DataView(bytes.buffer)
-  view.setUint32(0, width, true)
-  view.setUint32(4, height, true)
-  bytes.set(pixels, FRAME_HEADER_LEN)
-  return bytes
+/** Header names for `submit_capture_frame`; must match `src-tauri/src/capture.rs`. */
+export const CAPTURE_FRAME_WIDTH_HEADER = 'x-frame-width'
+export const CAPTURE_FRAME_HEIGHT_HEADER = 'x-frame-height'
+
+/**
+ * Headers for the raw Alt+S zoom frame (Alt+S during zoom). The pixels go as the bare
+ * IPC body, so the 4K buffer from `getImageData` is sent as-is instead of being copied
+ * behind a size prefix.
+ */
+export function captureFrameHeaders(width: number, height: number): Record<string, string> {
+  return {
+    [CAPTURE_FRAME_WIDTH_HEADER]: String(Math.max(0, Math.trunc(width))),
+    [CAPTURE_FRAME_HEIGHT_HEADER]: String(Math.max(0, Math.trunc(height))),
+  }
 }
 
 /**

@@ -108,8 +108,9 @@ import { resolveInkTaper } from '../utils/inkTaper'
 import { resolveModifierTempTool } from '../utils/modifierTempTool'
 import { isAirPenSample } from '../utils/penContact'
 import { noteStableViewportSample } from '../utils/overlayViewport'
+import { clearLocalCaptureFrame, setLocalCaptureFrame } from '../composables/captureLocalFrame'
 import {
-  encodeZoomFrame,
+  captureFrameHeaders,
   formatZoomLevel,
   initialZoomLevel,
   normalizeZoomRestoreMode,
@@ -2630,6 +2631,8 @@ onMounted(async () => {
     if (capturePrepareInFlight) return
     capturePrepareInFlight = true
     try {
+      // Never let a previous capture's zoom frame stand in for this one.
+      clearLocalCaptureFrame()
       // A zoom still waiting for its frame cannot be shown in the screenshot; drop it.
       if (zoomEntryPending && !zoomActive.value) discardZoom('capture')
       hideUiForCapture.value = true
@@ -2701,6 +2704,7 @@ onMounted(async () => {
   unlisteners.push(
     await listen('capture-ended', () => {
       hideUiForCapture.value = false
+      clearLocalCaptureFrame()
     }),
   )
 
@@ -3065,28 +3069,39 @@ async function copyWhiteboard(reason = 'unknown') {
  * capture's ink wait. Returns false when nothing could be exported (plain ink path).
  */
 async function submitZoomCaptureFrame(): Promise<boolean> {
-  let frame: Uint8Array<ArrayBuffer> | null = null
+  let pixels: Uint8Array<ArrayBuffer> | null = null
+  let width = 0
+  let height = 0
   try {
     const view = zoomLayerRef.value?.viewCanvas() ?? null
     if (!view || view.width < 1 || view.height < 1) return false
+    // GPU canvas: composing the view and the ink stays on the GPU (no readback yet).
     const canvas = document.createElement('canvas')
     canvas.width = view.width
     canvas.height = view.height
-    const ctx = canvas.getContext('2d', { willReadFrequently: true })
+    const ctx = canvas.getContext('2d')
     if (!ctx) return false
     ctx.drawImage(view, 0, 0)
     const ink = historyCanvasRef.value
     if (ink && ink.width > 0 && ink.height > 0) ctx.drawImage(ink, 0, 0, canvas.width, canvas.height)
-    const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data
-    frame = encodeZoomFrame(canvas.width, canvas.height, pixels)
+    // Show this frame in the capture UI right away, then let it paint before the
+    // full-frame readback below blocks the main thread.
+    setLocalCaptureFrame(canvas)
+    await nextPaint()
+    width = canvas.width
+    height = canvas.height
+    const data = ctx.getImageData(0, 0, width, height).data
+    // A view, not a copy: the dimensions travel in headers instead of a prefix.
+    pixels = new Uint8Array(data.buffer as ArrayBuffer, data.byteOffset, data.byteLength)
   } catch (err) {
     console.error('Failed to export zoom capture frame:', err)
+    clearLocalCaptureFrame()
     return false
   }
   // Same rule as the ink path: retry once, never submit an empty layer on failure.
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      await invoke('submit_capture_frame', frame)
+      await invoke('submit_capture_frame', pixels, { headers: captureFrameHeaders(width, height) })
       return true
     } catch (err) {
       console.error('Failed to submit zoom capture frame:', err)
@@ -3100,6 +3115,7 @@ async function submitZoomCaptureFrame(): Promise<boolean> {
 
 /** Stop an Alt+S whose magnified frame could not reach Rust, and explain why. */
 async function abortZoomCapture() {
+  clearLocalCaptureFrame()
   try {
     const generation = await invoke<number>('get_capture_generation')
     await invoke('capture_cancel', { generation })
@@ -3107,6 +3123,21 @@ async function abortZoomCapture() {
     console.error('Failed to cancel the zoom capture:', err)
   }
   showTip(t('overlay.zoomCaptureFailed'))
+}
+
+/** Resolve after the browser had a chance to paint (rAF, with a timer fallback). */
+function nextPaint(): Promise<void> {
+  return new Promise<void>((resolve) => {
+    let done = false
+    const finish = () => {
+      if (done) return
+      done = true
+      resolve()
+    }
+    requestAnimationFrame(() => setTimeout(finish, 0))
+    // Hidden or throttled webviews may not run rAF; never stall the capture on it.
+    setTimeout(finish, 50)
+  })
 }
 
 /** Magnified view + the ink drawn on it, as one image on the clipboard. */

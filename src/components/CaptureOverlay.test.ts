@@ -4,6 +4,7 @@ import { createApp, nextTick, type App } from 'vue'
 import { emit } from '@tauri-apps/api/event'
 import { clearMocks, mockIPC, mockWindows } from '@tauri-apps/api/mocks'
 import CaptureOverlay from './CaptureOverlay.vue'
+import { localCaptureFrame } from '../composables/captureLocalFrame'
 
 type Rect = { x: number; y: number; width: number; height: number }
 
@@ -18,6 +19,8 @@ let pinShortcut = 'Alt+D'
 const pinCalls = vi.fn()
 const cancelCalls = vi.fn()
 const copyCalls = vi.fn()
+/** Every IPC command the capture UI sent, in order. */
+const ipcCommands: string[] = []
 let originalSetPointerCapture: typeof HTMLElement.prototype.setPointerCapture | undefined
 let originalReleasePointerCapture: typeof HTMLElement.prototype.releasePointerCapture | undefined
 let originalRequestAnimationFrame: typeof requestAnimationFrame | undefined
@@ -59,11 +62,14 @@ beforeEach(() => {
   pinCalls.mockClear()
   cancelCalls.mockClear()
   copyCalls.mockClear()
+  ipcCommands.length = 0
+  localCaptureFrame.value = null
   const pending = new Promise<Rect | null>((resolve) => {
     releaseDefaultRect = resolve
   })
   mockIPC(
     (command, args) => {
+      ipcCommands.push(command)
       if (command === 'capture_pin') return pinCalls(args)
       if (command === 'capture_cancel') return cancelCalls(args)
       if (command === 'capture_copy') return copyCalls(args)
@@ -435,5 +441,68 @@ describe('capture empty-state hint', () => {
 
     await pointer('pointerup', 200, 200)
     expect(box()?.style.width).toBe('400px')
+  })
+})
+
+describe('static zoom freeze frame (issue #92)', () => {
+  afterEach(() => {
+    localCaptureFrame.value = null
+  })
+
+  it('paints the zoom frame the overlay already holds and releases the drawing hold at once', async () => {
+    const drawImage = vi.fn()
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
+      () => ({ drawImage }) as unknown as CanvasRenderingContext2D,
+    )
+    const frame = document.createElement('canvas')
+    frame.width = 1280
+    frame.height = 800
+    localCaptureFrame.value = frame
+    const onFrameReady = vi.fn()
+
+    app = createApp(CaptureOverlay, { expectFreeze: true, onFrameReady })
+    app.mount(host)
+    await flush()
+
+    // No preview PNG has arrived (get_capture_preview is null), yet the frame is up.
+    expect(drawImage).toHaveBeenCalledWith(frame, 0, 0)
+    expect(onFrameReady).toHaveBeenCalled()
+    const painted = host.querySelector('canvas.capture-frame') as HTMLCanvasElement | null
+    expect(painted?.width).toBe(1280)
+  })
+
+  it('skips window snapping for the magnified frame', async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
+      () => ({ drawImage: vi.fn() }) as unknown as CanvasRenderingContext2D,
+    )
+    const frame = document.createElement('canvas')
+    frame.width = 10
+    frame.height = 10
+    localCaptureFrame.value = frame
+    windowRects = [{ x: 100, y: 100, width: 400, height: 300 }]
+    hoverAtCursor = { x: 100, y: 100, width: 400, height: 300 }
+
+    app = createApp(CaptureOverlay, { expectFreeze: true })
+    app.mount(host)
+    await flush()
+    releaseDefaultRect({ x: 0, y: 0, width: 1280, height: 760 })
+    await flush()
+
+    expect(ipcCommands).not.toContain('get_capture_window_rects')
+    expect(ipcCommands).not.toContain('capture_hover_rect_at_cursor')
+    // The resting selection is the work area, not a desktop window under the zoom.
+    const box = host.querySelector('.capture-selection') as HTMLElement | null
+    expect(box?.style.width).not.toBe('400px')
+  })
+
+  it('keeps waiting for the preview when there is no zoom frame', async () => {
+    const onFrameReady = vi.fn()
+    app = createApp(CaptureOverlay, { expectFreeze: true, onFrameReady })
+    app.mount(host)
+    await flush()
+    releaseDefaultRect({ x: 0, y: 0, width: 1280, height: 760 })
+    await flush()
+    expect(host.querySelector('canvas.capture-frame')).toBeNull()
+    expect(onFrameReady).not.toHaveBeenCalled()
   })
 })

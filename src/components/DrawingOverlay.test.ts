@@ -4,6 +4,7 @@ import { createApp, h, nextTick, ref, type App } from 'vue'
 import { emit, listen } from '@tauri-apps/api/event'
 import { clearMocks, mockIPC, mockWindows } from '@tauri-apps/api/mocks'
 import DrawingOverlay from './DrawingOverlay.vue'
+import { localCaptureFrame } from '../composables/captureLocalFrame'
 import type { AppConfig } from '../types/app'
 import type { Tool } from '../composables/drawingTypes'
 import {
@@ -150,6 +151,7 @@ beforeEach(async () => {
   native.calls = []
   native.zoomCapture = null
   native.submitCaptureFrame = null
+  localCaptureFrame.value = null
   native.config.general.defaultEntryMode = 'screen'
   native.config.general.preserveDrawings = false
   native.config.general.autoRevertToPen = false
@@ -739,19 +741,28 @@ describe('static zoom (issue #92)', () => {
     await sendEvent('capture-prepare')
     const frames = callsOf('submit_capture_frame')
     expect(frames).toHaveLength(1)
-    // Full-viewport RGBA behind an 8-byte [width][height] header, sent as raw bytes.
+    // Bare full-viewport RGBA as the raw body (the size travels in headers).
     const body = frames[0].payload as Uint8Array
     expect(body).toBeInstanceOf(Uint8Array)
-    const view = new DataView(body.buffer, body.byteOffset, 8)
-    const width = view.getUint32(0, true)
-    const height = view.getUint32(4, true)
-    expect(width).toBeGreaterThan(0)
-    expect(body.byteLength).toBe(8 + width * height * 4)
+    const viewCanvas = zoomLayer()!
+    expect(body.byteLength).toBe(viewCanvas.width * viewCanvas.height * 4)
     // The sparse-ink path would bake the bare desktop under the screenshot.
     expect(callsOf('submit_capture_ink')).toHaveLength(0)
+    // The capture UI can paint this frame before Rust's preview PNG exists.
+    expect(localCaptureFrame.value?.width).toBe(viewCanvas.width)
 
     await sendEvent('capture-ended')
+    expect(localCaptureFrame.value).toBeNull()
     expect(zoomLayer()?.classList.contains('zoom-layer--draw')).toBe(true)
+  })
+
+  it('does not offer a zoom frame to a capture taken outside zoom', async () => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await drawStroke()
+    await sendEvent('capture-prepare')
+    expect(localCaptureFrame.value).toBeNull()
+    expect(callsOf('submit_capture_frame')).toHaveLength(0)
   })
 
   it('cancels Alt+S instead of publishing an unzoomed frame when the zoom frame cannot be sent', async () => {
@@ -769,6 +780,8 @@ describe('static zoom (issue #92)', () => {
     // The plain-ink fallback would bake magnified ink over the unzoomed desktop.
     expect(callsOf('submit_capture_ink')).toHaveLength(0)
     expect(callsOf('capture_cancel').map((call) => call.payload)).toEqual([{ generation: 7 }])
+    // The cancelled capture must not keep showing the zoom frame.
+    expect(localCaptureFrame.value).toBeNull()
   })
 
   it('keeps the frozen whiteboard view visible while drawing on it', async () => {

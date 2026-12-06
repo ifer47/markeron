@@ -168,6 +168,8 @@ struct InkLayer {
     image: RgbaImage,
     offset_x: u32,
     offset_y: u32,
+    /// Fully opaque full-frame layer (static zoom): it replaces the desktop outright.
+    opaque: bool,
 }
 
 /// Session state is shared with the overlay-window event handlers.
@@ -911,7 +913,7 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
                         return;
                     }
                     if let Some(ink) = ink {
-                        composite_ink_layer_onto_desktop(&mut image, &ink);
+                        image = bake_ink_layer(image, ink);
                     }
                     if !capture_session_still_live(&app_for_capture, capture_generation) {
                         return;
@@ -1049,6 +1051,19 @@ fn dispatch_capture_started(app: &AppHandle, generation: u64, bake_ink: bool) {
         ));
     }
     let _ = app.emit_to(OVERLAY_LABEL, "capture-started", payload);
+}
+
+/// Bake a drawing layer into the desktop freeze frame.
+///
+/// An opaque full-frame layer (static zoom) covers every desktop pixel, so it simply
+/// becomes the frame: blending 8M+ pixels of a 4K frame only to discard the desktop
+/// was the slowest step between Alt+S and the freeze preview.
+fn bake_ink_layer(mut desktop: RgbaImage, layer: InkLayer) -> RgbaImage {
+    if layer.opaque && layer.image.dimensions() == desktop.dimensions() {
+        return layer.image;
+    }
+    composite_ink_layer_onto_desktop(&mut desktop, &layer);
+    desktop
 }
 
 /// Alpha-composite a drawing layer onto the desktop freeze frame.
@@ -1196,6 +1211,7 @@ pub fn submit_capture_ink(
                 image,
                 offset_x: ox,
                 offset_y: oy,
+                opaque: false,
             })
         }
     } else {
@@ -1217,6 +1233,7 @@ pub fn submit_capture_ink(
                         image: img,
                         offset_x: ox,
                         offset_y: oy,
+                        opaque: false,
                     })
                 }
             }
@@ -1229,8 +1246,10 @@ pub fn submit_capture_ink(
 /// Alt+S during static zoom (issue #92): the overlay shows an opaque magnified view, so it
 /// submits that whole frame (view + ink) as the layer to bake over the desktop.
 ///
-/// The body is raw `[width u32 LE][height u32 LE][RGBA8]` rather than base64 / PNG: a 4K
-/// frame would not encode inside the ink wait window.
+/// The body is the bare RGBA8 buffer, sized by the `x-frame-width` / `x-frame-height`
+/// headers, rather than base64 / PNG: a 4K frame would not encode inside the ink wait
+/// window. The layer is marked opaque so the bake replaces the desktop instead of
+/// blending every pixel.
 #[tauri::command]
 pub fn submit_capture_frame(
     state: tauri::State<'_, CaptureState>,
@@ -1243,9 +1262,14 @@ pub fn submit_capture_frame(
     let tauri::ipc::InvokeBody::Raw(body) = request.body() else {
         return Err("Capture frame must be sent as raw bytes".into());
     };
-    let (width, height, pixels) =
-        crate::zoom::decode_frame(body).ok_or_else(|| "Malformed capture frame".to_string())?;
-    let image = RgbaImage::from_raw(width, height, pixels.to_vec())
+    let header = |name: &str| request.headers().get(name).and_then(|v| v.to_str().ok());
+    let (width, height) = crate::zoom::frame_dimensions(
+        header(crate::zoom::CAPTURE_FRAME_WIDTH_HEADER),
+        header(crate::zoom::CAPTURE_FRAME_HEIGHT_HEADER),
+        body.len(),
+    )
+    .ok_or_else(|| "Malformed capture frame".to_string())?;
+    let image = RgbaImage::from_raw(width, height, body.clone())
         .ok_or_else(|| "Capture frame size mismatch".to_string())?;
     // The magnified frame is not the desktop, so window hover-select rectangles from
     // the freeze would highlight the wrong region; hover-snap is off for this capture.
@@ -1256,6 +1280,7 @@ pub fn submit_capture_frame(
             image,
             offset_x: 0,
             offset_y: 0,
+            opaque: true,
         }),
     );
     Ok(())
@@ -2321,6 +2346,57 @@ mod tests {
     }
 
     #[test]
+    fn opaque_full_frame_layer_replaces_the_desktop() {
+        let desktop = RgbaImage::from_pixel(3, 2, Rgba([0, 0, 0, 255]));
+        let zoom = RgbaImage::from_pixel(3, 2, Rgba([10, 20, 30, 255]));
+        let baked = bake_ink_layer(
+            desktop,
+            InkLayer {
+                image: zoom.clone(),
+                offset_x: 0,
+                offset_y: 0,
+                opaque: true,
+            },
+        );
+        assert_eq!(baked, zoom);
+    }
+
+    #[test]
+    fn opaque_layer_of_another_size_is_still_scaled_and_blended() {
+        let desktop = RgbaImage::from_pixel(4, 4, Rgba([0, 0, 0, 255]));
+        let zoom = RgbaImage::from_pixel(2, 2, Rgba([200, 0, 0, 255]));
+        let baked = bake_ink_layer(
+            desktop,
+            InkLayer {
+                image: zoom,
+                offset_x: 0,
+                offset_y: 0,
+                opaque: true,
+            },
+        );
+        assert_eq!(baked.dimensions(), (4, 4));
+        assert_eq!(*baked.get_pixel(3, 3), Rgba([200, 0, 0, 255]));
+    }
+
+    #[test]
+    fn sparse_ink_layer_is_blended_over_the_desktop() {
+        let desktop = RgbaImage::from_pixel(2, 2, Rgba([0, 0, 0, 255]));
+        let mut ink = RgbaImage::from_pixel(2, 2, Rgba([0, 0, 0, 0]));
+        ink.put_pixel(1, 1, Rgba([0, 255, 0, 255]));
+        let baked = bake_ink_layer(
+            desktop,
+            InkLayer {
+                image: ink,
+                offset_x: 0,
+                offset_y: 0,
+                opaque: false,
+            },
+        );
+        assert_eq!(*baked.get_pixel(1, 1), Rgba([0, 255, 0, 255]));
+        assert_eq!(*baked.get_pixel(0, 0), Rgba([0, 0, 0, 255]));
+    }
+
+    #[test]
     fn composite_ink_layer_respects_offset_and_skips_empty_margins() {
         let mut desktop = RgbaImage::from_pixel(4, 4, Rgba([0, 0, 0, 255]));
         let mut ink = RgbaImage::from_pixel(2, 2, Rgba([0, 0, 0, 0]));
@@ -2331,6 +2407,7 @@ mod tests {
                 image: ink,
                 offset_x: 1,
                 offset_y: 2,
+                opaque: false,
             },
         );
         assert_eq!(*desktop.get_pixel(1, 2), Rgba([255, 0, 0, 255]));

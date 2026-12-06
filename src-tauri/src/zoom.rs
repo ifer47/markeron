@@ -242,19 +242,28 @@ fn overlay_screen_rect(window: &tauri::WebviewWindow) -> Result<MonitorRect, Str
     }
 }
 
-/// Split a `[width][height][RGBA]` frame; None when the size does not add up.
-pub(crate) fn decode_frame(frame: &[u8]) -> Option<(u32, u32, &[u8])> {
-    let header = frame.get(..FRAME_HEADER_LEN)?;
-    let width = u32::from_le_bytes(header[0..4].try_into().ok()?);
-    let height = u32::from_le_bytes(header[4..8].try_into().ok()?);
+/// Header names for the raw Alt+S zoom frame; must match `src/utils/staticZoom.ts`.
+pub(crate) const CAPTURE_FRAME_WIDTH_HEADER: &str = "x-frame-width";
+pub(crate) const CAPTURE_FRAME_HEIGHT_HEADER: &str = "x-frame-height";
+
+/// Validate a raw RGBA body against the frame size sent in its headers.
+///
+/// The webview sends the `getImageData` buffer as the bare body (no size prefix), so a
+/// 4K frame is not copied once more just to put eight bytes in front of it.
+pub(crate) fn frame_dimensions(
+    width: Option<&str>,
+    height: Option<&str>,
+    body_len: usize,
+) -> Option<(u32, u32)> {
+    let width: u32 = width?.trim().parse().ok()?;
+    let height: u32 = height?.trim().parse().ok()?;
     if width == 0 || height == 0 {
         return None;
     }
-    let pixels = &frame[FRAME_HEADER_LEN..];
     let expected = (width as usize)
         .checked_mul(height as usize)?
         .checked_mul(4)?;
-    (pixels.len() == expected).then_some((width, height, pixels))
+    (body_len == expected).then_some((width, height))
 }
 
 fn encode_frame(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
@@ -280,25 +289,25 @@ mod tests {
     }
 
     #[test]
-    fn decode_reads_back_an_encoded_frame() {
-        let pixels = [9u8, 8, 7, 6, 5, 4, 3, 2];
-        let frame = encode_frame(1, 2, &pixels);
-        assert_eq!(decode_frame(&frame), Some((1, 2, &pixels[..])));
+    fn frame_dimensions_accept_a_body_that_matches_the_headers() {
+        assert_eq!(frame_dimensions(Some("2"), Some("3"), 24), Some((2, 3)));
+        assert_eq!(
+            frame_dimensions(Some(" 3840 "), Some("2160"), 3840 * 2160 * 4),
+            Some((3840, 2160))
+        );
     }
 
     #[test]
-    fn decode_rejects_truncated_zero_sized_and_oversized_frames() {
-        assert_eq!(decode_frame(&[]), None);
-        assert_eq!(decode_frame(&[1, 0, 0, 0]), None);
-        let mut short = encode_frame(2, 2, &[0; 16]);
-        short.pop();
-        assert_eq!(decode_frame(&short), None);
-        assert_eq!(decode_frame(&encode_frame(0, 2, &[])), None);
+    fn frame_dimensions_reject_missing_garbage_zero_mismatched_and_overflowing_sizes() {
+        assert_eq!(frame_dimensions(None, Some("2"), 16), None);
+        assert_eq!(frame_dimensions(Some("2"), None, 16), None);
+        assert_eq!(frame_dimensions(Some("two"), Some("2"), 16), None);
+        assert_eq!(frame_dimensions(Some("-2"), Some("2"), 16), None);
+        assert_eq!(frame_dimensions(Some("0"), Some("2"), 0), None);
+        assert_eq!(frame_dimensions(Some("2"), Some("2"), 15), None);
         // u32::MAX x u32::MAX x 4 must not overflow into a "valid" size.
-        assert_eq!(
-            decode_frame(&encode_frame(u32::MAX, u32::MAX, &[0; 4])),
-            None
-        );
+        let max = u32::MAX.to_string();
+        assert_eq!(frame_dimensions(Some(&max), Some(&max), 4), None);
     }
 
     #[test]

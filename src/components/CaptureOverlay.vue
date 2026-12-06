@@ -16,6 +16,7 @@ import {
   type ResizeHandle,
 } from '../utils/captureGeometry'
 import { noteStableViewportSample } from '../utils/overlayViewport'
+import { localCaptureFrame } from '../composables/captureLocalFrame'
 import { isMacOS } from '../utils/platform'
 
 const props = withDefaults(
@@ -55,6 +56,8 @@ const defaultRect = ref<Rect | null>(null)
 /** Frozen top-level window bounds (front to back) for local hover hit testing. */
 const frozenWindows = ref<Rect[]>([])
 const frozenWindowsLoaded = ref(false)
+/** Paints the zoom frame the overlay already holds until the preview <img> takes over. */
+const localFrameCanvas = ref<HTMLCanvasElement | null>(null)
 const previewUrl = ref('')
 /** Token guards load/error events from a previous freeze preview. */
 const previewToken = ref(0)
@@ -541,6 +544,25 @@ function notifyFrameReady() {
   emit('frameReady')
 }
 
+/**
+ * Static zoom: the frame is already in this webview, so paint it now and release the
+ * drawing hold, instead of waiting for Rust to bake it and send a 4K preview PNG back.
+ * It is not the desktop, so there are no windows to hover-select either.
+ */
+function paintLocalFrame() {
+  const source = localCaptureFrame.value
+  const target = localFrameCanvas.value
+  if (!source || !target) return
+  target.width = source.width
+  target.height = source.height
+  target.getContext('2d')?.drawImage(source, 0, 0)
+  frozenWindows.value = []
+  frozenWindowsLoaded.value = true
+  notifyFrameReady()
+}
+
+watch([localCaptureFrame, localFrameCanvas], paintLocalFrame, { flush: 'post' })
+
 function onPreviewSettled(event: Event) {
   const image = event.target as HTMLImageElement
   if (Number(image.dataset.previewToken) !== previewToken.value) return
@@ -695,34 +717,40 @@ async function startCaptureUi(generation: number) {
     if (epoch !== captureUiEpoch) return
     defaultRect.value = null
   }
-  // Freeze-time window snapshot: the crop and the hit test must refer to the
-  // same moment, so a window that moves or closes afterwards cannot widen the
-  // selection to the whole work area.
-  try {
-    const rects = await invoke<Rect[] | null>('get_capture_window_rects')
-    if (epoch !== captureUiEpoch) return
-    if (Array.isArray(rects)) {
-      frozenWindows.value = rects.filter((rect) => rect && rect.width >= 2 && rect.height >= 2)
-      frozenWindowsLoaded.value = true
-    } else {
+  let initialHoverRect: Rect | null = null
+  if (localCaptureFrame.value) {
+    // Zoom frame: no desktop windows to snap to, so skip both IPC round trips.
+    frozenWindows.value = []
+    frozenWindowsLoaded.value = true
+  } else {
+    // Freeze-time window snapshot: the crop and the hit test must refer to the
+    // same moment, so a window that moves or closes afterwards cannot widen the
+    // selection to the whole work area.
+    try {
+      const rects = await invoke<Rect[] | null>('get_capture_window_rects')
+      if (epoch !== captureUiEpoch) return
+      if (Array.isArray(rects)) {
+        frozenWindows.value = rects.filter((rect) => rect && rect.width >= 2 && rect.height >= 2)
+        frozenWindowsLoaded.value = true
+      } else {
+        frozenWindows.value = []
+        frozenWindowsLoaded.value = false
+      }
+    } catch {
+      if (epoch !== captureUiEpoch) return
       frozenWindows.value = []
       frozenWindowsLoaded.value = false
     }
-  } catch {
-    if (epoch !== captureUiEpoch) return
-    frozenWindows.value = []
-    frozenWindowsLoaded.value = false
-  }
-  // Resolve the window under the cursor before the overlay paints so the first
-  // frame already shows the hovered window instead of the work area.
-  let initialHoverRect: Rect | null = null
-  try {
-    const rect = await invoke<Rect | null>('capture_hover_rect_at_cursor')
-    if (epoch !== captureUiEpoch) return
-    initialHoverRect = rect && rect.width >= 2 && rect.height >= 2 ? rect : null
-  } catch {
-    if (epoch !== captureUiEpoch) return
-    initialHoverRect = null
+    // Resolve the window under the cursor before the overlay paints so the first
+    // frame already shows the hovered window instead of the work area.
+    try {
+      const rect = await invoke<Rect | null>('capture_hover_rect_at_cursor')
+      if (epoch !== captureUiEpoch) return
+      initialHoverRect = rect && rect.width >= 2 && rect.height >= 2 ? rect : null
+    } catch {
+      if (epoch !== captureUiEpoch) return
+      initialHoverRect = null
+    }
   }
   await nextTick()
   if (epoch !== captureUiEpoch) return
@@ -860,6 +888,7 @@ onUnmounted(() => {
     @pointercancel="onPointerCancel"
     @contextmenu.prevent="resetHover"
   >
+    <canvas v-if="localCaptureFrame" ref="localFrameCanvas" class="capture-frame" />
     <img
       v-if="previewUrl"
       class="capture-frame"

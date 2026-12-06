@@ -61,7 +61,7 @@ docs/superpowers/    Historical plans/specs — not current authority
 | `npm run lint` / `npm run lint:fix` | oxlint |
 | `npm run format` / `npm run format:check` | prettier |
 | `npm run commit` | Interactive Conventional Commit |
-| `npm run release patch` (or `minor` / `major`) | **Only** way to publish a version |
+| `npm run release -- patch` (or `minor` / `major`) | **Only** way to publish a version |
 
 ## Pre-merge checks (CI parity)
 
@@ -98,12 +98,12 @@ cargo build --manifest-path src-tauri/Cargo.toml
 
 ## Agent defaults
 
-- **Do not** manually bump versions, create tags, or write release notes — use `npm run release patch` (or `minor` / `major`) ([release skill](./.agents/skills/release/SKILL.md)).
+- **Do not** manually bump versions, create tags, or write release notes — use `npm run release -- patch` (or `minor` / `major`) ([release skill](./.agents/skills/release/SKILL.md)).
 - **Do not** use Tailwind opacity classes for borders, text, or backgrounds — use semantic classes in `src/style.css` ([skill](./.agents/skills/cross-platform-tauri-ui/SKILL.md)).
 - **Do not** add UI strings in only one locale — sync `en.ts` and `zh-CN.ts`, and update `i18n.rs` for tray/system strings ([skill](./.agents/skills/i18n/SKILL.md)).
 - **Do not** break config compatibility — additive fields get serde defaults; shape changes bump `CONFIG_VERSION` and add a `migrated` step ([skill](./.agents/skills/tauri-config-ipc/SKILL.md)).
 - **Do not** skip commit hooks (`--no-verify`) unless the user explicitly requests it.
-- Only create commits when the user explicitly asks. Do not manually push or tag; a requested release goes through `npm run release` with a level, which commits, tags, and pushes. Never amend, rebase, or force-push unless the user explicitly asks.
+- Only create commits when the user explicitly asks. Do not manually push or tag; a requested release goes through `npm run release -- <level>`, which commits, tags, and pushes. Never amend, rebase, or force-push unless the user explicitly asks.
 
 ## Before finishing
 

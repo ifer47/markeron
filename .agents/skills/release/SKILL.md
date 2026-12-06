@@ -22,11 +22,15 @@ npm run release:check
 cargo test --manifest-path src-tauri/Cargo.toml
 
 # 4. Dry run
-npm run release patch --dry-run
+npm run release -- patch --dry-run
 
 # 5. Publish (patch | minor | major)
-npm run release patch
+npm run release -- patch
 ```
+
+> The `--` is required: without it npm consumes flags like `--dry-run` itself
+> instead of forwarding them to the script, so `npm run release patch --dry-run`
+> publishes for real.
 
 The script automatically:
 

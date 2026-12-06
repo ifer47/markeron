@@ -99,9 +99,9 @@ src-tauri/              # Rust backend
 **Do not release manually.** Use the automated script:
 
 ```bash
-npm run release:check          # optional pre-flight (same checks as CI)
-npm run release patch --dry-run # preview without changes
-npm run release patch           # patch | minor | major
+npm run release:check              # optional pre-flight (same checks as CI)
+npm run release -- patch --dry-run # preview without changes
+npm run release -- patch           # patch | minor | major
 ```
 
 This bumps all version files, commits, tags, pushes, and triggers the GitHub Actions Release workflow. Release notes are generated automatically from Conventional Commits (see `.github/release.yml`).

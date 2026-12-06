@@ -313,6 +313,11 @@ pub fn suppress_pins_for_capture(app: &AppHandle, generation: u64) {
         if warm.as_ref() == Some(&label) {
             continue;
         }
+        // Alt+S during zoom: the pin is already in the magnified frame; showing the
+        // real window would put a second, unmagnified copy over the capture UI.
+        if is_zoom_hidden(&label) {
+            continue;
+        }
         let Some(window) = app.get_webview_window(&label) else {
             continue;
         };
@@ -372,6 +377,44 @@ pub(crate) fn include_pins_in_capture(app: &AppHandle) -> Vec<WebviewWindow> {
 pub(crate) fn exclude_pins_from_capture(pins: &[WebviewWindow]) {
     for window in pins {
         set_pin_capturable(window, false);
+    }
+}
+
+/// Pins hidden while a zoom view is on screen (labels). The magnified frame already
+/// contains them; leaving the real windows up showed every pin twice, once magnified
+/// and once at its original size on top.
+static ZOOM_HIDDEN_PINS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn zoom_hidden_pins() -> std::sync::MutexGuard<'static, Vec<String>> {
+    ZOOM_HIDDEN_PINS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn is_zoom_hidden(label: &str) -> bool {
+    zoom_hidden_pins().iter().any(|hidden| hidden == label)
+}
+
+/// Hide the visible pins for the zoom that just froze them into its frame.
+pub(crate) fn hide_pins_for_zoom(app: &AppHandle) {
+    let windows = visible_pin_windows(app);
+    let mut hidden = zoom_hidden_pins();
+    for window in windows {
+        let _ = window.hide();
+        let label = window.label().to_string();
+        if !hidden.contains(&label) {
+            hidden.push(label);
+        }
+    }
+}
+
+/// Show the pins [`hide_pins_for_zoom`] took away, without taking focus. Idempotent.
+pub(crate) fn show_pins_after_zoom(app: &AppHandle) {
+    let labels = std::mem::take(&mut *zoom_hidden_pins());
+    for label in labels {
+        if let Some(window) = app.get_webview_window(&label) {
+            let _ = show_capture_pin(app, &window);
+        }
     }
 }
 

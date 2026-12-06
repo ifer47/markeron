@@ -399,6 +399,7 @@ pub fn run() {
             zoom::zoom_capture,
             zoom::toggle_zoom,
             zoom::zoom_finish,
+            zoom::zoom_release_pins,
         ])
         .setup(|app| {
             let handle = app.handle().clone();

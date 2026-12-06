@@ -693,6 +693,41 @@ describe('static zoom (issue #92)', () => {
     expect(callsOf('zoom_finish')).toHaveLength(0)
   })
 
+  it('shows the pins hidden for the zoom again on every way out', async () => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+
+    await sendEvent('zoom-toggle', { restoreMode: 'drawing' })
+    expect(callsOf('zoom_release_pins')).toHaveLength(0)
+    await key({ key: 'Escape' })
+    expect(callsOf('zoom_release_pins')).toHaveLength(1)
+
+    // Leaving drawing mode while zoomed.
+    await sendEvent('zoom-toggle', { restoreMode: 'drawing' })
+    await sendEvent('overlay-mode-changed', 'penetration')
+    expect(callsOf('zoom_release_pins')).toHaveLength(2)
+  })
+
+  it('shows the pins again when the zoom fails after the screen was read', async () => {
+    native.zoomCapture = () => new ArrayBuffer(3)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await sendEvent('zoom-toggle', { restoreMode: 'drawing' })
+    expect(zoomLayer()).toBeNull()
+    expect(callsOf('zoom_release_pins').length).toBeGreaterThan(0)
+  })
+
+  it('keeps the pins hidden while Alt+S captures the zoomed view', async () => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await sendEvent('zoom-toggle', { restoreMode: 'drawing' })
+    await sendEvent('capture-prepare')
+    await sendEvent('capture-ended')
+    expect(zoomLayer()).not.toBeNull()
+    expect(callsOf('zoom_release_pins')).toHaveLength(0)
+  })
+
   it('reports zoom to the toolbar so its button can show the state', async () => {
     await mountOverlay()
     await sendEvent('overlay-mode-changed', 'drawing')

@@ -122,6 +122,12 @@ pub fn zoom_finish(app: AppHandle, state: tauri::State<'_, AppState>, restore_mo
     crate::pin::raise_visible_pins(&app);
 }
 
+/// The zoom ended (or never started): show the pins hidden by [`zoom_capture`] again.
+#[tauri::command]
+pub fn zoom_release_pins(app: AppHandle) {
+    crate::pin::show_pins_after_zoom(&app);
+}
+
 /// Read the desktop under the overlay (without the overlay or the toolbar).
 ///
 /// Returns `[width u32 LE][height u32 LE][RGBA8 pixels]`, sent as a raw IPC body so a
@@ -197,6 +203,11 @@ fn capture_desktop_frame(app: &AppHandle) -> Result<Vec<u8>, String> {
     if overlay::current_mode(&state) == OverlayMode::Drawing {
         let _ = overlay::focus_overlay(&overlay_window);
         overlay::raise_toolbar_above_overlay(app);
+        // The frame now holds the pins; the overlay brings them back via
+        // `zoom_release_pins` when the zoom ends (or fails to start).
+        if captured.is_ok() {
+            crate::pin::hide_pins_for_zoom(app);
+        }
     }
 
     let image = captured?;

@@ -3313,6 +3313,11 @@ function discardZoom(reason: string) {
   zoomStartToken++
   zoomEntryPending = false
   zoomExiting = false
+  // The frame capture hid the real pins (they are in the frozen frame). Bring them back
+  // on every way out, including a start that was cancelled after the capture.
+  invoke('zoom_release_pins').catch((err) => {
+    console.error('Failed to show pins after zoom:', err)
+  })
   if (!zoomActive.value && !zoomScene) return
   settleUiForZoomSwap()
   // Text typed on the zoomed view goes away with it.

@@ -331,7 +331,19 @@ pub fn order_pin_front_without_focus(window: &WebviewWindow) {
     run_on_appkit_main(move || {
         if let Ok(ns) = window.ns_window() {
             if !ns.is_null() {
-                unsafe { msg_send_void(ns, sel_registerName(c"orderFrontRegardless".as_ptr())) };
+                unsafe {
+                    // A pin created while an overlay is focused can still be at the normal
+                    // level until tao's async `always_on_top` lands. Ordering it front at
+                    // that level leaves it under the floating overlay (the opaque zoom
+                    // view hid it completely). Pin the floating level first so the order
+                    // is decisive.
+                    msg_send_iset(
+                        ns,
+                        sel_registerName(c"setLevel:".as_ptr()),
+                        NS_FLOATING_WINDOW_LEVEL,
+                    );
+                    msg_send_void(ns, sel_registerName(c"orderFrontRegardless".as_ptr()));
+                }
             }
         }
     });

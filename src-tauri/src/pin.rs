@@ -287,10 +287,10 @@ fn show_capture_pin(app: &AppHandle, window: &WebviewWindow) -> Result<(), Strin
             crate::overlay::focus_overlay(&overlay).map_err(|e| e.to_string())?;
         }
     }
-    #[cfg(windows)]
-    if let Ok(hwnd) = window.hwnd() {
-        crate::win32::raise_window_topmost_no_activate(hwnd.0 as isize);
-    }
+    // A capture that started inside the zoom view finishes with the opaque magnified
+    // overlay still on screen. Re-assert the pin at topmost level and above that
+    // overlay even when `show()` did not make it key (so no focus round trip ran above).
+    raise_pin_window(window);
     #[cfg(target_os = "macos")]
     crate::macos::order_pin_front_without_focus(window);
     Ok(())

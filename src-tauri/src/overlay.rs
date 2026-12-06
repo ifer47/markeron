@@ -955,12 +955,17 @@ pub(crate) fn focus_overlay(window: &tauri::WebviewWindow) -> tauri::Result<()> 
     #[cfg(target_os = "macos")]
     {
         crate::macos::focus_overlay_without_activation(window);
-        Ok(())
     }
     #[cfg(not(target_os = "macos"))]
     {
-        window.set_focus()
+        window.set_focus()?;
     }
+    // Focusing raises the overlay above every window at its level, pins included.
+    // They are meant to stay on top (they are interactive), and the opaque zoom view
+    // would otherwise hide a pin created by Alt+S until the zoom is left. Re-assert
+    // them after the raise, so any focus handoff keeps them visible.
+    crate::pin::raise_visible_pins(window.app_handle());
+    Ok(())
 }
 
 /// Whether the OS cursor is over the visible toolbar window (macOS drawing-mode panel hover).

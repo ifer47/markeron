@@ -6,6 +6,12 @@ on:
     paths:
       - 'docs/**'
       - '.github/workflows/pages.yml'
+      - 'scripts/generate-downloads-badge.mjs'
+      - 'scripts/lib/downloads-badge.mjs'
+  # Downloads keep accumulating between releases, so refresh the README badge
+  # number even when nothing is deployed by hand.
+  schedule:
+    - cron: '17 4 * * *'
   workflow_dispatch:
 
 permissions:
@@ -30,6 +36,22 @@ jobs:
 
       - name: Setup Pages
         uses: actions/configure-pages@v6
+
+      # The README download badge reads this file from the deployed site. It is
+      # generated here rather than committed: shields.io's own downloads badge
+      # only sums the 100 newest releases, so the number goes down whenever an
+      # old release with a lot of downloads falls out of that window (see the
+      # script header). If GitHub's API is unavailable, republish the value the
+      # site is already serving so the badge keeps its last good number.
+      - name: Write downloads badge JSON
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          node scripts/generate-downloads-badge.mjs docs/downloads.json || {
+            echo "::warning::Could not read releases; reusing the published badge value."
+            curl -fsSL https://markeron.cn/downloads.json -o docs/downloads.json
+          }
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v5

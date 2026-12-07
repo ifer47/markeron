@@ -70,6 +70,10 @@ NUL
 scripts/tmp-e2e-*
 scripts/__pycache__/
 
+# README download badge data, generated into the site at deploy time
+# (scripts/generate-downloads-badge.mjs) — never commit a stale snapshot.
+docs/downloads.json
+
 # Local GNU-toolchain build: the NSIS installer must ship WebView2Loader.dll
 # next to markeron.exe, otherwise the app dies with "找不到 WebView2Loader.dll".
 src-tauri/WebView2Loader.dll

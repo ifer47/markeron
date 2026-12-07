@@ -377,6 +377,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # Needed to dispatch pages.yml so the site's download badge is current.
+      actions: write
     steps:
       - uses: actions/checkout@v5
         with:
@@ -396,3 +398,16 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: node scripts/consolidate-github-release.mjs "${{ github.ref_name }}" merged-latest.json
+
+      # The release is published now, so its assets become downloadable and the
+      # README badge should count them. Pushes and releases raised by
+      # GITHUB_TOKEN never start workflows, so ask Pages for a deploy instead of
+      # waiting for the daily schedule. Cosmetic only: never fail a good release
+      # because the dispatch was rejected.
+      - name: Refresh the website download badge
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh workflow run pages.yml --ref "${{ github.event.repository.default_branch }}" \
+            || echo "::warning::Could not dispatch pages.yml; the badge refreshes on the next scheduled deploy."

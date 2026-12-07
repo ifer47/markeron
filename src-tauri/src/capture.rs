@@ -692,6 +692,12 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
             return Err(err);
         }
     };
+    // Re-sizing the topmost overlay to the monitor can make Explorer raise its
+    // taskbar for a frame. Re-assert topmost before the selection UI is revealed.
+    #[cfg(windows)]
+    if let Ok(hwnd) = overlay.hwnd() {
+        crate::win32::raise_window_topmost_no_activate(hwnd.0 as isize);
+    }
 
     // Withhold the overlay from GDI/xcap: selection chrome must stay out of
     // the freeze, and drawing ink is baked in via submit_capture_ink instead.
@@ -1450,6 +1456,55 @@ fn pin_screen_origin(
     )
 }
 
+/// The capture only grew the overlay's height to cover the whole monitor.
+///
+/// The drawing overlay normally stays 1px short of the monitor (see
+/// `win32::position_window_on_monitor`); Alt+S stretches it over the full monitor.
+/// Same origin and width means the capture stayed on the overlay's monitor.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn capture_only_grew_height(
+    current: (tauri::PhysicalPosition<i32>, tauri::PhysicalSize<u32>),
+    resume: (tauri::PhysicalPosition<i32>, tauri::PhysicalSize<u32>),
+) -> bool {
+    current.0 == resume.0 && current.1.width == resume.1.width && current.1.height > resume.1.height
+}
+
+/// Keep the overlay covering the full monitor while the zoom view is still up.
+///
+/// Shrinking it back to the 1px-short drawing size turns it from a fullscreen window
+/// into a normal one, and Explorer answers by raising its topmost taskbar above it.
+/// Over the opaque magnified frame that showed as a taskbar flash on Alt+D / Esc.
+/// The zoom exit applies the stored bounds (`zoom::zoom_release_pins`), when the
+/// view underneath matches the live screen again.
+fn defer_resume_bounds_for_zoom(
+    overlay: &tauri::WebviewWindow,
+    mode: OverlayMode,
+    position: tauri::PhysicalPosition<i32>,
+    size: tauri::PhysicalSize<u32>,
+) -> bool {
+    #[cfg(windows)]
+    {
+        if mode != OverlayMode::Drawing || !crate::zoom::zoom_view_up() {
+            return false;
+        }
+        let (Ok(current_position), Ok(current_size)) =
+            (overlay.outer_position(), overlay.inner_size())
+        else {
+            return false;
+        };
+        if !capture_only_grew_height((current_position, current_size), (position, size)) {
+            return false;
+        }
+        crate::zoom::defer_overlay_refit(position, size);
+        true
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (overlay, mode, position, size);
+        false
+    }
+}
+
 /// Hide the capture overlay once the pinned image is on screen.
 ///
 /// The generation guard keeps a slow pin from closing a newer capture session.
@@ -1498,8 +1553,10 @@ fn restore_capture_ui(
             if let Some(bounds) = &resume.bounds {
                 match bounds {
                     OverlayBounds::Physical(position, size) => {
-                        let _ = overlay.set_position(*position);
-                        let _ = overlay.set_size(*size);
+                        if !defer_resume_bounds_for_zoom(&overlay, resume.mode, *position, *size) {
+                            let _ = overlay.set_position(*position);
+                            let _ = overlay.set_size(*size);
+                        }
                     }
                     #[cfg(target_os = "macos")]
                     OverlayBounds::Logical(position, size) => {
@@ -1512,7 +1569,12 @@ fn restore_capture_ui(
             let _ = overlay.set_ignore_cursor_events(!drawing);
             // The pre-2004 hide fallback may have taken the overlay off screen;
             // every non-hidden resume mode owns a visible drawing surface.
-            let _ = overlay.show();
+            // Only call `show()` when it is actually hidden: on Windows `ShowWindow`
+            // activates the window, and that focus change is what makes Explorer
+            // raise its taskbar above the overlay/pin for a moment (zoom resume).
+            if !overlay.is_visible().unwrap_or(false) {
+                let _ = overlay.show();
+            }
             crate::overlay::notify_overlay_geometry_changed(app);
         } else {
             let _ = overlay.set_ignore_cursor_events(true);
@@ -1538,10 +1600,23 @@ fn restore_capture_ui(
             // Restoring the toolbar may activate it. Hand keyboard ownership back to
             // the drawing surface before re-stacking pins.
             crate::overlay::suppress_penetration_for(&app.state::<crate::config::AppState>(), 600);
+            // The capture UI / pin may have pushed the taskbar above the overlay.
+            crate::overlay::raise_drawing_overlay_above_chrome(app);
             if let Some(overlay) = app.get_webview_window(OVERLAY_LABEL) {
-                let _ = crate::overlay::focus_overlay(&overlay);
+                // The capture UI is this same window; it usually still owns focus.
+                // `set_focus` can let Explorer raise its taskbar, so only refocus
+                // when focus actually moved away.
+                if !overlay.is_focused().unwrap_or(false) {
+                    let _ = crate::overlay::focus_overlay(&overlay);
+                }
             }
             crate::overlay::raise_toolbar_above_overlay(app);
+            // Re-assert after the focus/toolbar calls for the hidden-toolbar case.
+            crate::overlay::raise_drawing_overlay_above_chrome(app);
+            // The overlay raise above also buries the pin that was just shown over
+            // the (still zoomed) capture UI; put every pin back on top before the
+            // taskbar can re-appear from the focus change.
+            crate::pin::raise_visible_pins(app);
         } else if returns_to_click_through {
             // Penetration / preserved captures are click-through: the keyboard owner
             // must go back to the app the user was working in, or typing after Esc
@@ -1752,9 +1827,20 @@ fn reveal_capture_window(app: &AppHandle, generation: u64) -> Result<(), String>
     // Focus can fail when another always-on-top webview is fighting for the
     // foreground; the overlay must still become visible and interactive.
     let _ = overlay.set_always_on_top(true);
-    let _ = crate::overlay::focus_overlay(&overlay);
+    // Raise *before* focusing: a focus change lets Explorer pull its topmost
+    // taskbar above the overlay, which reads as a one-frame taskbar flash.
     #[cfg(windows)]
     if let Ok(hwnd) = overlay.hwnd() {
+        crate::win32::raise_window_topmost_no_activate(hwnd.0 as isize);
+    }
+    // The capture UI is this same window and usually still focused. Avoid a
+    // redundant `set_focus`, which can make Explorer raise its taskbar for a frame.
+    if !overlay.is_focused().unwrap_or(false) {
+        let _ = crate::overlay::focus_overlay(&overlay);
+    }
+    #[cfg(windows)]
+    if let Ok(hwnd) = overlay.hwnd() {
+        // Re-assert after the focus call (other windows may be in the topmost band).
         crate::win32::raise_window_topmost_no_activate(hwnd.0 as isize);
     }
     #[cfg(target_os = "macos")]
@@ -2266,6 +2352,28 @@ mod tests {
             },
         );
         assert_eq!(origin, (-20, 40));
+    }
+
+    #[test]
+    fn only_a_same_monitor_height_grow_counts_as_the_capture_stretch() {
+        use tauri::{PhysicalPosition as P, PhysicalSize as S};
+        let full = (P::new(0, 0), S::new(1920, 1080));
+        // Drawing overlay is 1px short; the capture stretched it to the monitor.
+        assert!(capture_only_grew_height(
+            full,
+            (P::new(0, 0), S::new(1920, 1079))
+        ));
+        // Already full height (overlay covered a fullscreen app): nothing to defer.
+        assert!(!capture_only_grew_height(full, full));
+        // Capture opened on another monitor: the overlay must move back now.
+        assert!(!capture_only_grew_height(
+            full,
+            (P::new(1920, 0), S::new(1920, 1079))
+        ));
+        assert!(!capture_only_grew_height(
+            full,
+            (P::new(0, 0), S::new(2560, 1079))
+        ));
     }
 
     #[test]

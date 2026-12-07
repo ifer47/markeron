@@ -155,6 +155,7 @@ beforeEach(async () => {
   native.config.general.defaultEntryMode = 'screen'
   native.config.general.preserveDrawings = false
   native.config.general.autoRevertToPen = false
+  native.config.general.toolbarVisibility = 'space'
   // Keep the overlay, drawing composable and event bridge real; replace only
   // native IPC and browser APIs unavailable in jsdom.
   mockWindows('overlay')
@@ -736,6 +737,73 @@ describe('static zoom (issue #92)', () => {
     expect(native.state?.zoomActive).toBe(true)
     await key({ key: 'Escape' })
     expect(native.state?.zoomActive).toBe(false)
+  })
+
+  it('still opens the toolbar popup with Space while zoomed', async () => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await sendEvent('zoom-toggle', { restoreMode: 'drawing' })
+
+    // Panning: Space opens the panel without leaving the zoom.
+    await key({ key: ' ' })
+    expect(callsOf('set_toolbar_popup').map((call) => (call.payload as { visible: boolean }).visible)).toEqual([true])
+    expect(zoomLayer()).not.toBeNull()
+
+    // Drawing on the frozen view: Space closes it again.
+    await lockZoomView()
+    await key({ key: ' ' })
+    expect(callsOf('set_toolbar_popup').map((call) => (call.payload as { visible: boolean }).visible)).toEqual([
+      true,
+      false,
+    ])
+    expect(zoomLayer()?.classList.contains('zoom-layer--draw')).toBe(true)
+  })
+
+  it('takes the pinned toolbar off the magnified screen and puts it back after the zoom', async () => {
+    native.config.general.toolbarVisibility = 'always'
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+
+    await sendEvent('zoom-toggle', { restoreMode: 'drawing' })
+    expect(callsOf('set_toolbar_visible').map((call) => (call.payload as { visible: boolean }).visible)).toEqual([
+      false,
+    ])
+
+    await key({ key: 'Escape' })
+    expect(callsOf('set_toolbar_visible').map((call) => (call.payload as { visible: boolean }).visible)).toEqual([
+      false,
+      true,
+    ])
+  })
+
+  it('puts the pinned toolbar back when the zoom fails after hiding it', async () => {
+    native.config.general.toolbarVisibility = 'always'
+    native.zoomCapture = () => new ArrayBuffer(3)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+
+    await sendEvent('zoom-toggle', { restoreMode: 'drawing' })
+    expect(callsOf('set_toolbar_visible').map((call) => (call.payload as { visible: boolean }).visible)).toEqual([
+      false,
+      true,
+    ])
+  })
+
+  it('keeps the pinned toolbar hidden when the zoom ends the drawing session', async () => {
+    native.config.general.toolbarVisibility = 'always'
+    await mountOverlay()
+    // A shortcut-opened zoom starts before the drawing session is active.
+    await sendEvent('zoom-toggle', { restoreMode: 'hidden' })
+    await sendEvent('overlay-mode-changed', 'drawing')
+    expect(callsOf('set_toolbar_visible').map((call) => (call.payload as { visible: boolean }).visible)).toEqual([
+      false,
+    ])
+
+    await key({ key: 'Escape' })
+    expect(callsOf('set_toolbar_visible').map((call) => (call.payload as { visible: boolean }).visible)).toEqual([
+      false,
+    ])
   })
 
   it('hands a session opened by the zoom shortcut back to the mode it came from', async () => {

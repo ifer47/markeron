@@ -112,7 +112,38 @@ extern "system" {
         cy: i32,
         u_flags: u32,
     ) -> i32;
+    pub fn ShowWindow(h_wnd: isize, n_cmd_show: i32) -> i32;
+    pub fn IsWindowVisible(h_wnd: isize) -> i32;
     fn SetWindowDisplayAffinity(h_wnd: isize, dw_affinity: u32) -> i32;
+}
+
+pub const SW_HIDE: i32 = 0;
+/// Show without activating: the current foreground window (the fullscreen overlay)
+/// keeps focus, so Explorer never treats the app as leaving fullscreen and the
+/// taskbar stays down.
+pub const SW_SHOWNOACTIVATE: i32 = 4;
+
+/// Hide a window now, from any thread.
+///
+/// Tauri's `WebviewWindow::hide()` only queues a message for the event loop, so a
+/// screen read that follows the frontend's hide immediately can still capture the
+/// window. `ShowWindow` applies the hide to the window directly.
+pub fn hide_window_now(hwnd: isize) {
+    unsafe {
+        ShowWindow(hwnd, SW_HIDE);
+    }
+}
+
+/// Show a window without taking focus. See [`SW_SHOWNOACTIVATE`].
+pub fn show_window_no_activate(hwnd: isize) {
+    unsafe {
+        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    }
+}
+
+/// OS-level visibility, independent of Tauri's cached show/hide state.
+pub fn is_window_visible(hwnd: isize) -> bool {
+    unsafe { IsWindowVisible(hwnd) != 0 }
 }
 
 /// Exclude (or re-include) a window from desktop BitBlt / screen capture.
@@ -280,6 +311,37 @@ fn hide_window_class(class: &str) {
             after = hwnd;
         }
     }
+}
+
+/// Whether `hwnd` sits in the z-order above Explorer's taskbar.
+///
+/// Walks the windows in front of `hwnd` (`GW_HWNDPREV`) until the taskbar is
+/// found (taskbar above → `false`) or the top is reached (`true`). Our windows
+/// live near the front, so this is a handful of calls. `None` when the taskbar
+/// cannot be found.
+pub fn window_is_above_taskbar(hwnd: isize) -> Option<bool> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindow, GW_HWNDPREV};
+
+    let class: Vec<u16> = "Shell_TrayWnd"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let tray = unsafe { FindWindowW(class.as_ptr(), std::ptr::null()) };
+    if tray.is_null() {
+        return None;
+    }
+    let mut window = unsafe { GetWindow(hwnd as _, GW_HWNDPREV) };
+    let mut steps = 0;
+    while !window.is_null() && steps < 256 {
+        if window == tray {
+            return Some(false);
+        }
+        window = unsafe { GetWindow(window, GW_HWNDPREV) };
+        steps += 1;
+    }
+    // Reached the front of the z-order without meeting the taskbar. A capped walk
+    // means the answer is unknown: let the caller raise (fail safe).
+    window.is_null().then_some(true)
 }
 
 /// Raise a window to the top of the topmost group without stealing keyboard focus.

@@ -7,6 +7,7 @@
 //! session returns to the mode it was in before the shortcut.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -35,6 +36,19 @@ const HIDE_DEADLINE: Duration = Duration::from_millis(400);
 /// while the first is still hiding / excluding the overlay, and the two reads would
 /// interleave those window toggles.
 static CAPTURE_BUSY: AtomicBool = AtomicBool::new(false);
+/// A zoom frame was handed to the overlay and the view has not been released yet
+/// (set by [`zoom_capture`], cleared by [`zoom_release_pins`]).
+static ZOOM_VIEW_UP: AtomicBool = AtomicBool::new(false);
+/// Drawing-overlay bounds an Alt+S inside the zoom could not restore yet (Windows).
+/// See `capture::defer_resume_bounds_for_zoom`.
+static DEFERRED_OVERLAY_BOUNDS: Mutex<
+    Option<(tauri::PhysicalPosition<i32>, tauri::PhysicalSize<u32>)>,
+> = Mutex::new(None);
+/// Explorer raises its taskbar asynchronously after the overlay shrinks; re-stack
+/// the overlay above it a few times after the zoom exit refit.
+const REFIT_RESTACK_MS: [u64; 3] = [60, 200, 500];
+/// Frames for the webview to drop the zoom view before the overlay shrinks back.
+const REFIT_AFTER_VIEW_GONE: Duration = Duration::from_millis(50);
 
 struct CaptureBusyGuard;
 
@@ -91,6 +105,11 @@ pub fn toggle_zoom_from_tray(app: &AppHandle) {
     });
 }
 
+/// Session modes that stay on screen after a zoom, where a pinned panel belongs.
+fn toolbar_returns_after_zoom(mode: OverlayMode) -> bool {
+    matches!(mode, OverlayMode::Drawing | OverlayMode::Penetration)
+}
+
 fn parse_restore_mode(value: &str) -> Option<OverlayMode> {
     match value {
         "hidden" => Some(OverlayMode::Hidden),
@@ -117,6 +136,11 @@ pub fn zoom_finish(app: AppHandle, state: tauri::State<'_, AppState>, restore_mo
         Some(OverlayMode::Drawing) => {}
         None => warn!("zoom_finish: unknown restore mode {restore_mode:?}"),
     }
+    // The zoom hid the toolbar for the frozen frame. Hidden / preserved sessions keep it
+    // away; drawing / click-through put a pinned panel back where it was.
+    if toolbar_returns_after_zoom(overlay::current_mode(&state)) {
+        overlay::ensure_toolbar_window(&app, &state);
+    }
     // Zoom refocused the overlay, which lifted it over the pins. The real pins are
     // visible again now that the opaque zoom view is gone; give them hover and drag back.
     crate::pin::raise_visible_pins(&app);
@@ -125,7 +149,104 @@ pub fn zoom_finish(app: AppHandle, state: tauri::State<'_, AppState>, restore_mo
 /// The zoom ended (or never started): show the pins hidden by [`zoom_capture`] again.
 #[tauri::command]
 pub fn zoom_release_pins(app: AppHandle) {
+    ZOOM_VIEW_UP.store(false, Ordering::Release);
     crate::pin::show_pins_after_zoom(&app);
+    if !has_deferred_overlay_refit() {
+        return;
+    }
+    // The IPC lands before the webview has painted the frame without the zoom view
+    // (an Esc from a magnified drawing view skips the zoom-out animation). Wait a
+    // couple of frames so the size change never happens under the magnified frame.
+    std::thread::spawn(move || {
+        std::thread::sleep(REFIT_AFTER_VIEW_GONE);
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            // A new zoom started meanwhile: its exit applies the bounds instead.
+            if zoom_view_up() {
+                return;
+            }
+            if apply_deferred_overlay_refit(&handle) {
+                restack_after_refit(&handle);
+            }
+        });
+    });
+}
+
+/// Forget the zoom view and any pending refit (a new session sets fresh geometry).
+pub(crate) fn reset_zoom_view_state() {
+    ZOOM_VIEW_UP.store(false, Ordering::Release);
+    DEFERRED_OVERLAY_BOUNDS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
+}
+
+fn has_deferred_overlay_refit() -> bool {
+    DEFERRED_OVERLAY_BOUNDS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_some()
+}
+
+/// Whether the opaque zoom view may be on screen.
+pub(crate) fn zoom_view_up() -> bool {
+    ZOOM_VIEW_UP.load(Ordering::Acquire)
+}
+
+/// Remember the drawing bounds for the zoom exit. The first deferral wins: a second
+/// Alt+S inside the same zoom samples the already-stretched overlay.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn defer_overlay_refit(
+    position: tauri::PhysicalPosition<i32>,
+    size: tauri::PhysicalSize<u32>,
+) {
+    let mut pending = DEFERRED_OVERLAY_BOUNDS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if pending.is_none() {
+        *pending = Some((position, size));
+    }
+}
+
+/// Put the overlay back to the drawing bounds an Alt+S inside the zoom left stretched.
+///
+/// Runs on the zoom exit, when the view is back at 1x (or already gone), so Explorer
+/// raising its taskbar for the size change shows the same taskbar the frame holds.
+fn apply_deferred_overlay_refit(app: &AppHandle) -> bool {
+    let pending = DEFERRED_OVERLAY_BOUNDS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
+    let Some((position, size)) = pending else {
+        return false;
+    };
+    let Some(overlay) = app.get_webview_window(OVERLAY_LABEL) else {
+        return false;
+    };
+    let _ = overlay.set_position(position);
+    let _ = overlay.set_size(size);
+    overlay::notify_overlay_geometry_changed(app);
+    true
+}
+
+/// Keep overlay -> toolbar -> pins above the taskbar after the refit.
+fn restack_after_refit(app: &AppHandle) {
+    fn restack(app: &AppHandle) {
+        overlay::raise_drawing_overlay_above_chrome(app);
+        overlay::raise_toolbar_above_overlay(app);
+        crate::pin::raise_visible_pins(app);
+    }
+    restack(app);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let mut elapsed = 0;
+        for at in REFIT_RESTACK_MS {
+            std::thread::sleep(Duration::from_millis(at - elapsed));
+            elapsed = at;
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || restack(&handle));
+        }
+    });
 }
 
 /// Read the desktop under the overlay (without the overlay or the toolbar).
@@ -161,6 +282,12 @@ fn capture_desktop_frame(app: &AppHandle) -> Result<Vec<u8>, String> {
     let rect = overlay_screen_rect(&overlay_window)?;
     overlay::suppress_penetration_for(&state, FOCUS_GUARD_MS);
 
+    // The frozen frame must never contain the panel. Do this unconditionally: Tauri's
+    // hide() only posts a window message, so the frontend's hide may not have reached
+    // the window procedure yet, and `is_visible()` already reports the queued state.
+    // The capture exclusion removes the window from BitBlt even in that stretch.
+    let toolbar_excluded = hide_toolbar_for_zoom_read(app);
+
     // Windows 10 before 22H2 paints an excluded window black into GDI reads (#103);
     // there the overlay is hidden for the read instead.
     let excluded = capture::exclude_overlay_from_capture(&overlay_window);
@@ -171,41 +298,34 @@ fn capture_desktop_frame(app: &AppHandle) -> Result<Vec<u8>, String> {
             std::thread::sleep(Duration::from_millis(5));
         }
     }
-    // Where exclusion is reliable, keep the toolbar on screen and only withhold it from
-    // the read: hiding it for ~64 ms made the toolbar blink on every zoom.
-    let toolbar_excluded = excluded && exclude_visible_toolbar(app);
     // Pins are part of the screen being magnified (as in Alt+S), but they are excluded
     // from capture by default; without this they vanished under the opaque zoom view.
     let pins = crate::pin::include_pins_in_capture(app);
     settle_compositor();
 
-    let captured = if toolbar_excluded {
-        capture::capture_monitor_image(rect)
-    } else {
-        crate::clipboard::with_toolbar_excluded_from_capture(app, || {
-            capture::capture_monitor_image(rect)
-        })
-    };
+    let captured = capture::capture_monitor_image(rect);
     crate::pin::exclude_pins_from_capture(&pins);
-
     if toolbar_excluded {
-        if let Some(toolbar) = app.get_webview_window("toolbar") {
-            let _ = capture::set_overlay_excluded_from_capture(&toolbar, false);
-        }
+        release_toolbar_capture_exclusion(app);
     }
+
     if excluded {
         let _ = capture::set_overlay_excluded_from_capture(&overlay_window, false);
     } else {
         let _ = overlay_window.show();
     }
-    // Showing the toolbar again (or the overlay, in the fallback) can move key focus;
-    // zoom keys (Esc, arrows) must keep reaching the overlay.
+    // Showing the overlay again (in the fallback) can move key focus; zoom keys
+    // (Esc, arrows) must keep reaching the overlay.
     if overlay::current_mode(&state) == OverlayMode::Drawing {
+        // A pin shown earlier can leave Explorer's taskbar above the overlay; the
+        // zoom view must cover it, so re-stack before handing focus back.
+        overlay::raise_drawing_overlay_above_chrome(app);
         let _ = overlay::focus_overlay(&overlay_window);
         overlay::raise_toolbar_above_overlay(app);
         // The frame now holds the pins; the overlay brings them back via
         // `zoom_release_pins` when the zoom ends (or fails to start).
         if captured.is_ok() {
+            ZOOM_VIEW_UP.store(true, Ordering::Release);
             crate::pin::hide_pins_for_zoom(app);
         }
     }
@@ -214,12 +334,62 @@ fn capture_desktop_frame(app: &AppHandle) -> Result<Vec<u8>, String> {
     Ok(encode_frame(image.width(), image.height(), image.as_raw()))
 }
 
-/// Withhold a visible toolbar from screen capture without hiding it.
-/// False when there is no visible toolbar or the exclusion was refused.
-fn exclude_visible_toolbar(app: &AppHandle) -> bool {
-    app.get_webview_window("toolbar")
-        .filter(|toolbar| toolbar.is_visible().unwrap_or(false))
-        .is_some_and(|toolbar| capture::set_overlay_excluded_from_capture(&toolbar, true))
+/// Take the toolbar off the desktop read and leave it off.
+///
+/// Runs on the capture thread for every zoom entry, whether or not the frontend already
+/// hid the window. Returns whether a capture exclusion was applied that the caller must
+/// clear after the read (`WDA_EXCLUDEFROMCAPTURE` on Windows, `NSWindowSharingNone` on
+/// macOS).
+fn hide_toolbar_for_zoom_read(app: &AppHandle) -> bool {
+    let Some(toolbar) = app.get_webview_window("toolbar") else {
+        return false;
+    };
+    #[cfg(windows)]
+    {
+        let Ok(hwnd) = toolbar.hwnd() else {
+            return false;
+        };
+        let hwnd = hwnd.0 as isize;
+        // Exclusion first: it covers the window even if the queued Tauri hide has not
+        // been processed yet, so it cannot land in the frame.
+        let excluded = crate::win32::set_window_exclude_from_capture(hwnd, true);
+        // Hide synchronously; Window::hide() only posts a message to the event loop.
+        crate::win32::hide_window_now(hwnd);
+        // Still queue the Tauri hide: tao caches visibility, and a cached "visible"
+        // turns the next `show()` (toolbar coming back after the zoom) into a no-op.
+        let _ = toolbar.hide();
+        // Let the compositor drop the window's last frame before the read.
+        std::thread::sleep(Duration::from_millis(32));
+        crate::win32::flush_dwm();
+        excluded
+    }
+    #[cfg(target_os = "macos")]
+    {
+        // Synchronous detach + orderOut; Tauri hide() would race the screencapture.
+        // It also pins sharingType to none, which the caller must restore.
+        crate::macos::hide_toolbar_ns_window_for_capture(&toolbar);
+        true
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = toolbar;
+        false
+    }
+}
+
+/// Undo the capture exclusion applied by [`hide_toolbar_for_zoom_read`].
+fn release_toolbar_capture_exclusion(app: &AppHandle) {
+    let Some(toolbar) = app.get_webview_window("toolbar") else {
+        return;
+    };
+    #[cfg(windows)]
+    if let Ok(hwnd) = toolbar.hwnd() {
+        let _ = crate::win32::set_window_exclude_from_capture(hwnd.0 as isize, false);
+    }
+    #[cfg(target_os = "macos")]
+    crate::macos::include_window_ns_in_capture(&toolbar);
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let _ = toolbar;
 }
 
 /// Wait for the compositor so the read cannot return a frame that still shows the overlay.
@@ -338,6 +508,14 @@ mod tests {
         ] {
             assert_eq!(parse_restore_mode(mode.as_str()), Some(mode));
         }
+    }
+
+    #[test]
+    fn only_on_screen_modes_bring_the_toolbar_back() {
+        assert!(toolbar_returns_after_zoom(OverlayMode::Drawing));
+        assert!(toolbar_returns_after_zoom(OverlayMode::Penetration));
+        assert!(!toolbar_returns_after_zoom(OverlayMode::Hidden));
+        assert!(!toolbar_returns_after_zoom(OverlayMode::Preserved));
     }
 
     #[test]

@@ -709,13 +709,18 @@ async function startCaptureUi(generation: number) {
     pinReleaseTimer = null
   }
   defaultRect.value = null
-  try {
-    const rect = await invoke<Rect | null>('get_capture_default_rect')
-    if (epoch !== captureUiEpoch) return
-    defaultRect.value = rect && rect.width >= 2 && rect.height >= 2 ? rect : null
-  } catch {
-    if (epoch !== captureUiEpoch) return
-    defaultRect.value = null
+  if (!localCaptureFrame.value) {
+    // A zoom frame covers the whole screen: `defaultRect` stays null so the resting
+    // selection is the full viewport instead of the work area (which excludes the
+    // taskbar) or the window under the cursor.
+    try {
+      const rect = await invoke<Rect | null>('get_capture_default_rect')
+      if (epoch !== captureUiEpoch) return
+      defaultRect.value = rect && rect.width >= 2 && rect.height >= 2 ? rect : null
+    } catch {
+      if (epoch !== captureUiEpoch) return
+      defaultRect.value = null
+    }
   }
   let initialHoverRect: Rect | null = null
   if (localCaptureFrame.value) {

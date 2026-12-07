@@ -186,6 +186,8 @@ let zoomStartToken = 0
 let zoomExiting = false
 /** Something was drawn on a zoomed view (baked or still editable); it is dropped on exit. */
 let zoomHadDrawings = false
+/** The zoom tucked the toolbar away; a pinned panel comes back when the view returns. */
+let toolbarHiddenForZoom = false
 
 const toolLabelMap = computed<Record<Tool, string>>(() => ({
   select: t('tools.select'),
@@ -508,7 +510,8 @@ function applyToolbarFromConfig(general?: AppConfig['general']) {
   if (isToolbarPinned(nextVisibility)) {
     showToolbarPopup.value = false
     toolbarPanelDragging.value = false
-    if (sessionActive.value) {
+    // The magnified view owns the screen; the zoom exit puts the panel back.
+    if (sessionActive.value && !zoomActive.value && !zoomEntryPending) {
       void invoke('set_toolbar_visible', { visible: true })
     }
   } else if (sessionActive.value) {
@@ -581,6 +584,37 @@ function hideToolbarPopupForCanvasInteraction() {
   }
 }
 
+/**
+ * Take the toolbar off the screen the zoom is about to freeze.
+ *
+ * A space popup only needs closing (it never comes back by itself); a pinned panel is
+ * put back by [`restoreToolbarAfterZoom`] once the magnified view is gone.
+ */
+async function hideToolbarForZoom(): Promise<void> {
+  if (toolbarHiddenForZoom) return
+  toolbarHiddenForZoom = true
+  // Nothing of ours is on screen: no need to create the toolbar window just to hide it.
+  if (!toolbarPinned.value && !showToolbarPopup.value) return
+  showToolbarPopup.value = false
+  try {
+    await invoke('set_toolbar_visible', { visible: false })
+  } catch (error) {
+    console.error('Failed to hide toolbar for zoom:', error)
+  }
+}
+
+/** Bring a pinned toolbar back after the zoom ended while the session stays on screen. */
+function restoreToolbarAfterZoom(): void {
+  if (!toolbarHiddenForZoom) return
+  // A zoom that is still up (or a capture that discarded only the pending entry) keeps
+  // the panel away; the zoom exit / capture end that actually ends it restores it.
+  if (zoomActive.value || zoomEntryPending) return
+  toolbarHiddenForZoom = false
+  if (toolbarPinned.value && sessionActive.value && !hideUiForCapture.value) {
+    void invoke('set_toolbar_visible', { visible: true })
+  }
+}
+
 async function toggleToolbarPin() {
   const nextVisibility: ToolbarVisibility = toolbarPinned.value ? 'space' : 'always'
   try {
@@ -596,7 +630,7 @@ async function toggleToolbarPin() {
 }
 
 async function syncOpenToolbarPopupWindow() {
-  if (toolbarPinned.value || !showToolbarPopup.value) return
+  if (toolbarPinned.value || !showToolbarPopup.value || zoomActive.value || zoomEntryPending) return
   await openToolbarPopupAtPointer()
 }
 
@@ -2705,6 +2739,10 @@ onMounted(async () => {
     await listen('capture-ended', () => {
       hideUiForCapture.value = false
       clearLocalCaptureFrame()
+      // Alt+S can end a pending zoom entry; the session continues without the zoom,
+      // so the panel it hid has to come back. A capture taken *inside* the zoom leaves
+      // the zoom up, and `restoreToolbarAfterZoom` keeps the panel hidden for it.
+      restoreToolbarAfterZoom()
     }),
   )
 
@@ -2717,6 +2755,10 @@ onMounted(async () => {
       // shortcut) ends zoom first, so the hide / preserve logic below sees the real scene.
       if (mode !== 'drawing' && (zoomActive.value || zoomEntryPending)) {
         discardZoom('mode-change')
+        // Click-through keeps the session on screen, so the pinned panel comes back;
+        // hidden / preserved take both away and wait for the next drawing entry.
+        if (mode === 'penetration') restoreToolbarAfterZoom()
+        else toolbarHiddenForZoom = false
       }
       logSessionEvent('overlay mode changed', { from: previousMode, to: mode })
       penetrationMode.value = mode === 'penetration'
@@ -2751,6 +2793,7 @@ onMounted(async () => {
         toolbarPanelHovered.value = false
         toolbarPanelDragging.value = false
         showToolbarPopup.value = false
+        toolbarHiddenForZoom = false
         if (!preserveDrawings.value) {
           hardReset()
           logActionEvent('canvas hard reset', { reason: 'exit-drawing' })
@@ -3222,6 +3265,8 @@ async function startZoom(restoreMode: ZoomRestoreMode) {
   zoomEntryPending = true
   zoomRestoreMode = restoreMode
   try {
+    // The panel would sit on the frozen screen and in the frame the zoom reads.
+    await hideToolbarForZoom()
     if (!(await waitForZoomSession(token))) {
       if (token === zoomStartToken) throw new Error('drawing session not ready')
       return
@@ -3341,6 +3386,10 @@ function finishZoomSession() {
   invoke('zoom_finish', { restoreMode: mode }).catch((err) => {
     console.error('Failed to restore overlay mode after zoom:', err)
   })
+  // Drawing / click-through keep the session on screen, where a pinned panel belongs;
+  // hidden / preserved take it away in Rust right after `zoom_finish`.
+  if (mode === 'drawing' || mode === 'penetration') restoreToolbarAfterZoom()
+  else toolbarHiddenForZoom = false
 }
 
 async function exitZoom(reason: 'keyboard' | 'shortcut') {

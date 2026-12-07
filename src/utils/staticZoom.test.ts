@@ -179,6 +179,8 @@ describe('zoomKeyIntent', () => {
     expect(zoomKeyIntent(key('-'), pan)).toBe('zoomOut')
     expect(zoomKeyIntent(key('1'), pan)).toBe('block')
     expect(zoomKeyIntent(key('z', { ctrlKey: true }), pan)).toBe('block')
+    // Space opens the toolbar over the magnified view, but draws nothing.
+    expect(zoomKeyIntent(key(' '), pan)).toBe('pass')
   })
 
   it('turns a tool key while panning into "freeze the view, then use that tool"', () => {
@@ -206,6 +208,8 @@ describe('zoomKeyIntent', () => {
     expect(zoomKeyIntent(key('w'), draw)).toBe('block')
     expect(zoomKeyIntent(key('W'), draw)).toBe('block')
     expect(zoomKeyIntent(key('x'), draw)).toBe('block')
+    // Space may open the toolbar popup over the magnified view on purpose.
+    expect(zoomKeyIntent(key(' '), draw)).toBe('pass')
     // Modifier chords (e.g. Ctrl+X) are not the whiteboard / click-through keys.
     expect(zoomKeyIntent(key('x', { ctrlKey: true }), draw)).toBe('pass')
   })

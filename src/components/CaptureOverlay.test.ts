@@ -471,7 +471,7 @@ describe('static zoom freeze frame (issue #92)', () => {
     expect(painted?.width).toBe(1280)
   })
 
-  it('skips window snapping for the magnified frame', async () => {
+  it('defaults the magnified frame selection to the full screen', async () => {
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
       () => ({ drawImage: vi.fn() }) as unknown as CanvasRenderingContext2D,
     )
@@ -490,9 +490,12 @@ describe('static zoom freeze frame (issue #92)', () => {
 
     expect(ipcCommands).not.toContain('get_capture_window_rects')
     expect(ipcCommands).not.toContain('capture_hover_rect_at_cursor')
-    // The resting selection is the work area, not a desktop window under the zoom.
+    // The zoom freeze covers the whole screen, so neither the work area (which
+    // excludes the taskbar) nor a desktop window under the cursor is selected.
+    expect(ipcCommands).not.toContain('get_capture_default_rect')
     const box = host.querySelector('.capture-selection') as HTMLElement | null
-    expect(box?.style.width).not.toBe('400px')
+    expect(box?.style.width).toBe('1280px')
+    expect(box?.style.height).toBe('800px')
   })
 
   it('keeps waiting for the preview when there is no zoom frame', async () => {

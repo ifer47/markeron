@@ -273,27 +273,115 @@ fn raise_pin_window(window: &WebviewWindow) {
 
 /// A pin is a passive result until the user clicks it. Showing a hidden webview
 /// can activate it even though its builder used focused(false).
+///
+/// Showing/creating the pin can also push Explorer's topmost taskbar above the
+/// drawing overlay. The overlay is the keyboard owner while drawing, so take focus
+/// back and explicitly re-stack toolbar → pins after every show.
+/// OS-level pin visibility (`IsWindowVisible`), right after a Win32 show or hide.
+fn pin_window_visible(window: &WebviewWindow) -> bool {
+    #[cfg(windows)]
+    if let Ok(hwnd) = window.hwnd() {
+        return crate::win32::is_window_visible(hwnd.0 as isize);
+    }
+    window.is_visible().unwrap_or(false)
+}
+
+/// Show a pin without making it the foreground window.
+///
+/// `WebviewWindow::show()` activates the window; Explorer then sees the app leave
+/// fullscreen and raises the taskbar for a frame. `SW_SHOWNOACTIVATE` keeps the
+/// overlay focused, so the taskbar never moves.
+///
+/// The Tauri `show()` afterwards is required: tao caches visibility in its window
+/// flags and applies every later flag change as a diff against that cache. With a
+/// stale "hidden" flag, `hide()` became a no-op (zoom showed each pin twice) and
+/// `set_ignore_cursor_events` / `set_always_on_top` re-applied the cached state with
+/// `SW_HIDE`, so Alt+S made every pin vanish. On a window that is already visible
+/// tao's show issues another no-activate show (pins are built `focused(false)`),
+/// which changes nothing on screen.
+fn show_pin_now(window: &WebviewWindow) -> Result<(), String> {
+    #[cfg(windows)]
+    if let Ok(hwnd) = window.hwnd() {
+        crate::win32::show_window_no_activate(hwnd.0 as isize);
+    }
+    window.show().map_err(|e| e.to_string())
+}
+
 fn show_capture_pin(app: &AppHandle, window: &WebviewWindow) -> Result<(), String> {
     let drawing = crate::overlay::current_mode(&app.state::<crate::config::AppState>())
         == crate::overlay::OverlayMode::Drawing;
-    let previous = app
+    // Only take focus back when the drawing surface already owned it. A clipboard
+    // pin while Settings is focused must not pull focus away from Settings.
+    let overlay_was_focused = app
         .get_webview_window(crate::capture::OVERLAY_LABEL)
-        .filter(|overlay| drawing && overlay.is_focused().unwrap_or(false));
-    if !window.is_visible().unwrap_or(false) {
-        window.show().map_err(|e| e.to_string())?;
+        .filter(|overlay| {
+            drawing
+                && overlay.is_visible().unwrap_or(false)
+                && overlay.is_focused().unwrap_or(false)
+        });
+    if !pin_window_visible(window) {
+        // Put the overlay above Explorer's taskbar first, then mark the still-hidden
+        // pin topmost **before** showing it. `SetWindowPos(HWND_TOPMOST)` after the
+        // show would leave the pin below the taskbar for the first composited
+        // frames — the one-frame taskbar flash this used to show.
+        crate::overlay::raise_drawing_overlay_above_chrome(app);
+        raise_pin_window(window);
+        show_pin_now(window)?;
     }
-    if let Some(overlay) = previous {
+    if let Some(overlay) = overlay_was_focused {
+        // Only hand focus back if the pin actually took it. `set_focus` itself can
+        // make Explorer pull its topmost taskbar above the overlay, so never call
+        // it when the no-activate show kept the drawing surface focused.
         if window.is_focused().unwrap_or(false) {
             crate::overlay::focus_overlay(&overlay).map_err(|e| e.to_string())?;
         }
     }
     // A capture that started inside the zoom view finishes with the opaque magnified
-    // overlay still on screen. Re-assert the pin at topmost level and above that
-    // overlay even when `show()` did not make it key (so no focus round trip ran above).
+    // overlay still on screen. Re-assert the toolbar and every visible pin above the
+    // overlay (zoom hides the toolbar; the overlay must stay above the taskbar and
+    // below the pins). Do not raise the overlay itself here: that would bury the pin
+    // that was just shown until `raise_visible_pins` runs.
+    crate::overlay::raise_toolbar_above_overlay(app);
+    raise_visible_pins(app);
+    // `raise_visible_pins` skips windows that still report hidden while `show()` is
+    // queued; raise the pin being handed off explicitly (and keep it topmost).
     raise_pin_window(window);
     #[cfg(target_os = "macos")]
     crate::macos::order_pin_front_without_focus(window);
+    schedule_pin_restack(app, window.label().to_string());
     Ok(())
+}
+
+/// Re-stack overlay → toolbar → pins once the pin's queued `show()` has applied.
+///
+/// Window show/hide go through the event loop, so the immediate raises above can run
+/// while the pin is still hidden and a later overlay raise then buries it. A few
+/// short pulses settle the final order: pins above the overlay, overlay above the
+/// Windows taskbar.
+fn schedule_pin_restack(app: &AppHandle, label: String) {
+    let app = app.clone();
+    std::thread::Builder::new()
+        .name("markeron-pin-restack".into())
+        .spawn(move || {
+            for delay_ms in [40_u64, 90, 150, 240, 400, 700] {
+                std::thread::sleep(Duration::from_millis(delay_ms));
+                let app_for_thread = app.clone();
+                let label = label.clone();
+                let _ = app.run_on_main_thread(move || {
+                    let Some(window) = app_for_thread.get_webview_window(&label) else {
+                        return;
+                    };
+                    if !pin_window_visible(&window) {
+                        return;
+                    }
+                    crate::overlay::raise_drawing_overlay_above_chrome(&app_for_thread);
+                    crate::overlay::raise_toolbar_above_overlay(&app_for_thread);
+                    raise_visible_pins(&app_for_thread);
+                    raise_pin_window(&window);
+                });
+            }
+        })
+        .ok();
 }
 
 /// Prepare existing pins for a capture selection session.
@@ -323,7 +411,9 @@ pub fn suppress_pins_for_capture(app: &AppHandle, generation: u64) {
         };
         // Keep on screen and capturable; clicks fall through to the overlay.
         set_pin_capturable(&window, true);
-        let _ = window.show();
+        if !pin_window_visible(&window) {
+            let _ = show_pin_now(&window);
+        }
         let _ = window.set_ignore_cursor_events(true);
         raise_pin_window(&window);
         if !suppressed.iter().any(|existing| existing == &label) {
@@ -358,7 +448,7 @@ fn visible_pin_windows(app: &AppHandle) -> Vec<WebviewWindow> {
         .into_iter()
         .filter(|label| warm.as_ref() != Some(label))
         .filter_map(|label| app.get_webview_window(&label))
-        .filter(|window| window.is_visible().unwrap_or(false))
+        .filter(pin_window_visible)
         .collect()
 }
 
@@ -444,8 +534,8 @@ pub fn raise_pins_above_capture(app: &AppHandle) {
         let Some(window) = app.get_webview_window(&label) else {
             continue;
         };
-        if !window.is_visible().unwrap_or(false) {
-            let _ = window.show();
+        if !pin_window_visible(&window) {
+            let _ = show_pin_now(&window);
         }
         let _ = window.set_ignore_cursor_events(true);
         raise_pin_window(&window);
@@ -609,7 +699,11 @@ fn place_pin_window(
     Ok(())
 }
 
-/// Create a frameless always-on-top window at the exact physical screen rect.
+/// Create a frameless pin window at the exact physical screen rect.
+///
+/// The window is deliberately created *not* topmost: creating a new topmost window
+/// while the fullscreen zoom overlay is up can make Explorer raise its taskbar for a
+/// frame. [`raise_pin_window`] applies topmost together with the no-activate show.
 pub fn create_pin(app: &AppHandle, request: PinRequest) -> Result<String, String> {
     let PinRequest {
         image,
@@ -644,7 +738,7 @@ pub fn create_pin(app: &AppHandle, request: PinRequest) -> Result<String, String
     )
     .title("MarkerOn Pin")
     .decorations(false)
-    .always_on_top(true)
+    .always_on_top(false)
     .skip_taskbar(true)
     .shadow(false)
     .resizable(false)
@@ -673,6 +767,9 @@ pub fn create_pin(app: &AppHandle, request: PinRequest) -> Result<String, String
     // Keep pins out of recordings / third-party captures by default. Alt+S
     // temporarily re-includes them so its freeze matches the visible desktop.
     set_pin_capturable(&window, false);
+    // Creating the hidden webview can still nudge Explorer's taskbar over the
+    // fullscreen overlay; re-assert the overlay immediately.
+    crate::overlay::raise_drawing_overlay_above_chrome(app);
 
     let manager = app.state::<PinManager>().inner().clone();
     let label_for_event = label.clone();
@@ -719,7 +816,7 @@ pub fn prewarm_capture_pin(app: &AppHandle) {
     )
     .title("MarkerOn Pin")
     .decorations(false)
-    .always_on_top(true)
+    .always_on_top(false)
     .skip_taskbar(true)
     .shadow(false)
     .resizable(false)
@@ -742,6 +839,9 @@ pub fn prewarm_capture_pin(app: &AppHandle) {
     };
 
     set_pin_capturable(&window, false);
+    // A hidden webview creation can still nudge Explorer's taskbar over the
+    // fullscreen capture UI; re-assert the overlay immediately.
+    crate::overlay::raise_drawing_overlay_above_chrome(app);
 
     let manager_for_event = app.state::<PinManager>().inner().clone();
     let label_for_event = label.clone();
@@ -905,7 +1005,7 @@ pub fn present_staged_pin(app: &AppHandle, staged: StagedPin) -> Result<String, 
     )
     .title("MarkerOn Pin")
     .decorations(false)
-    .always_on_top(true)
+    .always_on_top(false)
     .skip_taskbar(true)
     .shadow(false)
     .resizable(false)
@@ -932,6 +1032,8 @@ pub fn present_staged_pin(app: &AppHandle, staged: StagedPin) -> Result<String, 
         return Err(format!("Failed to position pin window: {err}"));
     }
     set_pin_capturable(&window, false);
+    // Warm fallback created a cold webview while the overlay may be fullscreen.
+    crate::overlay::raise_drawing_overlay_above_chrome(app);
 
     let manager_for_event = app.state::<PinManager>().inner().clone();
     let label_for_event = label.clone();
@@ -945,8 +1047,28 @@ pub fn present_staged_pin(app: &AppHandle, staged: StagedPin) -> Result<String, 
     Ok(label)
 }
 
+/// A capture other than `generation` is on screen (a later Alt+S raced this pin).
+fn newer_capture_active(app: &AppHandle, generation: u64) -> bool {
+    crate::capture::active_generation(app).is_some_and(|active| active != generation)
+}
+
+/// Show the pin while the frozen capture UI is still up, then release it.
+///
+/// Hiding the fullscreen overlay *before* the pin is visible exposes the
+/// desktop — and lets Explorer raise/restore its taskbar — for a frame.
+fn show_pin_then_release_capture(
+    app: &AppHandle,
+    window: &WebviewWindow,
+    generation: u64,
+) -> Result<(), String> {
+    let shown = show_capture_pin(app, window);
+    // Release the overlay even if the show failed, so it can never stay stuck.
+    crate::capture::finish_pin_capture(app, generation);
+    shown
+}
+
 /// If the pin webview never shows itself (dead IPC listeners / slow decode),
-/// finish the capture session and raise the window from a backend thread.
+/// show it and finish the capture session from a backend thread.
 pub fn schedule_ensure_pin_visible(app: AppHandle, label: String, generation: u64) {
     std::thread::Builder::new()
         .name("markeron-pin-show".into())
@@ -955,24 +1077,51 @@ pub fn schedule_ensure_pin_visible(app: AppHandle, label: String, generation: u6
             for delay_ms in [80_u64, 220, 700, 2000] {
                 std::thread::sleep(Duration::from_millis(delay_ms));
                 elapsed += delay_ms;
-                let Some(window) = app.get_webview_window(&label) else {
-                    return;
-                };
-                if window.is_visible().unwrap_or(false) {
+                // Force the show on the main thread. From this thread every Tauri
+                // window call is queued while the Win32 show applies at once, so tao
+                // later replayed `set_always_on_top` against its stale "hidden" flag
+                // (`SW_HIDE`) before the queued show: the pin blinked off and on.
+                let (done_tx, done_rx) = std::sync::mpsc::channel();
+                let app_for_main = app.clone();
+                let label_for_main = label.clone();
+                let posted = app.run_on_main_thread(move || {
+                    let done = force_pin_show(&app_for_main, &label_for_main, generation, elapsed);
+                    let _ = done_tx.send(done);
+                });
+                if posted.is_err() {
                     return;
                 }
-                tracing::warn!(
-                    "pin {label} still hidden after {elapsed}ms; forcing show (gen={generation})"
-                );
-                crate::capture::finish_pin_capture(&app, generation);
-                if defer_pin_show_if_capture_active(&app, &label) {
-                    continue;
+                // A dropped sender (main loop gone) also ends the watchdog.
+                if done_rx.recv().unwrap_or(true) {
+                    return;
                 }
-                let _ = show_capture_pin(&app, &window);
-                return;
             }
         })
         .ok();
+}
+
+/// One watchdog step for [`schedule_ensure_pin_visible`]; runs on the main thread.
+///
+/// Returns whether the watchdog is done (pin gone, visible, or shown now). `false`
+/// keeps it retrying while a newer capture holds the pin back.
+fn force_pin_show(app: &AppHandle, label: &str, generation: u64, elapsed: u64) -> bool {
+    let Some(window) = app.get_webview_window(label) else {
+        return true;
+    };
+    if pin_window_visible(&window) {
+        return true;
+    }
+    tracing::warn!("pin {label} still hidden after {elapsed}ms; forcing show (gen={generation})");
+    if newer_capture_active(app, generation) {
+        // A later Alt+S owns the screen: keep this pin tucked away for that capture
+        // to restore, but never leave a stale session up. Keep retrying in case that
+        // capture ends without restoring it.
+        crate::capture::finish_pin_capture(app, generation);
+        defer_pin_show_if_capture_active(app, label);
+        return false;
+    }
+    let _ = show_pin_then_release_capture(app, &window, generation);
+    true
 }
 
 #[tauri::command]
@@ -1069,7 +1218,7 @@ pub fn pin_from_clipboard(app: &AppHandle) -> Result<String, String> {
         (area.position.x, area.position.y),
         (area.size.width, area.size.height),
     );
-    create_pin(
+    let label = create_pin(
         app,
         PinRequest {
             image,
@@ -1082,7 +1231,12 @@ pub fn pin_from_clipboard(app: &AppHandle) -> Result<String, String> {
             // Not tied to a capture session: a clipboard pin must never end one.
             generation: 0,
         },
-    )
+    )?;
+    // Clipboard pins have no capture session to drive the show. If the pin webview
+    // never signals image-ready (dead IPC listener, slow decode), force the show so
+    // the pin cannot stay hidden forever.
+    schedule_ensure_pin_visible(app.clone(), label.clone(), 0);
+    Ok(label)
 }
 
 pub const NO_CLIPBOARD_IMAGE: &str = "clipboard has no image";
@@ -1152,24 +1306,21 @@ pub fn show_pin_window(app: AppHandle, window: WebviewWindow) -> Result<(), Stri
         // than leaving a stuck overlay for the watchdog.
         return Err("Pinned image is missing".into());
     };
-    // Hide the frozen overlay first. The pin window is already loaded and only
-    // one message behind, so there is no visible gap; doing it first guarantees
-    // the overlay cannot stay stuck in "processing" if showing the pin stalls.
-    crate::capture::finish_pin_capture(&app, image.generation);
     // A later Alt+S may already own the screen; keep this pin suppressed until
     // that capture ends instead of covering the selection UI.
-    if defer_pin_show_if_capture_active(&app, &label) {
+    if newer_capture_active(&app, image.generation) {
+        crate::capture::finish_pin_capture(&app, image.generation);
+        defer_pin_show_if_capture_active(&app, &label);
         return Ok(());
     }
     // The window was created hidden so the webview never paints its default
     // white background on screen. It is shown only after the image has decoded.
-    // `always_on_top` is already set on the builder; re-applying it here only
-    // adds another main-thread round trip.
-    if image.generation == 0 {
-        window.show().map_err(|e| e.to_string())
-    } else {
-        show_capture_pin(&app, &window)
-    }
+    // Show it while the frozen capture UI is still up, then release the capture:
+    // hiding the fullscreen overlay first exposed the desktop (and let Explorer
+    // raise its taskbar) for a frame before the pin landed. Generation 0
+    // (clipboard pins) takes the same path so it also keeps the drawing overlay
+    // above the taskbar and the keyboard focus on the overlay.
+    show_pin_then_release_capture(&app, &window, image.generation)
 }
 
 fn window_image(app: &AppHandle, window: &WebviewWindow) -> Result<Arc<PinImage>, String> {

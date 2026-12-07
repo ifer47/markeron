@@ -185,9 +185,9 @@ type ZoomKey = Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey'>
 /**
  * What a key press does while zoom is on.
  *
- * Panning swallows every key except Esc and the zoom keys, so tool shortcuts cannot draw
- * onto a view that is still moving. Drawing on the frozen view keeps the normal keys but
- * blocks the ones that would leave the zoomed scene (whiteboard W, click-through X).
+ * Panning swallows every key except Esc, the zoom keys and Space, so tool shortcuts cannot
+ * draw onto a view that is still moving. Drawing on the frozen view keeps the normal keys
+ * but blocks the ones that would leave the zoomed scene (whiteboard W, click-through X).
  */
 export function zoomKeyIntent(e: ZoomKey, ctx: ZoomKeyContext): ZoomKeyIntent {
   if (ctx.phase === 'off') return 'pass'
@@ -201,6 +201,8 @@ export function zoomKeyIntent(e: ZoomKey, ctx: ZoomKeyContext): ZoomKeyIntent {
     if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'c' || e.key === 'C')) return 'copy'
     if (e.key === 'ArrowUp' || e.key === '+' || e.key === '=') return 'zoomIn'
     if (e.key === 'ArrowDown' || e.key === '-' || e.key === '_') return 'zoomOut'
+    // Space opens the toolbar over the magnified view on purpose; it draws nothing.
+    if (e.key === ' ') return 'pass'
     // A tool key while panning means "draw here with that tool": freeze, then switch.
     // Re-pressing the current tool must not reach the shortcuts (it would cycle its cursor).
     if (!e.ctrlKey && !e.metaKey && !e.altKey && ctx.toolKey) {
@@ -209,6 +211,7 @@ export function zoomKeyIntent(e: ZoomKey, ctx: ZoomKeyContext): ZoomKeyIntent {
     return 'block'
   }
   const plain = !e.ctrlKey && !e.metaKey && !e.altKey
+  // W / X would leave the zoomed scene.
   if (plain && (e.key === 'w' || e.key === 'W' || e.key === 'x' || e.key === 'X')) return 'block'
   return 'pass'
 }

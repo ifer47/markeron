@@ -166,6 +166,9 @@ pub fn notify_overlay_geometry_changed(app: &AppHandle) {
 }
 
 pub fn setup_overlay_size(app: &AppHandle) {
+    // Fresh geometry for a new session: a zoom whose exit never reached Rust (webview
+    // reload) must not keep later captures at full height or refit over this layout.
+    crate::zoom::reset_zoom_view_state();
     #[cfg(windows)]
     COVERED_FULLSCREEN_APP.store(0, Ordering::Relaxed);
     #[cfg(windows)]
@@ -419,6 +422,43 @@ pub fn raise_toolbar_above_overlay(app: &AppHandle) {
             }
         }
     }
+}
+
+/// Re-assert the fullscreen drawing overlay above Windows' topmost taskbar.
+///
+/// Creating or showing a pin can push Explorer's topmost taskbar above the overlay.
+/// Refocusing the overlay does not necessarily reorder topmost windows (verified:
+/// foreground = overlay while the taskbar stayed above it), so raise it explicitly
+/// without taking focus. Callers re-raise the toolbar / pins afterwards.
+///
+/// Skipped when the overlay is already above the taskbar: every raise is a chance
+/// for Explorer to answer by raising the taskbar again, so only do it when the
+/// taskbar actually got on top.
+///
+/// No-op outside drawing mode, when the overlay is hidden, or on non-Windows.
+pub fn raise_drawing_overlay_above_chrome(app: &AppHandle) {
+    #[cfg(windows)]
+    {
+        let state = app.state::<AppState>();
+        if current_mode(&state) != OverlayMode::Drawing {
+            return;
+        }
+        let Some(window) = app.get_webview_window("overlay") else {
+            return;
+        };
+        if !window.is_visible().unwrap_or(false) {
+            return;
+        }
+        if let Ok(hwnd) = window.hwnd() {
+            let hwnd = hwnd.0 as isize;
+            if crate::win32::window_is_above_taskbar(hwnd) == Some(true) {
+                return;
+            }
+            crate::win32::raise_window_topmost_no_activate(hwnd);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = app;
 }
 
 /// Keep the always-on toolbar fully inside the current overlay monitor.
@@ -921,6 +961,8 @@ pub fn activate_drawing(app: &AppHandle, state: &AppState) {
 
     ensure_toolbar_window(app, state);
 
+    // A pin shown before this activation can leave the taskbar above the overlay.
+    raise_drawing_overlay_above_chrome(app);
     if let Some(window) = app.get_webview_window("overlay") {
         focus_overlay(&window).ok();
     }
@@ -1080,6 +1122,8 @@ pub fn exit_penetration_mode(app: &AppHandle, state: &AppState) {
         focus_overlay(&window).ok();
     }
 
+    // Coming back from click-through: the taskbar may have been above the overlay.
+    raise_drawing_overlay_above_chrome(app);
     raise_toolbar_above_overlay(app);
     monitor::apply_drawing_cursor_clip();
     emit_mode(app, OverlayMode::Drawing);

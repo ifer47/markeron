@@ -1,6 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub struct Strings {
+    pub start_annotating: &'static str,
     pub screenshot: &'static str,
     pub capture_failed: &'static str,
     pub save_image: &'static str,
@@ -16,21 +17,23 @@ pub struct Strings {
 }
 
 const ZH: Strings = Strings {
+    start_annotating: "标注",
     screenshot: "截图",
     capture_failed: "截图失败",
     save_image: "保存图片",
     png_image: "PNG 图片",
     settings: "设置",
-    help: "使用帮助",
+    help: "帮助",
     about: "关于",
     quit: "退出",
     window_title: "MarkerOn 设置",
     tray_tooltip: "MarkerOn - 屏幕标注工具",
     pin_failed: "贴图失败",
-    zoom: "屏幕放大",
+    zoom: "放大",
 };
 
 const EN: Strings = Strings {
+    start_annotating: "Annotate",
     screenshot: "Screenshot",
     capture_failed: "Screenshot failed",
     save_image: "Save image",

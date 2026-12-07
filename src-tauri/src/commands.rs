@@ -153,6 +153,10 @@ pub fn save_shortcuts(
     }
     // Re-bind from saved config (skips empty / logs OS failures).
     register_shortcuts(&app);
+    // The tray menu shows these bindings next to its items.
+    if let Err(e) = crate::rebuild_tray_menu(&app) {
+        warn!("Failed to refresh tray menu after saving shortcuts: {}", e);
+    }
 
     if warnings.is_empty() {
         info!("Shortcuts saved successfully");

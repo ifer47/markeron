@@ -29,7 +29,7 @@ mod zoom;
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{
-    menu::{MenuBuilder, MenuItemBuilder},
+    menu::{MenuBuilder, MenuItem, MenuItemBuilder},
     tray::{TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder,
 };
@@ -120,16 +120,52 @@ fn serve_temp_bmp(
     }
 }
 
+/// Tray item that shows its global shortcut on the right. The accelerator is
+/// display-only here: tray menus pop up via TrackPopupMenu / NSStatusItem, so
+/// no window accelerator table is installed and the global-shortcut plugin
+/// stays the only handler. A binding the menu cannot render falls back to a
+/// plain label instead of dropping the item.
+fn tray_item_with_shortcut(
+    app: &AppHandle,
+    id: &str,
+    label: &str,
+    accel: &str,
+) -> tauri::Result<MenuItem<tauri::Wry>> {
+    if !accel.is_empty() {
+        match MenuItemBuilder::with_id(id, label)
+            .accelerator(accel)
+            .build(app)
+        {
+            Ok(item) => return Ok(item),
+            Err(e) => warn!("Tray menu cannot display shortcut {accel:?} for {id}: {e}"),
+        }
+    }
+    MenuItemBuilder::with_id(id, label).build(app)
+}
+
 pub fn rebuild_tray_menu(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let s = i18n::strings();
     if let Some(tray) = app.tray_by_id("main") {
-        let screenshot_item = MenuItemBuilder::with_id("screenshot", s.screenshot).build(app)?;
-        let zoom_item = MenuItemBuilder::with_id("zoom", s.zoom).build(app)?;
+        let shortcuts = {
+            let state = app.state::<AppState>();
+            let cfg = lock_or_recover(&state.config);
+            cfg.shortcuts.clone()
+        };
+        let drawing_item = tray_item_with_shortcut(
+            app,
+            "toggle_drawing",
+            s.start_annotating,
+            &shortcuts.toggle_drawing,
+        )?;
+        let screenshot_item =
+            tray_item_with_shortcut(app, "screenshot", s.screenshot, &shortcuts.screenshot)?;
+        let zoom_item = tray_item_with_shortcut(app, "zoom", s.zoom, &shortcuts.zoom)?;
         let settings_item = MenuItemBuilder::with_id("settings", s.settings).build(app)?;
         let help_item = MenuItemBuilder::with_id("help", s.help).build(app)?;
         let about_item = MenuItemBuilder::with_id("about", s.about).build(app)?;
         let quit_item = MenuItemBuilder::with_id("quit", s.quit).build(app)?;
         let menu = MenuBuilder::new(app)
+            .item(&drawing_item)
             .item(&screenshot_item)
             .item(&zoom_item)
             .separator()
@@ -435,6 +471,17 @@ pub fn run() {
 
             if let Some(tray) = app.tray_by_id("main") {
                 tray.on_menu_event(move |app, event| match event.id().as_ref() {
+                    "toggle_drawing" => {
+                        let state = app.state::<AppState>();
+                        log_backend_event(
+                            &state,
+                            "session",
+                            "toggle drawing requested",
+                            Some(serde_json::json!({ "reason": "tray-menu" })),
+                            "info",
+                        );
+                        toggle_drawing(app);
+                    }
                     "screenshot" => {
                         if let Err(err) = capture::start_capture_from_tray(app) {
                             warn!("Screenshot failed: {err}");

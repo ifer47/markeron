@@ -40,28 +40,18 @@ jobs:
               ["CI", "👷 CI"],
             ]);
 
+            // Commit subjects are already imperative ("add X", "stop Y"), and the section
+            // heading already says what kind of change it is. Adding a tense prefix on
+            // top produced lines like "Added add X" / "Fixed stop Y", so list the
+            // subject as written: drop only the conventional type/scope prefix.
+            const conventional =
+              /^(?:feat|fix|hotfix|docs|style|refactor|perf|test|build|ci|chore|revert|init|wip|release|security|deps|ui|i18n|types|rm|mv)(?:\([^)]+\))?!?:\s*(.+)$/i;
+
             function formatLine(subject) {
-              const match = subject.match(/^(feat|fix|hotfix|docs|ui|refactor|perf|ci|build|chore|i18n|security)(?:\([^)]+\))?!?:\s*(.+)$/i);
+              const match = subject.match(conventional);
               if (!match) return subject.trim();
-              const [, type, desc] = match;
-              const text = desc.charAt(0).toUpperCase() + desc.slice(1).replace(/\.$/, '');
-              const prefixMap = {
-                feat: 'Added',
-                fix: 'Fixed',
-                hotfix: 'Fixed',
-                docs: 'Documented',
-                ui: 'Updated UI:',
-                refactor: 'Refactored',
-                perf: 'Improved performance:',
-                ci: 'Updated CI:',
-                build: 'Updated build:',
-                chore: 'Updated',
-                i18n: 'Updated i18n:',
-                security: 'Fixed security:',
-              };
-              const prefix = prefixMap[type.toLowerCase()] || 'Updated';
-              if (prefix.endsWith(':')) return `${prefix} ${text}.`;
-              return `${prefix} ${text.charAt(0).toLowerCase() + text.slice(1)}.`;
+              const text = match[1].trim().replace(/\.$/, '');
+              return text.charAt(0).toUpperCase() + text.slice(1);
             }
 
             function buildFromGitLog() {
@@ -86,7 +76,9 @@ jobs:
               ]);
 
               for (const subject of subjects) {
-                if (/^chore\(release\):/i.test(subject)) continue;
+                // Release commits are the version bump itself; merges only repeat the
+                // branches they bring in. Neither belongs in the notes.
+                if (/^chore\(release\):/i.test(subject) || /^Merge /i.test(subject)) continue;
                 const lower = subject.toLowerCase();
                 let bucket = '🧹 Improvements';
                 if (lower.startsWith('feat')) bucket = '✨ New';

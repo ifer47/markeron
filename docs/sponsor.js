@@ -1,10 +1,16 @@
 ;(function () {
   const IMG_SRC = 'assets/sponsor-pay.png'
+  const CONTACT_EMAIL = 'iamajser@gmail.com'
+  const BANNER_KEY = 'markeron-sponsor-banner-v1'
 
   const COPY = {
     en: {
       title: 'WeChat / Alipay QR',
       close: 'Close',
+      businessTitle: 'Company / exclusive sponsor',
+      businessDesc:
+        'The exclusive sponsor gets logo placement in the website banner and the README. Email to discuss details.',
+      mailSubject: 'MarkerOn sponsorship',
       tiersTitle: 'Sponsorship tiers (4)',
       tiers: [
         { key: 'supporter', name: 'Supporter', desc: 'Any amount or one-time' },
@@ -17,6 +23,9 @@
     'zh-CN': {
       title: '微信 / 支付宝收款码',
       close: '关闭',
+      businessTitle: '企业赞助 / 独家冠名',
+      businessDesc: '独家赞助商可在官网顶部横幅与 README 获得 Logo 展示，欢迎邮件洽谈。',
+      mailSubject: 'MarkerOn 赞助合作',
       tiersTitle: '赞助档位（4 档）',
       tiers: [
         { key: 'supporter', name: '支持者', desc: '任意金额 / 一次性' },
@@ -64,6 +73,11 @@
       '<img class="sponsor-modal__img" src="' +
       IMG_SRC +
       '" alt="" width="1353" height="849" decoding="async" />' +
+      '<div class="sponsor-modal__business">' +
+      '<p class="sponsor-modal__business-title" data-business-title></p>' +
+      '<p class="sponsor-modal__business-desc" data-business-desc></p>' +
+      '<a class="sponsor-modal__business-mail" data-business-mail></a>' +
+      '</div>' +
       '<div class="sponsor-modal__tiers">' +
       '<details class="sponsor-modal__tier-details">' +
       '<summary class="sponsor-modal__tiers-title" data-tier-title></summary>' +
@@ -122,6 +136,25 @@
     if (tiersTitle) tiersTitle.textContent = text.tiersTitle
     if (tierList) renderTiers(tierList, text.tiers)
     if (tiersNote) tiersNote.textContent = text.tiersNote
+
+    const businessTitle = modal.querySelector('[data-business-title]')
+    const businessDesc = modal.querySelector('[data-business-desc]')
+    const businessMail = modal.querySelector('[data-business-mail]')
+    if (businessTitle) businessTitle.textContent = text.businessTitle
+    if (businessDesc) businessDesc.textContent = text.businessDesc
+    if (businessMail) {
+      businessMail.textContent = CONTACT_EMAIL
+      businessMail.setAttribute('href', 'mailto:' + CONTACT_EMAIL + '?subject=' + encodeURIComponent(text.mailSubject))
+    }
+  }
+
+  function dismissBanner() {
+    document.documentElement.classList.add('sponsor-banner-dismissed')
+    try {
+      localStorage.setItem(BANNER_KEY, 'dismissed')
+    } catch {
+      // Storage can be blocked (private mode); hiding for this page view is enough.
+    }
   }
 
   function openModal() {
@@ -176,6 +209,10 @@
 
   function init() {
     document.addEventListener('click', (event) => {
+      if (event.target.closest('[data-sponsor-banner-close]')) {
+        dismissBanner()
+        return
+      }
       const trigger = event.target.closest('[data-sponsor-open]')
       if (!trigger) return
       event.preventDefault()

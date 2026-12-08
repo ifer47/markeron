@@ -104,12 +104,26 @@
           stored || (navigator.language && navigator.language.indexOf('zh') === 0 ? 'zh-CN' : 'en');
         document.documentElement.lang = locale === 'zh-CN' ? 'zh-CN' : 'en';
         document.documentElement.dataset.locale = locale;
+        if (localStorage.getItem('markeron-sponsor-banner-v1') === 'dismissed') {
+          document.documentElement.classList.add('sponsor-banner-dismissed');
+        }
       })();
     </script>
     <script src="analytics.js"></script>
   </head>
   <body>
     <a class="skip-link" href="#main-content" data-i18n="skip">Skip to content</a>
+
+    <div class="sponsor-banner" role="region" data-i18n-aria="sponsorBanner.aria">
+      <div class="content-wrap sponsor-banner__inner">
+        <span class="sponsor-banner__badge" data-i18n="sponsorBanner.badge">Sponsors wanted</span>
+        <p class="sponsor-banner__text" data-i18n="sponsorBanner.text">
+          MarkerOn is looking for an exclusive sponsor, with logo placement on the website and README. Individual support is welcome too.
+        </p>
+        <button type="button" class="sponsor-banner__cta" data-sponsor-open data-i18n="sponsorBanner.cta">Learn more →</button>
+        <button type="button" class="sponsor-banner__close" data-sponsor-banner-close data-i18n-aria="sponsorBanner.close">×</button>
+      </div>
+    </div>
 
     <header class="site-header t-scroll-reveal" data-reveal-immediate data-i18n-aria="nav.aria">
       <div class="content-wrap header-inner">

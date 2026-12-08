@@ -507,6 +507,7 @@ const whiteboardBackground = ref<WhiteboardBackground>('white')
 const eraserMode = ref<EraserMode>('stroke')
 const laserMode = ref<LaserMode>('trail')
 const autoRevertToPen = ref(false)
+const reverseArrowDirection = ref(false)
 const inkTaper = ref(true)
 const preserveDrawings = ref(false)
 const whiteboardPreserveDrawings = ref(true)
@@ -545,6 +546,7 @@ onMounted(async () => {
   eraserMode.value = resolveEraserMode(cfg.general)
   laserMode.value = resolveLaserMode(cfg.general)
   autoRevertToPen.value = resolveAutoRevertToPen(cfg.general)
+  reverseArrowDirection.value = cfg.general?.reverseArrowDirection ?? false
   inkTaper.value = resolveInkTaper(cfg.general)
   preserveDrawings.value = cfg.general?.preserveDrawings ?? false
   whiteboardPreserveDrawings.value = cfg.general?.whiteboardPreserveDrawings ?? true
@@ -569,6 +571,7 @@ onMounted(async () => {
     eraserMode.value = resolveEraserMode(general)
     laserMode.value = resolveLaserMode(general)
     autoRevertToPen.value = resolveAutoRevertToPen(general)
+    reverseArrowDirection.value = general?.reverseArrowDirection ?? false
     inkTaper.value = resolveInkTaper(general)
     preserveDrawings.value = general?.preserveDrawings ?? false
     whiteboardPreserveDrawings.value = general?.whiteboardPreserveDrawings ?? true
@@ -850,6 +853,7 @@ onUnmounted(() => {
         :eraser-mode="eraserMode"
         :laser-mode="laserMode"
         :auto-revert-to-pen="autoRevertToPen"
+        :reverse-arrow-direction="reverseArrowDirection"
         :ink-taper="inkTaper"
         :preserve-drawings="preserveDrawings"
         :whiteboard-preserve-drawings="whiteboardPreserveDrawings"
@@ -863,6 +867,7 @@ onUnmounted(() => {
         @update:eraser-mode="eraserMode = $event"
         @update:laser-mode="laserMode = $event"
         @update:auto-revert-to-pen="autoRevertToPen = $event"
+        @update:reverse-arrow-direction="reverseArrowDirection = $event"
         @update:ink-taper="inkTaper = $event"
         @update:preserve-drawings="preserveDrawings = $event"
         @update:whiteboard-preserve-drawings="whiteboardPreserveDrawings = $event"

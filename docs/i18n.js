@@ -130,7 +130,7 @@
       'helpPage.tools.highlighterDesc': 'Semi-transparent highlight',
       'helpPage.tools.arrow': 'Arrow',
       'helpPage.tools.arrowDesc':
-        'Arrow pointer line; select it and drag the midpoint to bend; <kbd>D</kbd> cycles dash style',
+        'Arrow pointer line; select it and drag the midpoint to bend; <kbd>D</kbd> cycles dash style. Turn on Reverse arrow direction in Settings → General to put the head where you press',
       'helpPage.tools.rect': 'Rectangle',
       'helpPage.tools.rectDesc':
         'Rectangle; <kbd>D</kbd> cycles dash style; <kbd>F</kbd> toggles solid fill',
@@ -407,7 +407,7 @@
       'helpPage.tools.highlighter': '荧光笔',
       'helpPage.tools.highlighterDesc': '半透明高亮标记',
       'helpPage.tools.arrow': '箭头',
-      'helpPage.tools.arrowDesc': '带箭头指示线；选中后拖中点可弯曲；按 <kbd>D</kbd> 循环线型',
+      'helpPage.tools.arrowDesc': '带箭头指示线；选中后拖中点可弯曲；按 <kbd>D</kbd> 循环线型；在「设置 → 常规」打开「反转箭头方向」后，按下处即为箭头尖',
       'helpPage.tools.rect': '矩形',
       'helpPage.tools.rectDesc': '矩形；按 <kbd>D</kbd> 循环线型；按 <kbd>F</kbd> 切换实色填充',
       'helpPage.tools.ellipse': '椭圆',

@@ -422,6 +422,7 @@ const {
   setLineWidths,
   setLineWidth,
   setAngleSnapStep,
+  setReverseArrowDirection,
   setInkTaper,
   eraserMode,
   setEraserMode,
@@ -2623,6 +2624,7 @@ onMounted(async () => {
     preserveDrawings.value = cfg.general?.preserveDrawings ?? false
     whiteboardPreserveDrawings.value = cfg.general?.whiteboardPreserveDrawings ?? true
     setAngleSnapStep(cfg.general?.angleSnapStep ?? 15)
+    setReverseArrowDirection(cfg.general?.reverseArrowDirection ?? false)
     currentTheme = resolveThemePref(cfg.general)
     await applyTheme(currentTheme)
     stopThemeWatch = watchSystemTheme(() => currentTheme)
@@ -2647,6 +2649,7 @@ onMounted(async () => {
       preserveDrawings.value = event.payload.general?.preserveDrawings ?? false
       whiteboardPreserveDrawings.value = event.payload.general?.whiteboardPreserveDrawings ?? true
       setAngleSnapStep(event.payload.general?.angleSnapStep ?? 15)
+      setReverseArrowDirection(event.payload.general?.reverseArrowDirection ?? false)
       currentTheme = resolveThemePref(event.payload.general)
       void applyTheme(currentTheme)
     }),

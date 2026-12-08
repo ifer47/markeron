@@ -214,6 +214,7 @@ In **Settings → General** (toolbar display, click-through, and stroke width �
 - **Element dragging** — off, hover to drag, or hold <kbd>Ctrl</kbd>/<kbd>Command</kbd> to drag (disabled while eraser is selected)
 - **Eraser mode** — stroke (local erase) or object (delete whole elements); with eraser selected, press <kbd>7</kbd> again (or click the toolbar eraser again) to switch
 - **Angle snap step** — snap interval for straight lines drawn with <kbd>Alt</kbd>
+- **Reverse arrow direction** — the arrowhead lands where you press and dragging pulls out the tail (off by default: the press point is the tail)
 - **Auto start** — launch the app automatically at system startup
 
 </details>

@@ -433,6 +433,9 @@ pub struct GeneralConfig {
     /// After finishing one arrow/rect/ellipse/line stroke, switch back to pen.
     #[serde(default = "default_auto_revert_to_pen", rename = "autoRevertToPen")]
     pub auto_revert_to_pen: bool,
+    /// Arrow head sits at the press point and the tail follows the pointer.
+    #[serde(default, rename = "reverseArrowDirection")]
+    pub reverse_arrow_direction: bool,
     /// Taper both ends of pen / highlighter ink (笔锋).
     #[serde(default = "default_ink_taper", rename = "inkTaper")]
     pub ink_taper: bool,
@@ -462,6 +465,7 @@ impl Default for GeneralConfig {
             pen_cursor_style: PenCursorStyle::Pen,
             crosshair_cursor_style: CrosshairCursorStyle::Crosshair,
             auto_revert_to_pen: default_auto_revert_to_pen(),
+            reverse_arrow_direction: false,
             ink_taper: default_ink_taper(),
             line_widths: LineWidthsConfig::default(),
             auto_start: default_auto_start(),
@@ -1254,6 +1258,37 @@ mod tests {
         }"#;
         let config: AppConfig = serde_json::from_str(json).unwrap();
         assert!(!config.general.auto_revert_to_pen);
+    }
+
+    #[test]
+    fn missing_reverse_arrow_direction_defaults_to_false() {
+        assert!(!GeneralConfig::default().reverse_arrow_direction);
+        let json = r#"{
+            "shortcuts": {
+                "toggleDrawing": "Ctrl+Shift+D",
+                "clearDrawing": "Ctrl+Shift+C"
+            },
+            "general": {}
+        }"#;
+        let config: AppConfig = serde_json::from_str(json).unwrap();
+        assert!(!config.general.reverse_arrow_direction);
+    }
+
+    #[test]
+    fn config_round_trips_reverse_arrow_direction() {
+        let json = r#"{
+            "shortcuts": {
+                "toggleDrawing": "Ctrl+Shift+D",
+                "clearDrawing": "Ctrl+Shift+C"
+            },
+            "general": {
+                "reverseArrowDirection": true
+            }
+        }"#;
+        let config: AppConfig = serde_json::from_str(json).unwrap();
+        assert!(config.general.reverse_arrow_direction);
+        let saved = serde_json::to_value(&config).unwrap();
+        assert_eq!(saved["general"]["reverseArrowDirection"], true);
     }
 
     #[test]

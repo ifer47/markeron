@@ -518,6 +518,18 @@ export function useDrawing(
   }
 
   /**
+   * Reverse arrow drawing: the press point becomes the head and the pointer drags the
+   * tail. Stored points keep the `[tail, …, head]` order, so only stroke input changes.
+   */
+  let reverseArrowDirection = false
+  /** Direction latched at pointer-down so a mid-stroke config change cannot flip it. */
+  let reverseArrowStroke = false
+
+  function setReverseArrowDirection(enabled: boolean) {
+    reverseArrowDirection = enabled
+  }
+
+  /**
    * Apply the 笔锋 switch to every future paint.
    *
    * Existing ribbons are cached as `Path2D` and the eraser caches their nodes, so both
@@ -2072,6 +2084,7 @@ export function useDrawing(
     isDrawing.value = true
     resetLineLockState()
     drawGestureOrigin = { x: point.x, y: point.y }
+    reverseArrowStroke = currentTool.value === 'arrow' && reverseArrowDirection
     if (redoStack.length > 0) {
       redoStack.length = 0
       markHistoryStacksChanged()
@@ -2229,7 +2242,8 @@ export function useDrawing(
         finalPoint = { x, y, pressure: pts[0]?.pressure }
       }
       if (pts.length > 0) {
-        const start = pts[0]
+        // A reversed arrow rewrites pts[0] on every move, so snap against the press point.
+        const start = reverseArrowStroke && action.tool === 'arrow' && drawGestureOrigin ? drawGestureOrigin : pts[0]
         if (inkLockedToLine || action.tool === 'line' || action.tool === 'arrow') {
           const snapped = isPerfect ? snapPointToAngle(start, { x, y }, angleSnapStep.value) : { x, y }
           finalPoint = inkLockedToLine ? { ...finalPoint, x: snapped.x, y: snapped.y } : snapped
@@ -2257,7 +2271,11 @@ export function useDrawing(
         }
       }
 
-      if (pts.length === 1) {
+      if (reverseArrowStroke && action.tool === 'arrow' && drawGestureOrigin) {
+        // Head stays on the press point; the pointer drags the tail.
+        pts[0] = finalPoint
+        pts[1] = { x: drawGestureOrigin.x, y: drawGestureOrigin.y }
+      } else if (pts.length === 1) {
         pts.push(finalPoint)
       } else {
         pts[1] = finalPoint
@@ -3758,6 +3776,7 @@ export function useDrawing(
     cancelReshape,
     destroy,
     setAngleSnapStep,
+    setReverseArrowDirection,
     setInkTaper,
   }
 }

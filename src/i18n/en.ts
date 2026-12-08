@@ -254,6 +254,9 @@ export default {
     autoRevertToPen: 'Return to pen after shape',
     autoRevertToPenDesc:
       'After drawing one line, arrow, rectangle, or ellipse, automatically switch back to the pen. Re-entering drawing mode also starts from the pen. Modifier-key temporary tools still restore the previous tool as before.',
+    reverseArrowDirection: 'Reverse arrow direction',
+    reverseArrowDirectionDesc:
+      'The arrowhead lands where you press and dragging pulls out the tail, so you can pin the target first. When off, arrows draw the default way: the press point is the tail and the release point is the head.',
     inkTaper: 'Brush strokes',
     inkTaperDesc:
       'Pen width follows how fast you write — thin when you race, thick when you dwell — with a short, sharp landing and a long trailing tail, so handwriting looks brushed. The highlighter stays uniform, and lines and shapes carry no taper. Works with a mouse, touch and stylus alike; turn it off for uniform round ends.',

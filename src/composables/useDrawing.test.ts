@@ -184,6 +184,44 @@ describe('useDrawing', () => {
       drawing.redo()
     })
 
+    it('keeps the arrowhead on the press point when arrow direction is reversed', () => {
+      drawing.setReverseArrowDirection(true)
+      drawing.currentTool.value = 'arrow'
+      drawing.startDraw({ x: 0, y: 0 })
+      drawing.draw({ x: 60, y: 10 })
+      drawing.draw({ x: 100, y: 3 }, true)
+      drawing.endDraw()
+
+      // Stored order stays [tail, head]: the head is the press point, and Shift
+      // snapping pivots around it rather than around the moving tail.
+      const action = drawing.findActionAt({ x: 50, y: 0 })!.action
+      expect(action.points).toHaveLength(2)
+      expect(action.points[1]).toMatchObject({ x: 0, y: 0 })
+      expect(action.points[0].x).toBeCloseTo(Math.hypot(100, 3))
+      expect(action.points[0].y).toBeCloseTo(0)
+    })
+
+    it('draws arrows tail-first by default and leaves lines unaffected by the reverse setting', () => {
+      drawing.currentTool.value = 'arrow'
+      drawing.startDraw({ x: 0, y: 0 })
+      drawing.draw({ x: 100, y: 0 })
+      drawing.endDraw()
+      expect(drawing.findActionAt({ x: 50, y: 0 })!.action.points).toMatchObject([
+        { x: 0, y: 0 },
+        { x: 100, y: 0 },
+      ])
+
+      drawing.setReverseArrowDirection(true)
+      drawing.currentTool.value = 'line'
+      drawing.startDraw({ x: 0, y: 50 })
+      drawing.draw({ x: 100, y: 50 })
+      drawing.endDraw()
+      expect(drawing.findActionAt({ x: 50, y: 50 })!.action.points).toMatchObject([
+        { x: 0, y: 50 },
+        { x: 100, y: 50 },
+      ])
+    })
+
     it('records dash style on dashable tools and ignores it for highlighter', () => {
       drawing.setShapeDashStyle('dashed')
 

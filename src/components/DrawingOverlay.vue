@@ -121,6 +121,7 @@ import {
   type ZoomPoint,
   type ZoomRestoreMode,
 } from '../utils/staticZoom'
+import { consumeZoomHintShow } from '../utils/zoomHint'
 import { normalizePressure } from '../constants/sweptStylus'
 import { useI18n } from '../i18n'
 
@@ -3287,7 +3288,7 @@ async function startZoom(restoreMode: ZoomRestoreMode) {
     zoomFocus.value = { x: lastPointerX, y: lastPointerY }
     zoomPhase.value = 'pan'
     logSessionEvent('zoom entered', { from: restoreMode, whiteboard: whiteboardMode.value })
-    showTip(t('overlay.zoomHint'))
+    if (consumeZoomHintShow()) showTip(t('overlay.zoomHint'))
   } catch (err) {
     if (token !== zoomStartToken) return
     console.error('Zoom failed:', err)

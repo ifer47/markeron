@@ -61,7 +61,7 @@
       'sponsorBanner.aria': 'Sponsorship',
       'sponsorBanner.badge': 'Sponsors wanted',
       'sponsorBanner.text':
-        'MarkerOn is looking for an exclusive sponsor, with logo placement on the website and README. Individual support is welcome too.',
+        'Exclusive sponsor wanted: your logo on the website, GitHub README, and in-app credits. Individual tips welcome too.',
       'sponsorBanner.cta': 'Learn more →',
       'sponsorBanner.close': 'Dismiss',
       'nav.github': 'GitHub',
@@ -345,7 +345,7 @@
       'nav.sponsor': '赞助',
       'sponsorBanner.aria': '赞助',
       'sponsorBanner.badge': '独家赞助招募',
-      'sponsorBanner.text': '正在寻找 MarkerOn 独家赞助商，可在官网与 README 获得 Logo 展示，也欢迎个人打赏支持开发',
+      'sponsorBanner.text': '正在招募 MarkerOn 独家赞助商，品牌 Logo 将同步展示在官网、GitHub README 与软件内致谢页，也欢迎个人打赏',
       'sponsorBanner.cta': '了解详情 →',
       'sponsorBanner.close': '关闭',
       'nav.github': 'GitHub',

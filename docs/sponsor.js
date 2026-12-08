@@ -9,7 +9,7 @@
       close: 'Close',
       businessTitle: 'Company / exclusive sponsor',
       businessDesc:
-        'The exclusive sponsor gets logo placement in the website banner and the README. Email to discuss details.',
+        'One brand at a time. Your logo and name appear in the website banner, the GitHub README, and the in-app Settings → Credits page. Email to discuss terms.',
       mailSubject: 'MarkerOn sponsorship',
       tiersTitle: 'Sponsorship tiers (4)',
       tiers: [
@@ -24,7 +24,7 @@
       title: '微信 / 支付宝收款码',
       close: '关闭',
       businessTitle: '企业赞助 / 独家冠名',
-      businessDesc: '独家赞助商可在官网顶部横幅与 README 获得 Logo 展示，欢迎邮件洽谈。',
+      businessDesc: '同一时期只展示一家品牌。Logo 与名称会出现在官网顶部横幅、GitHub README 赞助区，以及软件「设置 → 致谢」页面。合作周期与形式欢迎邮件沟通。',
       mailSubject: 'MarkerOn 赞助合作',
       tiersTitle: '赞助档位（4 档）',
       tiers: [

@@ -440,6 +440,16 @@ fn set_pin_capturable(window: &WebviewWindow, capturable: bool) {
     }
 }
 
+/// Keep zoom changes made while the OS drags a pin (#105). Call once per new
+/// pin window. The cause is Windows' modal move loop; macOS drags through
+/// AppKit instead.
+fn configure_pin_drag(window: &WebviewWindow) {
+    #[cfg(windows)]
+    crate::pin_drag::configure_pin(window);
+    #[cfg(not(windows))]
+    let _ = window;
+}
+
 /// Visible pin windows (the hidden prewarm window excluded).
 fn visible_pin_windows(app: &AppHandle) -> Vec<WebviewWindow> {
     let manager = app.state::<PinManager>();
@@ -767,6 +777,7 @@ pub fn create_pin(app: &AppHandle, request: PinRequest) -> Result<String, String
     // Keep pins out of recordings / third-party captures by default. Alt+S
     // temporarily re-includes them so its freeze matches the visible desktop.
     set_pin_capturable(&window, false);
+    configure_pin_drag(&window);
     // Creating the hidden webview can still nudge Explorer's taskbar over the
     // fullscreen overlay; re-assert the overlay immediately.
     crate::overlay::raise_drawing_overlay_above_chrome(app);
@@ -839,6 +850,7 @@ pub fn prewarm_capture_pin(app: &AppHandle) {
     };
 
     set_pin_capturable(&window, false);
+    configure_pin_drag(&window);
     // A hidden webview creation can still nudge Explorer's taskbar over the
     // fullscreen capture UI; re-assert the overlay immediately.
     crate::overlay::raise_drawing_overlay_above_chrome(app);
@@ -1032,6 +1044,7 @@ pub fn present_staged_pin(app: &AppHandle, staged: StagedPin) -> Result<String, 
         return Err(format!("Failed to position pin window: {err}"));
     }
     set_pin_capturable(&window, false);
+    configure_pin_drag(&window);
     // Warm fallback created a cold webview while the overlay may be fullscreen.
     crate::overlay::raise_drawing_overlay_above_chrome(app);
 

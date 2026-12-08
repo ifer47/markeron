@@ -15,6 +15,8 @@ mod macos_cursor;
 mod monitor;
 mod overlay;
 mod pin;
+#[cfg(target_os = "windows")]
+mod pin_drag;
 mod portable;
 mod shortcuts;
 #[cfg(target_os = "windows")]

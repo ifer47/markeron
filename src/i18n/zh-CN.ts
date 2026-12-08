@@ -160,6 +160,11 @@ export default {
       planPatron: '同行者',
       planGuardian: '守护者',
       planContributor: '共创者',
+      searchOpen: '搜索名字',
+      searchPlaceholder: '搜索名字',
+      searchClear: '清除',
+      searchClose: '关闭搜索',
+      searchEmpty: '没有找到“{query}”',
     },
     shortcutLabels: {
       toggleDrawing: '开始标注',

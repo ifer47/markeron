@@ -161,6 +161,11 @@ export default {
       planPatron: 'Patron',
       planGuardian: 'Guardian',
       planContributor: 'Co-creator',
+      searchOpen: 'Search names',
+      searchPlaceholder: 'Search',
+      searchClear: 'Clear',
+      searchClose: 'Close search',
+      searchEmpty: 'No match for "{query}"',
     },
     shortcutLabels: {
       toggleDrawing: 'Toggle annotation',

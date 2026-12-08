@@ -144,6 +144,84 @@ function isLatinName(name: string): boolean {
   return /^[\x20-\x7E]+$/.test(name.trim())
 }
 
+/** 搜索：默认折叠成标题旁的一枚小图标，点开后才出现输入框。 */
+const searchOpen = ref(false)
+const searchQuery = ref('')
+const searchInputRef = ref<HTMLInputElement | null>(null)
+const viewportRef = ref<HTMLElement | null>(null)
+
+function normalizeForSearch(text: string): string {
+  return text.normalize('NFKC').toLowerCase()
+}
+
+const normalizedQuery = computed(() => normalizeForSearch(searchQuery.value).trim())
+const isFiltering = computed(() => searchOpen.value && normalizedQuery.value !== '')
+
+/** 保留原始下标作为 key，筛选前后同一行不会被重建。 */
+const visibleSponsors = computed(() => {
+  const all = sponsors.value.map((sponsor, index) => ({ sponsor, index }))
+  if (!isFiltering.value) return all
+  const query = normalizedQuery.value
+  return all.filter(
+    ({ sponsor }) =>
+      normalizeForSearch(sponsor.name).includes(query) || normalizeForSearch(planLabel(sponsor.plan)).includes(query),
+  )
+})
+
+/** 把名字拆成「命中 / 未命中」片段，用于高亮；未筛选时只返回整段。 */
+function nameParts(name: string): { text: string; hit: boolean }[] {
+  if (!isFiltering.value) return [{ text: name, hit: false }]
+  const query = normalizedQuery.value
+  const lower = name.toLowerCase()
+  // 个别字符小写后长度会变化，此时放弃高亮，避免下标错位
+  const at = lower.length === name.length ? lower.indexOf(query) : -1
+  if (at < 0) return [{ text: name, hit: false }]
+  const parts = [
+    { text: name.slice(0, at), hit: false },
+    { text: name.slice(at, at + query.length), hit: true },
+    { text: name.slice(at + query.length), hit: false },
+  ]
+  return parts.filter((part) => part.text !== '')
+}
+
+function openSearch() {
+  if (searchOpen.value) return
+  searchOpen.value = true
+  clearGuardTimer()
+  resetScrollTrack()
+  void nextTick(() => searchInputRef.value?.focus({ preventScroll: true }))
+}
+
+function closeSearch() {
+  if (!searchOpen.value) return
+  searchOpen.value = false
+  searchQuery.value = ''
+  if (viewportRef.value) viewportRef.value.scrollTop = 0
+  if (phase.value === 'scroll') {
+    resetScrollTrack()
+    void nextTick(beginScroll)
+  }
+  // 搜索期间不会自动关闭面板；指针已经在面板外时补上离开后的延迟关闭
+  if (!creditsHovered.value) armLeaveClose()
+}
+
+/** 右侧按钮分两步：有内容先清空，空了再收起搜索，与 Esc 一致。 */
+function onSearchDismiss() {
+  if (searchQuery.value !== '') {
+    searchQuery.value = ''
+    searchInputRef.value?.focus({ preventScroll: true })
+    return
+  }
+  closeSearch()
+}
+
+function onSearchKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Escape') return
+  event.preventDefault()
+  event.stopPropagation()
+  onSearchDismiss()
+}
+
 onMounted(() => {
   void loadSponsors().then((list) => {
     if (disposed) return
@@ -262,11 +340,15 @@ function resetEasterEgg() {
   clearGuardTimer()
   phase.value = 'idle'
   creditsHovered.value = false
+  searchOpen.value = false
+  searchQuery.value = ''
   resetScrollTrack()
 }
 
-function beginClose() {
+/** force：用户明确离开面板（点击外部、窗口失焦）；其余自动关闭在搜索期间一律不触发。 */
+function beginClose(force = false) {
   if (phase.value === 'idle' || phase.value === 'close') return
+  if (searchOpen.value && !force) return
   // 悬停中不关闭，但要重排复检：一旦某次 pointerleave 没被派发，
   // 也不能把面板忘在打开状态
   if (creditsHovered.value) {
@@ -279,6 +361,7 @@ function beginClose() {
 }
 
 function beginScroll() {
+  if (searchOpen.value) return
   const track = trackRef.value
   const list = listRef.value
   if (!track || !list) {
@@ -355,7 +438,7 @@ function onDocumentPointerMove(event: PointerEvent) {
 function onWindowBlur() {
   creditsHovered.value = false
   if (phase.value === 'idle') return
-  beginClose()
+  beginClose(true)
 }
 
 /** 点击面板以外的区域关闭 */
@@ -367,7 +450,7 @@ function onDocumentPointerDown(event: PointerEvent) {
   if (panel.contains(target)) return
   if (sponsorsBtnRef.value?.contains(target)) return
   creditsHovered.value = false
-  beginClose()
+  beginClose(true)
 }
 
 function onSponsorsActivate(event: PointerEvent) {
@@ -454,9 +537,8 @@ onUnmounted(() => {
       :class="{
         'is-unrolled': phase === 'unroll' || phase === 'scroll' || phase === 'close',
         'is-closing': phase === 'close',
+        'is-searching': searchOpen,
       }"
-      role="presentation"
-      aria-hidden="true"
       @pointerenter="onCreditsEnter"
       @pointerleave="onCreditsLeave"
     >
@@ -519,7 +601,7 @@ onUnmounted(() => {
         </svg>
 
         <p class="settings-sidebar-credits__title">
-          <span>{{ t('settings.creditsRoll.title') }}</span>
+          <span class="settings-sidebar-credits__title-text">{{ t('settings.creditsRoll.title') }}</span>
           <svg class="settings-sidebar-credits__title-mark" viewBox="0 0 48 12" fill="none" aria-hidden="true">
             <path
               d="M2 7.5c6.5-2.2 12.5-3.4 19-3.2 7.2.2 14.2 1.8 25 4.2"
@@ -530,12 +612,60 @@ onUnmounted(() => {
           </svg>
         </p>
 
-        <div class="settings-sidebar-credits__viewport">
+        <div v-if="hasSponsors" class="settings-sidebar-credits__search" :class="{ 'is-open': searchOpen }">
+          <button
+            type="button"
+            class="settings-sidebar-credits__search-toggle"
+            :aria-label="t('settings.creditsRoll.searchOpen')"
+            :title="t('settings.creditsRoll.searchOpen')"
+            :tabindex="searchOpen ? -1 : 0"
+            @click="openSearch"
+          >
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <circle cx="7" cy="7" r="4.6" stroke="currentColor" stroke-width="1.6" />
+              <path d="m10.6 10.6 3.2 3.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+            </svg>
+          </button>
+          <div class="settings-sidebar-credits__search-field">
+            <input
+              ref="searchInputRef"
+              v-model="searchQuery"
+              type="text"
+              class="settings-sidebar-credits__search-input"
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck="false"
+              :placeholder="t('settings.creditsRoll.searchPlaceholder')"
+              :aria-label="t('settings.creditsRoll.searchPlaceholder')"
+              :tabindex="searchOpen ? 0 : -1"
+              @keydown="onSearchKeydown"
+            />
+            <button
+              type="button"
+              class="settings-sidebar-credits__search-dismiss"
+              :aria-label="searchQuery ? t('settings.creditsRoll.searchClear') : t('settings.creditsRoll.searchClose')"
+              :title="searchQuery ? t('settings.creditsRoll.searchClear') : t('settings.creditsRoll.searchClose')"
+              :tabindex="searchOpen ? 0 : -1"
+              @click="onSearchDismiss"
+            >
+              <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="m4 4 8 8m0-8-8 8" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div
+          ref="viewportRef"
+          class="settings-sidebar-credits__viewport"
+          :class="{ 'is-searching': searchOpen }"
+          :aria-hidden="searchOpen ? undefined : 'true'"
+        >
           <div ref="trackRef" class="settings-sidebar-credits__track" :class="{ 'is-looping': loopEnabled }">
             <template v-if="hasSponsors">
               <div ref="listRef" class="settings-sidebar-credits__section">
                 <div
-                  v-for="(sponsor, sponsorIndex) in sponsors"
+                  v-for="{ sponsor, index: sponsorIndex } in visibleSponsors"
                   :key="`a-${sponsorIndex}`"
                   class="settings-sidebar-credits__sponsor"
                   :class="[
@@ -565,15 +695,25 @@ onUnmounted(() => {
                     />
                   </span>
                   <span class="settings-sidebar-credits__sponsor-text">
-                    <span class="settings-sidebar-credits__sponsor-name">{{ sponsor.name }}</span>
+                    <span class="settings-sidebar-credits__sponsor-name"
+                      ><span
+                        v-for="(part, partIndex) in nameParts(sponsor.name)"
+                        :key="partIndex"
+                        :class="{ 'settings-sidebar-credits__hit': part.hit }"
+                        >{{ part.text }}</span
+                      ></span
+                    >
                     <span v-if="sponsor.plan" class="settings-sidebar-credits__sponsor-plan">{{
                       planLabel(sponsor.plan)
                     }}</span>
                   </span>
                 </div>
               </div>
-              <!-- 第二份用于无缝衔接 -->
-              <div class="settings-sidebar-credits__section" aria-hidden="true">
+              <p v-if="isFiltering && visibleSponsors.length === 0" class="settings-sidebar-credits__name">
+                {{ t('settings.creditsRoll.searchEmpty', { query: searchQuery.trim() }) }}
+              </p>
+              <!-- 第二份用于无缝衔接；搜索时只展示筛选后的一份 -->
+              <div v-if="!searchOpen" class="settings-sidebar-credits__section" aria-hidden="true">
                 <div
                   v-for="(sponsor, sponsorIndex) in sponsors"
                   :key="`b-${sponsorIndex}`"
@@ -605,7 +745,14 @@ onUnmounted(() => {
                     />
                   </span>
                   <span class="settings-sidebar-credits__sponsor-text">
-                    <span class="settings-sidebar-credits__sponsor-name">{{ sponsor.name }}</span>
+                    <span class="settings-sidebar-credits__sponsor-name"
+                      ><span
+                        v-for="(part, partIndex) in nameParts(sponsor.name)"
+                        :key="partIndex"
+                        :class="{ 'settings-sidebar-credits__hit': part.hit }"
+                        >{{ part.text }}</span
+                      ></span
+                    >
                     <span v-if="sponsor.plan" class="settings-sidebar-credits__sponsor-plan">{{
                       planLabel(sponsor.plan)
                     }}</span>
@@ -617,7 +764,7 @@ onUnmounted(() => {
           </div>
         </div>
 
-        <p class="settings-sidebar-credits__closing">
+        <p class="settings-sidebar-credits__closing" aria-hidden="true">
           <span>{{ t('settings.creditsRoll.closing') }}</span>
           <span class="settings-sidebar-credits__ink" aria-hidden="true">
             <span class="settings-sidebar-credits__ink-dot"></span>

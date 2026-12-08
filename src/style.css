@@ -113,6 +113,9 @@ html[data-theme='dark'] {
   --ui-credits-ink-dot: rgba(110, 160, 255, 0.85);
   --ui-credits-doodle: rgba(110, 160, 255, 0.88);
   --ui-credits-avatar-ring: rgba(255, 255, 255, 0.18);
+  --ui-credits-search-bg: #333336;
+  --ui-credits-search-border: #4a4a4f;
+  --ui-credits-search-hit: rgba(110, 160, 255, 0.3);
   --ui-credits-tier-patron: rgba(155, 194, 255, 0.95);
   --ui-credits-tier-guardian: rgba(232, 189, 114, 0.95);
   --ui-credits-tier-contributor: rgba(127, 216, 195, 0.95);
@@ -231,6 +234,9 @@ html[data-theme='light'] {
   --ui-credits-ink-dot: rgba(100, 145, 255, 0.9);
   --ui-credits-doodle: rgba(100, 145, 255, 0.88);
   --ui-credits-avatar-ring: rgba(0, 0, 0, 0.08);
+  --ui-credits-search-bg: #f4f5f8;
+  --ui-credits-search-border: #e0e4ec;
+  --ui-credits-search-hit: rgba(100, 145, 255, 0.24);
   --ui-credits-tier-patron: rgba(45, 85, 170, 0.95);
   --ui-credits-tier-guardian: rgba(154, 106, 18, 0.95);
   --ui-credits-tier-contributor: rgba(20, 122, 104, 0.95);
@@ -1104,6 +1110,195 @@ html.settings .ui-select {
   font-weight: 700;
   letter-spacing: 0.18em;
   color: var(--ui-credits-title);
+}
+
+.settings-sidebar-credits__title-text {
+  transition:
+    opacity 220ms ease,
+    transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 搜索：折叠态只是标题右侧一枚淡图标；展开时输入框从图标位置向左长出，标题文字让位 */
+.settings-sidebar-credits.is-searching .settings-sidebar-credits__title-text {
+  opacity: 0;
+  transform: translateY(-5px);
+}
+
+/* 容器垂直中心与标题文字行中心对齐（上内边距 16px + 行高约 22px 的一半 ≈ 27px） */
+.settings-sidebar-credits__search {
+  position: absolute;
+  z-index: 3;
+  top: 15px;
+  left: 30px;
+  right: 30px;
+  height: 24px;
+  pointer-events: none;
+}
+
+/* 放大镜的镜片偏左上，几何居中时视觉偏高，整体下移 1px 与“致谢”文字对齐 */
+.settings-sidebar-credits__search-toggle {
+  position: absolute;
+  top: 1px;
+  right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ui-credits-name);
+  cursor: pointer;
+  pointer-events: auto;
+  transition:
+    color 160ms ease,
+    background-color 160ms ease,
+    opacity 160ms ease,
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.settings-sidebar-credits__search-toggle svg {
+  width: 13px;
+  height: 13px;
+}
+
+.settings-sidebar-credits__search-toggle:hover,
+.settings-sidebar-credits__search-toggle:focus-visible {
+  background: var(--ui-credits-search-bg);
+  color: var(--ui-credits-sponsor-name);
+}
+
+.settings-sidebar-credits__search-toggle:active {
+  transform: scale(0.92);
+}
+
+.settings-sidebar-credits__search.is-open .settings-sidebar-credits__search-toggle {
+  opacity: 0;
+  transform: scale(0.7);
+  pointer-events: none;
+}
+
+/* 小巧的胶囊：固定宽度居中，从中心向两侧展开 */
+.settings-sidebar-credits__search-field {
+  position: absolute;
+  top: 1px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  box-sizing: border-box;
+  width: min(100%, 136px);
+  height: 22px;
+  padding: 0 3px 0 10px;
+  border: 1px solid var(--ui-credits-search-border);
+  border-radius: 999px;
+  background: var(--ui-credits-search-bg);
+  color: var(--ui-credits-name);
+  transform: translateX(-50%);
+  clip-path: inset(0 calc(50% - 11px) round 999px);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    clip-path 340ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease,
+    border-color 160ms ease;
+}
+
+.settings-sidebar-credits__search.is-open .settings-sidebar-credits__search-field {
+  clip-path: inset(0 0 round 999px);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.settings-sidebar-credits__search-field:focus-within {
+  border-color: var(--ui-credits-mark);
+}
+
+.settings-sidebar-credits__search-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ui-credits-title);
+  caret-color: var(--ui-credits-mark);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 1;
+  letter-spacing: 0.02em;
+}
+
+.settings-sidebar-credits__search-input::placeholder {
+  color: var(--ui-credits-name);
+  opacity: 0.8;
+}
+
+.settings-sidebar-credits__search-dismiss {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ui-credits-name);
+  cursor: pointer;
+  transition:
+    color 140ms ease,
+    background-color 140ms ease;
+}
+
+.settings-sidebar-credits__search-dismiss svg {
+  width: 9px;
+  height: 9px;
+}
+
+.settings-sidebar-credits__search-dismiss:hover,
+.settings-sidebar-credits__search-dismiss:focus-visible {
+  outline: none;
+  background: var(--ui-credits-border-strong);
+  color: var(--ui-credits-title);
+}
+
+/* 搜索结果：静止、可滚轮滚动，只保留底部渐隐，避免首行被顶部遮罩吃掉 */
+.settings-sidebar-credits__viewport.is-searching {
+  overflow-y: auto;
+  scrollbar-width: none;
+  mask-image: linear-gradient(180deg, rgba(0, 0, 0, 1) 0%, rgba(0, 0, 0, 1) 86%, transparent 100%);
+}
+
+.settings-sidebar-credits__viewport.is-searching::-webkit-scrollbar {
+  display: none;
+}
+
+.settings-sidebar-credits__viewport.is-searching .settings-sidebar-credits__sponsor,
+.settings-sidebar-credits__viewport.is-searching .settings-sidebar-credits__name {
+  animation: settings-sidebar-credits-row-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes settings-sidebar-credits-row-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.settings-sidebar-credits__hit {
+  border-radius: 3px;
+  background: var(--ui-credits-search-hit);
 }
 
 .settings-sidebar-credits__title-mark {

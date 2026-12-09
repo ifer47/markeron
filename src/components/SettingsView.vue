@@ -15,6 +15,7 @@ import { resolveDefaultEntryMode, type DefaultEntryMode } from '../utils/entryMo
 import { resolveWhiteboardBackground, type WhiteboardBackground } from '../utils/whiteboardBackground'
 import { resolveEraserMode, type EraserMode } from '../utils/eraserMode'
 import { resolveLaserMode, type LaserMode } from '../utils/laserMode'
+import { resolveCursorScale, type CursorScalePercent } from '../utils/cursorScale'
 import { resolveAutoRevertToPen } from '../utils/autoRevertToPen'
 import { resolveInkTaper } from '../utils/inkTaper'
 import { isEnabled } from '@tauri-apps/plugin-autostart'
@@ -506,6 +507,7 @@ const defaultEntryMode = ref<DefaultEntryMode>('screen')
 const whiteboardBackground = ref<WhiteboardBackground>('white')
 const eraserMode = ref<EraserMode>('stroke')
 const laserMode = ref<LaserMode>('trail')
+const cursorScale = ref<CursorScalePercent>(100)
 const autoRevertToPen = ref(false)
 const reverseArrowDirection = ref(false)
 const inkTaper = ref(true)
@@ -545,6 +547,7 @@ onMounted(async () => {
   whiteboardBackground.value = resolveWhiteboardBackground(cfg.general)
   eraserMode.value = resolveEraserMode(cfg.general)
   laserMode.value = resolveLaserMode(cfg.general)
+  cursorScale.value = resolveCursorScale(cfg.general)
   autoRevertToPen.value = resolveAutoRevertToPen(cfg.general)
   reverseArrowDirection.value = cfg.general?.reverseArrowDirection ?? false
   inkTaper.value = resolveInkTaper(cfg.general)
@@ -570,6 +573,7 @@ onMounted(async () => {
     whiteboardBackground.value = resolveWhiteboardBackground(general)
     eraserMode.value = resolveEraserMode(general)
     laserMode.value = resolveLaserMode(general)
+    cursorScale.value = resolveCursorScale(general)
     autoRevertToPen.value = resolveAutoRevertToPen(general)
     reverseArrowDirection.value = general?.reverseArrowDirection ?? false
     inkTaper.value = resolveInkTaper(general)
@@ -852,6 +856,7 @@ onUnmounted(() => {
         :whiteboard-background="whiteboardBackground"
         :eraser-mode="eraserMode"
         :laser-mode="laserMode"
+        :cursor-scale="cursorScale"
         :auto-revert-to-pen="autoRevertToPen"
         :reverse-arrow-direction="reverseArrowDirection"
         :ink-taper="inkTaper"
@@ -866,6 +871,7 @@ onUnmounted(() => {
         @update:whiteboard-background="whiteboardBackground = $event"
         @update:eraser-mode="eraserMode = $event"
         @update:laser-mode="laserMode = $event"
+        @update:cursor-scale="cursorScale = $event"
         @update:auto-revert-to-pen="autoRevertToPen = $event"
         @update:reverse-arrow-direction="reverseArrowDirection = $event"
         @update:ink-taper="inkTaper = $event"

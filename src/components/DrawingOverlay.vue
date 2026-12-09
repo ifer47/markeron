@@ -102,6 +102,14 @@ import {
   usesCrosshairCursor,
   type CrosshairCursorStyle,
 } from '../utils/crosshairCursor'
+import {
+  cursorGlyph,
+  cursorDropShadowFilter,
+  cursorGlyphSize,
+  cursorHotspot,
+  resolveCursorScale,
+  type CursorScalePercent,
+} from '../utils/cursorScale'
 import { resolveToolbarSelectTool } from '../utils/toolbarSelectTool'
 import { resolveAutoRevertToPen, toolAfterShapeStroke, toolOnDrawingEntry } from '../utils/autoRevertToPen'
 import { resolveInkTaper } from '../utils/inkTaper'
@@ -659,6 +667,9 @@ function applyPenCursorStyleFromConfig(general?: AppConfig['general']) {
 function applyCrosshairCursorStyleFromConfig(general?: AppConfig['general']) {
   crosshairCursorStyle.value = resolveCrosshairCursorStyle(general)
 }
+function applyCursorScaleFromConfig(general?: AppConfig['general']) {
+  cursorScale.value = resolveCursorScale(general)
+}
 
 const autoRevertToPen = ref(false)
 
@@ -789,6 +800,7 @@ const isReshaping = ref(false)
 const dragMode = ref<DragMode>('off')
 const penCursorStyle = ref<PenCursorStyle>('pen')
 const crosshairCursorStyle = ref<CrosshairCursorStyle>('crosshair')
+const cursorScale = ref<CursorScalePercent>(100)
 const pointerModDown = ref(false)
 const preserveDrawings = ref(false)
 const whiteboardPreserveDrawings = ref(true)
@@ -2181,19 +2193,24 @@ async function togglePenetrationMode() {
 // Custom cursor element ref — position updated directly in pointermove for performance
 const cursorEl = ref<HTMLDivElement | null>(null)
 
+const activeCursorGlyph = computed(() =>
+  cursorGlyph(currentTool.value, penCursorStyle.value, crosshairCursorStyle.value),
+)
+/** Rendered box of the active glyph; the user's cursor size setting scales it (eraser excluded). */
+const cursorGlyphPx = computed(() => {
+  const glyph = activeCursorGlyph.value
+  return glyph === 'eraser' ? 0 : cursorGlyphSize(glyph, cursorScale.value)
+})
+/** Pen / highlighter shadow grows with the glyph so it keeps the same look at every size. */
+const cursorGlyphFilter = computed(() => {
+  const glyph = activeCursorGlyph.value
+  return glyph === 'eraser' ? undefined : cursorDropShadowFilter(glyph, cursorScale.value)
+})
 function getCursorHotspot(): { x: number; y: number } {
-  const tool = currentTool.value
-  // SVG viewBox is 0 0 1024 1024. Pen tip is at approximately (388, 846).
-  // Mapped to 32x32 cursor size: x = 388/1024*32 ≈ 12, y = 846/1024*32 ≈ 26
-  if (tool === 'pen') {
-    if (penCursorStyle.value === 'dot') return { x: 8, y: 8 }
-    return { x: 12, y: 26 }
-  }
-  if (tool === 'highlighter') return { x: 5, y: 27 } // tip at ~(150, 850) in 1024x1024 space
+  const glyph = activeCursorGlyph.value
   // The eraser glyph uses CSS translate(-50%, -50%) so size changes stay centered on the pointer.
-  if (tool === 'eraser') return { x: 0, y: 0 }
-  if (usesCrosshairCursor(tool) && crosshairCursorStyle.value === 'dot') return { x: 8, y: 8 }
-  return { x: 14, y: 14 }
+  if (glyph === 'eraser') return { x: 0, y: 0 }
+  return cursorHotspot(glyph, cursorScale.value)
 }
 
 function updateCursorEl(x: number, y: number) {
@@ -2265,7 +2282,7 @@ const canvasCursor = computed(() => {
 const showCustomCursor = computed(() => wantsCustomCursor.value && hoveredPin.value === null)
 
 // Fix cursor offset when switching tools/colors via shortcut while pointer is stationary
-watch([currentTool, currentColor, penCursorStyle, crosshairCursorStyle], () => {
+watch([currentTool, currentColor, penCursorStyle, crosshairCursorStyle, cursorScale], () => {
   void refreshCustomCursorPosition()
 })
 
@@ -2619,6 +2636,7 @@ onMounted(async () => {
     applyLaserModeFromConfig(cfg.general)
     applyPenCursorStyleFromConfig(cfg.general)
     applyCrosshairCursorStyleFromConfig(cfg.general)
+    applyCursorScaleFromConfig(cfg.general)
     applyAutoRevertToPenFromConfig(cfg.general)
     applyInkTaperFromConfig(cfg.general)
     applyLineWidthsFromConfig(cfg.general)
@@ -2644,6 +2662,7 @@ onMounted(async () => {
       applyLaserModeFromConfig(event.payload.general)
       applyPenCursorStyleFromConfig(event.payload.general)
       applyCrosshairCursorStyleFromConfig(event.payload.general)
+      applyCursorScaleFromConfig(event.payload.general)
       applyAutoRevertToPenFromConfig(event.payload.general)
       applyInkTaperFromConfig(event.payload.general)
       // lineWidths: overlay is the sole writer; skip echo from our own save_general
@@ -3477,11 +3496,11 @@ function exitDrawing(reason: 'keyboard' | 'toolbar' | 'unknown' = 'unknown') {
       <!-- Pen: icon or centered color dot (press 1 again / re-click toolbar to cycle) -->
       <svg
         v-if="currentTool === 'pen' && penCursorStyle === 'pen'"
-        width="32"
-        height="32"
+        :width="cursorGlyphPx"
+        :height="cursorGlyphPx"
         viewBox="0 0 1024 1024"
         xmlns="http://www.w3.org/2000/svg"
-        style="display: block; overflow: visible; filter: drop-shadow(2px 4px 6px rgba(0, 0, 0, 0.3))"
+        :style="{ display: 'block', overflow: 'visible', filter: cursorGlyphFilter }"
       >
         <g transform="rotate(15 388 846)">
           <path d="M482.9 279.5L357.6 694.1l45.3 152.5 121.9-102L650 330z" fill="#FFDCB3"></path>
@@ -3534,8 +3553,9 @@ function exitDrawing(reason: 'keyboard' | 'toolbar' | 'unknown' = 'unknown') {
       </svg>
       <svg
         v-else-if="currentTool === 'pen'"
-        width="16"
-        height="16"
+        :width="cursorGlyphPx"
+        :height="cursorGlyphPx"
+        viewBox="0 0 16 16"
         xmlns="http://www.w3.org/2000/svg"
         style="display: block; overflow: visible"
       >
@@ -3555,11 +3575,11 @@ function exitDrawing(reason: 'keyboard' | 'toolbar' | 'unknown' = 'unknown') {
       <!-- Highlighter: custom SVG icon -->
       <svg
         v-else-if="currentTool === 'highlighter'"
-        width="32"
-        height="32"
+        :width="cursorGlyphPx"
+        :height="cursorGlyphPx"
         viewBox="0 0 1024 1024"
         xmlns="http://www.w3.org/2000/svg"
-        style="display: block; overflow: visible; filter: drop-shadow(1px 2px 3px rgba(0, 0, 0, 0.3))"
+        :style="{ display: 'block', overflow: 'visible', filter: cursorGlyphFilter }"
       >
         <path
           d="M312.32 829.013333a4.266667 4.266667 0 0 0 4.778667-0.853333l40.106666-40.106667a4.266667 4.266667 0 0 0 0-6.016l-114.602666-114.645333a4.266667 4.266667 0 0 0-6.016 0l-83.2 83.114667a4.266667 4.266667 0 0 0 1.28 6.912l157.653333 71.68v-0.042667z m220.288-382.208a32 32 0 0 0 45.226667 45.226667l162.474666-162.432a32 32 0 0 0-45.226666-45.269333l-162.474667 162.474666z"
@@ -3594,8 +3614,9 @@ function exitDrawing(reason: 'keyboard' | 'toolbar' | 'unknown' = 'unknown') {
       <!-- Shape/laser: crosshair (default) or compact color dot (re-press tool key to cycle) -->
       <svg
         v-else-if="crosshairCursorStyle === 'crosshair'"
-        width="28"
-        height="28"
+        :width="cursorGlyphPx"
+        :height="cursorGlyphPx"
+        viewBox="0 0 28 28"
         xmlns="http://www.w3.org/2000/svg"
         style="display: block"
       >
@@ -3646,7 +3667,14 @@ function exitDrawing(reason: 'keyboard' | 'toolbar' | 'unknown' = 'unknown') {
         <circle cx="14" cy="14" r="2.5" fill="black" fill-opacity="0.3" />
         <circle cx="14" cy="14" r="2" :fill="currentColor" />
       </svg>
-      <svg v-else width="16" height="16" xmlns="http://www.w3.org/2000/svg" style="display: block; overflow: visible">
+      <svg
+        v-else
+        :width="cursorGlyphPx"
+        :height="cursorGlyphPx"
+        viewBox="0 0 16 16"
+        xmlns="http://www.w3.org/2000/svg"
+        style="display: block; overflow: visible"
+      >
         <circle cx="8" cy="8" r="4.5" fill="black" fill-opacity="0.35" />
         <circle cx="8" cy="8" r="3.5" :fill="currentColor" />
         <circle

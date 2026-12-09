@@ -52,6 +52,37 @@ fn default_angle_snap_step() -> f64 {
 fn default_auto_start() -> bool {
     true
 }
+/// Custom drawing cursor size presets, in percent of the built-in glyph size.
+const CURSOR_SCALE_OPTIONS: [u32; 4] = [100, 125, 150, 200];
+fn default_cursor_scale() -> u32 {
+    100
+}
+/// Snap any value to the nearest preset so the overlay only sees supported sizes.
+fn normalize_cursor_scale(value: f64) -> u32 {
+    if !value.is_finite() {
+        return default_cursor_scale();
+    }
+    CURSOR_SCALE_OPTIONS
+        .iter()
+        .copied()
+        .min_by(|a, b| {
+            let da = (f64::from(*a) - value).abs();
+            let db = (f64::from(*b) - value).abs();
+            da.total_cmp(&db)
+        })
+        .unwrap_or_else(default_cursor_scale)
+}
+/// Non-numeric values fall back to 100% instead of failing the whole config.
+fn de_cursor_scale<'de, D>(deserializer: D) -> Result<u32, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(value
+        .as_f64()
+        .map(normalize_cursor_scale)
+        .unwrap_or_else(default_cursor_scale))
+}
 
 fn default_auto_revert_to_pen() -> bool {
     false
@@ -430,6 +461,13 @@ pub struct GeneralConfig {
         deserialize_with = "de_crosshair_cursor_style"
     )]
     pub crosshair_cursor_style: CrosshairCursorStyle,
+    /// Custom drawing cursor size in percent (100 / 125 / 150 / 200).
+    #[serde(
+        default = "default_cursor_scale",
+        rename = "cursorScale",
+        deserialize_with = "de_cursor_scale"
+    )]
+    pub cursor_scale: u32,
     /// After finishing one arrow/rect/ellipse/line stroke, switch back to pen.
     #[serde(default = "default_auto_revert_to_pen", rename = "autoRevertToPen")]
     pub auto_revert_to_pen: bool,
@@ -464,6 +502,7 @@ impl Default for GeneralConfig {
             laser_mode: LaserMode::Trail,
             pen_cursor_style: PenCursorStyle::Pen,
             crosshair_cursor_style: CrosshairCursorStyle::Crosshair,
+            cursor_scale: default_cursor_scale(),
             auto_revert_to_pen: default_auto_revert_to_pen(),
             reverse_arrow_direction: false,
             ink_taper: default_ink_taper(),
@@ -531,6 +570,7 @@ impl GeneralConfig {
         ) {
             self.crosshair_cursor_style = CrosshairCursorStyle::Crosshair;
         }
+        self.cursor_scale = normalize_cursor_scale(f64::from(self.cursor_scale));
         self.line_widths = self.line_widths.normalized();
         self
     }
@@ -1447,6 +1487,61 @@ mod tests {
         );
     }
 
+    #[test]
+    fn general_config_defaults_cursor_scale_to_100() {
+        let general = GeneralConfig::default();
+        assert_eq!(general.cursor_scale, 100);
+        let json = serde_json::to_value(&general).unwrap();
+        assert_eq!(json["cursorScale"], 100);
+    }
+    #[test]
+    fn config_without_cursor_scale_loads_with_default() {
+        let json = r#"{
+            "shortcuts": {
+                "toggleDrawing": "Ctrl+Shift+D",
+                "clearDrawing": "Ctrl+Shift+C"
+            },
+            "general": { "preserveDrawings": true }
+        }"#;
+        let config: AppConfig = serde_json::from_str(json).unwrap();
+        assert_eq!(config.general.cursor_scale, 100);
+        assert!(config.general.preserve_drawings);
+    }
+    #[test]
+    fn config_deserializes_and_snaps_cursor_scale() {
+        for (raw, expected) in [
+            ("150", 150),
+            ("200", 200),
+            ("130", 125),
+            ("180.5", 200),
+            ("10", 100),
+            ("900", 200),
+            ("\"big\"", 100),
+            ("null", 100),
+        ] {
+            let json = format!(
+                r#"{{
+                    "shortcuts": {{
+                        "toggleDrawing": "Ctrl+Shift+D",
+                        "clearDrawing": "Ctrl+Shift+C"
+                    }},
+                    "general": {{ "cursorScale": {raw}, "preserveDrawings": true }}
+                }}"#
+            );
+            let config: AppConfig = serde_json::from_str(&json).unwrap();
+            assert_eq!(config.general.cursor_scale, expected, "input {raw}");
+            assert!(config.general.preserve_drawings, "input {raw}");
+        }
+    }
+    #[test]
+    fn normalized_snaps_cursor_scale_to_preset() {
+        let general = GeneralConfig {
+            cursor_scale: 140,
+            ..GeneralConfig::default()
+        }
+        .normalized();
+        assert_eq!(general.cursor_scale, 150);
+    }
     #[test]
     fn config_deserializes_line_widths() {
         let json = r#"{

@@ -34,6 +34,8 @@ export interface AppConfig {
     laserMode?: LaserMode
     penCursorStyle?: PenCursorStyle
     crosshairCursorStyle?: CrosshairCursorStyle
+    /** Custom drawing cursor size in percent (100 / 125 / 150 / 200). Default 100. */
+    cursorScale?: number
     /** After one arrow/rect/ellipse/line stroke, switch back to pen. Default off. */
     autoRevertToPen?: boolean
     /** Arrow head at the press point, tail follows the pointer. Default off. */

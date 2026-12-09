@@ -12,6 +12,7 @@ import { WHITEBOARD_BACKGROUND_OPTIONS } from '../../utils/whiteboardBackground'
 import type { EraserMode } from '../../utils/eraserMode'
 import { ERASER_MODE_OPTIONS } from '../../utils/eraserMode'
 import { LASER_MODE_OPTIONS, type LaserMode } from '../../utils/laserMode'
+import { CURSOR_SCALE_OPTIONS, type CursorScalePercent } from '../../utils/cursorScale'
 import { applyTheme, type ThemePreference } from '../../composables/useAppTheme'
 import { useI18n } from '../../i18n'
 import { isMacOS } from '../../utils/platform'
@@ -49,6 +50,7 @@ const defaultEntryModeOptions = DEFAULT_ENTRY_MODE_OPTIONS
 const whiteboardBackgroundOptions = WHITEBOARD_BACKGROUND_OPTIONS
 const eraserModeOptions = ERASER_MODE_OPTIONS
 const laserModeOptions = LASER_MODE_OPTIONS
+const cursorScaleOptions = CURSOR_SCALE_OPTIONS
 const modKeyLabel = computed(() => (isMacOS() ? 'Command' : 'Ctrl'))
 
 /** Esc and the annotation toggle both leave ink behind; spell out what each one does. */
@@ -82,6 +84,7 @@ const props = defineProps<{
   whiteboardBackground: WhiteboardBackground
   eraserMode: EraserMode
   laserMode: LaserMode
+  cursorScale: CursorScalePercent
   autoRevertToPen: boolean
   reverseArrowDirection: boolean
   inkTaper: boolean
@@ -100,6 +103,7 @@ const emit = defineEmits<{
   'update:whiteboardBackground': [value: WhiteboardBackground]
   'update:eraserMode': [value: EraserMode]
   'update:laserMode': [value: LaserMode]
+  'update:cursorScale': [value: CursorScalePercent]
   'update:autoRevertToPen': [value: boolean]
   'update:reverseArrowDirection': [value: boolean]
   'update:inkTaper': [value: boolean]
@@ -260,6 +264,26 @@ async function setLaserMode(mode: LaserMode) {
     await invoke('save_general', { general: cfg.general })
   } catch (error) {
     console.error('Failed to save laser mode:', error)
+  }
+}
+
+async function setCursorScale(scale: CursorScalePercent) {
+  if (scale === props.cursorScale) return
+  emit('update:cursorScale', scale)
+  try {
+    const cfg = await invoke<AppConfig>('get_config')
+    if (!cfg.general)
+      cfg.general = {
+        dragMode: props.dragMode,
+        cursorScale: scale,
+        preserveDrawings: false,
+        whiteboardPreserveDrawings: true,
+        angleSnapStep: props.angleSnapStep,
+      }
+    cfg.general.cursorScale = scale
+    await invoke('save_general', { general: cfg.general })
+  } catch (error) {
+    console.error('Failed to save cursor size:', error)
   }
 }
 
@@ -624,6 +648,25 @@ async function commitAngleSnapStep(step: number) {
           </div>
         </div>
         <p class="settings-card-desc">{{ t('settings.angleSnapStepDesc') }}</p>
+      </div>
+
+      <div class="settings-card">
+        <div class="settings-card-row">
+          <span class="settings-text-label">{{ t('settings.cursorScale') }}</span>
+          <div class="flex items-center gap-1 shrink-0 flex-wrap justify-end max-w-[62%]">
+            <button
+              v-for="scale in cursorScaleOptions"
+              :key="scale"
+              class="px-2 py-1 rounded-md ui-segment leading-none transition-colors duration-120 whitespace-nowrap"
+              :class="{ 'ui-segment--active': cursorScale === scale }"
+              :aria-pressed="cursorScale === scale"
+              @click="setCursorScale(scale)"
+            >
+              {{ scale }}%
+            </button>
+          </div>
+        </div>
+        <p class="settings-card-desc">{{ t('settings.cursorScaleDesc') }}</p>
       </div>
 
       <div class="settings-card">

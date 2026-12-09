@@ -241,6 +241,9 @@ export default {
     eraserModeObject: '对象擦除',
     eraserModeDesc:
       '轨迹擦除：按路径局部擦除像素（可撤销）。对象擦除：划过图形或文字时删除整个元素（可撤销）。标注中选中橡皮擦后再按 7（或再点工具栏橡皮擦）可切换模式。使用橡皮擦时不会触发元素拖拽，即使已开启悬停拖动。',
+    cursorScale: '光标大小',
+    cursorScaleDesc:
+      '放大标注时画笔、荧光笔、图形和激光笔的光标，在高分屏或复杂背景下更容易看清笔尖位置。不影响笔迹粗细；橡皮擦光标仍按擦除范围显示。',
     laserMode: '激光笔模式',
     laserModeTrail: '拖尾',
     laserModeWriting: '书写',

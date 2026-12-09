@@ -245,6 +245,9 @@ export default {
     eraserModeObject: 'Object',
     eraserModeDesc:
       'Stroke: erase pixels along the drag path (undoable). Object: delete entire shapes or text when you pass over them (undoable). While the eraser is selected, press 7 again (or click the toolbar eraser again) to switch modes. Element dragging is disabled while the eraser is selected, even with hover drag on.',
+    cursorScale: 'Cursor size',
+    cursorScaleDesc:
+      'Enlarges the pen, highlighter, shape, and laser pointer cursors while drawing, so the tip is easier to see on high-resolution screens or busy backgrounds. Stroke width is not affected; the eraser cursor keeps matching its erase size.',
     laserMode: 'Laser pointer mode',
     laserModeTrail: 'Trail',
     laserModeWriting: 'Writing',

@@ -719,6 +719,16 @@ describe('static zoom (issue #92)', () => {
     expect(callsOf('zoom_release_pins').length).toBeGreaterThan(0)
   })
 
+  it('tells the user why the zoom did not start', async () => {
+    native.zoomCapture = () => new ArrayBuffer(3)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await sendEvent('zoom-toggle', { restoreMode: 'drawing' })
+    expect(zoomLayer()).toBeNull()
+    expect(host.textContent).toContain('the screen could not be captured')
+  })
+
   it('keeps the pins hidden while Alt+S captures the zoomed view', async () => {
     await mountOverlay()
     await sendEvent('overlay-mode-changed', 'drawing')

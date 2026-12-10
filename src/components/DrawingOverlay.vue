@@ -3312,9 +3312,10 @@ async function startZoom(restoreMode: ZoomRestoreMode) {
     if (token !== zoomStartToken) return
     console.error('Zoom failed:', err)
     logDiagnostic('zoom', 'zoom start failed', { error: String(err) }, 'error')
-    showTip(t('overlay.zoomFailed'))
     discardZoom('start-failed')
     finishZoomSession()
+    // After the discard: it settles the UI and would clear a tip shown before it.
+    showTip(t('overlay.zoomFailed'))
   } finally {
     if (token === zoomStartToken) zoomEntryPending = false
   }

@@ -541,41 +541,6 @@
     })
   }
 
-  // —— Scenario tabs (WAI-ARIA tabs pattern) ——
-  function initScenes() {
-    const root = document.querySelector('[data-scenes]')
-    if (!root) return
-    const tabs = Array.from(root.querySelectorAll('[role="tab"]'))
-
-    function select(tab, focus) {
-      tabs.forEach((item) => {
-        const active = item === tab
-        item.setAttribute('aria-selected', active ? 'true' : 'false')
-        item.tabIndex = active ? 0 : -1
-        const panel = document.getElementById(item.getAttribute('aria-controls'))
-        if (panel) panel.hidden = !active
-      })
-      if (focus) tab.focus()
-    }
-
-    root.addEventListener('click', (event) => {
-      const tab = event.target.closest('[role="tab"]')
-      if (tab) select(tab, false)
-    })
-    root.addEventListener('keydown', (event) => {
-      const index = tabs.indexOf(document.activeElement)
-      if (index < 0) return
-      let next = -1
-      if (event.key === 'ArrowRight') next = (index + 1) % tabs.length
-      else if (event.key === 'ArrowLeft') next = (index - 1 + tabs.length) % tabs.length
-      else if (event.key === 'Home') next = 0
-      else if (event.key === 'End') next = tabs.length - 1
-      if (next < 0) return
-      event.preventDefault()
-      select(tabs[next], true)
-    })
-  }
-
   // —— Copy the WinGet command ——
   function initCopy() {
     document.querySelectorAll('[data-copy-button]').forEach((button) => {
@@ -617,7 +582,6 @@
     initZoomDemo()
     initThroughDemo()
     initBoardDemo()
-    initScenes()
     initCopy()
   }
 

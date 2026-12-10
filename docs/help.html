@@ -753,26 +753,60 @@
             </article>
           </div>
 
-          <div class="help-cta t-scroll-reveal">
-            <p data-i18n="helpPage.cta.copy">Ready to annotate? Download MarkerOn and start with the tray shortcut.</p>
-            <div class="help-cta-actions">
-              <a class="button help-button-primary" href="https://github.com/ifer47/markeron/releases/latest" data-i18n="helpPage.cta.download">
-                Download Latest
-              </a>
-              <a class="button help-button-secondary" href="index.html" data-i18n="helpPage.cta.home">Back to home</a>
-            </div>
-          </div>
         </div>
       </section>
     </main>
 
     <footer class="site-footer">
-      <div class="content-wrap footer-inner">
-        <span data-i18n-html="footer.license"><a href="https://github.com/ifer47/markeron" translate="no">MarkerOn</a> is open source under the MIT License.</span>
-        <div class="footer-links">
-          <button type="button" class="footer-sponsor" data-sponsor-open data-i18n="footer.sponsor">Support development</button>
-          <a href="https://github.com/ifer47/markeron/issues" data-i18n="footer.feedback">Feedback and issues</a>
-          <a href="classic/help.html" data-i18n="footer.classic">Classic website</a>
+      <div class="content-wrap footer-grid">
+        <div class="footer-brand">
+          <a class="brand" href="index.html#top" data-i18n-aria="nav.brandAria">
+            <img src="assets/icon.png" width="28" height="28" alt="" aria-hidden="true" />
+            <span translate="no">MarkerOn</span>
+          </a>
+          <p class="footer-tagline" data-i18n="footer.tagline">
+            A lightweight screen annotation tool for Windows and macOS. Free and open source.
+          </p>
+        </div>
+        <nav class="footer-col" aria-labelledby="footer-product">
+          <h2 id="footer-product" class="footer-heading" data-i18n="footer.product">Product</h2>
+          <ul>
+            <li><a href="index.html#features" data-i18n="nav.features">Features</a></li>
+            <li><a href="index.html#capture" data-i18n="nav.capture">Screenshot &amp; zoom</a></li>
+            <li><a href="index.html#download" data-i18n="nav.download">Download</a></li>
+            <li><a href="https://github.com/ifer47/markeron/releases" data-i18n="footer.releases">Release notes</a></li>
+          </ul>
+        </nav>
+        <nav class="footer-col" aria-labelledby="footer-resources">
+          <h2 id="footer-resources" class="footer-heading" data-i18n="footer.resources">Resources</h2>
+          <ul>
+            <li><a href="help.html" data-i18n="nav.help">Help</a></li>
+            <li><a href="index.html#faq" data-i18n="nav.faq">FAQ</a></li>
+            <li><a href="https://www.bilibili.com/video/BV17ygy67ETV" data-i18n="footer.video">Video tutorial</a></li>
+            <li><a href="classic/help.html" data-i18n="footer.classic">Classic website</a></li>
+          </ul>
+        </nav>
+        <nav class="footer-col" aria-labelledby="footer-community">
+          <h2 id="footer-community" class="footer-heading" data-i18n="footer.community">Community</h2>
+          <ul>
+            <li><a href="https://github.com/ifer47/markeron" data-i18n="nav.github">GitHub</a></li>
+            <li>
+              <a href="https://github.com/ifer47/markeron/issues" data-i18n="footer.feedback">Feedback and issues</a>
+            </li>
+            <li>
+              <button type="button" class="footer-sponsor" data-sponsor-open data-i18n="footer.sponsor">
+                Support development
+              </button>
+            </li>
+          </ul>
+        </nav>
+      </div>
+      <div class="content-wrap">
+        <div class="footer-bottom">
+        <span data-i18n-html="footer.license"
+          ><a href="https://github.com/ifer47/markeron" translate="no">MarkerOn</a> is open source under the MIT
+          License.</span
+        >
         </div>
       </div>
     </footer>

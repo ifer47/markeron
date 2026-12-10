@@ -3,22 +3,22 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#101114" />
+    <meta name="theme-color" content="#f5f6fa" />
     <title>MarkerOn - Lightweight Screen Annotation Tool</title>
     <meta
       name="description"
-      content="MarkerOn is a lightweight open-source screen annotation tool with click-through mode, whiteboard mode, and keyboard-first drawing for Windows and macOS."
+      content="MarkerOn is a free, open-source screen annotation tool for Windows and macOS: draw over any app, click through, capture and pin screenshots, zoom the screen, and switch to a whiteboard."
     />
     <meta
       name="keywords"
-      content="screen annotation tool, desktop drawing overlay, click-through annotation, desktop whiteboard, Tauri app, screen drawing"
+      content="screen annotation tool, draw on screen, click-through annotation, screenshot and pin, screen zoom, desktop whiteboard, ZoomIt alternative"
     />
     <meta name="robots" content="index, follow, max-image-preview:large" />
     <link rel="canonical" href="https://markeron.cn/" />
     <meta property="og:title" content="MarkerOn - Lightweight Screen Annotation Tool" />
     <meta
       property="og:description"
-      content="Draw, highlight, and annotate anywhere on your desktop. Click-through mode keeps annotations visible while you interact with apps below."
+      content="Draw over any app, click through to the app below, capture and pin screenshots, and zoom the screen up to 8x."
     />
     <meta property="og:url" content="https://markeron.cn/" />
     <meta property="og:site_name" content="MarkerOn" />
@@ -29,7 +29,7 @@
     <meta name="twitter:title" content="MarkerOn - Lightweight Screen Annotation Tool" />
     <meta
       name="twitter:description"
-      content="Draw over any desktop app, keep annotations visible, and click through to the app below. Free, open source, and local-first."
+      content="Draw over any app, click through, capture and pin screenshots, and zoom the screen. Free, open source, and local-first."
     />
     <meta name="twitter:image" content="https://markeron.cn/assets/hero.png" />
     <link rel="icon" href="assets/icon.png" />
@@ -46,9 +46,8 @@
             "operatingSystem": "Windows, macOS",
             "url": "https://markeron.cn/",
             "downloadUrl": "https://github.com/ifer47/markeron/releases/latest",
-            "softwareVersion": "2.2.0",
             "image": "https://markeron.cn/assets/hero.png",
-            "description": "A lightweight open-source screen annotation tool with click-through mode, whiteboard mode, and keyboard-first controls.",
+            "description": "A lightweight open-source screen annotation tool with click-through mode, screenshot and pin, screen zoom, whiteboard mode, and keyboard-first controls.",
             "license": "https://github.com/ifer47/markeron/blob/master/LICENSE",
             "isAccessibleForFree": true,
             "offers": {
@@ -60,10 +59,7 @@
               "@type": "Person",
               "name": "ifer47"
             },
-            "sameAs": [
-              "https://github.com/ifer47/markeron",
-              "https://apps.microsoft.com/detail/9n6623x973jv"
-            ]
+            "sameAs": ["https://github.com/ifer47/markeron", "https://apps.microsoft.com/detail/9n6623x973jv"]
           },
           {
             "@type": "FAQPage",
@@ -73,7 +69,7 @@
                 "name": "What is MarkerOn for?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "MarkerOn provides live screen annotation for demos, teaching, meetings, and recordings on Windows and macOS."
+                  "text": "Live screen annotation for teaching, demos, meetings, and recordings on Windows and macOS. Draw over any app, then capture, pin, or zoom what you are explaining."
                 }
               },
               {
@@ -81,7 +77,23 @@
                 "name": "How does click-through mode work?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Annotations remain visible while clicks, scrolling, and typing pass through to the application underneath."
+                  "text": "Press Ctrl+Shift+X (Command+Shift+X on macOS). Annotations stay visible while clicks, scrolling, and typing pass through to the application underneath."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How do I take a screenshot and pin it?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Press Alt+S to freeze the screen and drag a region, then copy it or pin it above other windows. Alt+D pins the image on the clipboard."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How do I zoom the screen?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Press Alt+Shift+Z to freeze and magnify the screen up to 8x. Move to pan, scroll to zoom, and click to draw on the zoomed view."
                 }
               },
               {
@@ -89,7 +101,7 @@
                 "name": "Does MarkerOn require an account or cloud upload?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "No. MarkerOn is local-first, open source, and account-free."
+                  "text": "No. MarkerOn is free, open source under the MIT License, and needs no account. Drawings and screenshots stay on your computer."
                 }
               }
             ]
@@ -98,331 +110,1033 @@
       }
     </script>
     <script>
-      (function () {
-        var stored = localStorage.getItem('markeron-lang');
-        var locale =
-          stored || (navigator.language && navigator.language.indexOf('zh') === 0 ? 'zh-CN' : 'en');
-        document.documentElement.lang = locale === 'zh-CN' ? 'zh-CN' : 'en';
-        document.documentElement.dataset.locale = locale;
+      ;(function () {
+        var stored = localStorage.getItem('markeron-lang')
+        var locale = stored || (navigator.language && navigator.language.indexOf('zh') === 0 ? 'zh-CN' : 'en')
+        document.documentElement.lang = locale === 'zh-CN' ? 'zh-CN' : 'en'
+        document.documentElement.dataset.locale = locale
         if (localStorage.getItem('markeron-sponsor-banner-v1') === 'dismissed') {
-          document.documentElement.classList.add('sponsor-banner-dismissed');
+          document.documentElement.classList.add('sponsor-banner-dismissed')
         }
-      })();
+      })()
     </script>
     <script src="analytics.js"></script>
   </head>
-  <body>
+  <body data-page="home">
+    <svg class="icon-sprite" aria-hidden="true" focusable="false">
+      <defs>
+        <symbol id="i-pen" viewBox="0 0 24 24">
+          <path
+            d="M21.17 6.81a1 1 0 0 0-3.98-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"
+          />
+        </symbol>
+        <symbol id="i-highlighter" viewBox="0 0 24 24">
+          <path d="m9 11-6 6v3h9l3-3" />
+          <path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4" />
+        </symbol>
+        <symbol id="i-arrow" viewBox="0 0 24 24">
+          <path d="M7 7h10v10" />
+          <path d="M7 17 17 7" />
+        </symbol>
+        <symbol id="i-rect" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" /></symbol>
+        <symbol id="i-ellipse" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5" /></symbol>
+        <symbol id="i-laser" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="9.5" />
+          <path d="M22 12h-4M6 12H2M12 6V2M12 22v-4" />
+        </symbol>
+        <symbol id="i-text" viewBox="0 0 24 24">
+          <path d="M12 4v16" />
+          <path d="M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2" />
+          <path d="M9 20h6" />
+        </symbol>
+        <symbol id="i-stamp" viewBox="0 0 24 24">
+          <path d="M10 12h11M10 18h11M10 6h11M4 10h2M4 6h1v4" />
+          <path d="M6 18H4c0-1 2-2 2-3s-1-1.5-2-1" />
+        </symbol>
+        <symbol id="i-undo" viewBox="0 0 24 24">
+          <path d="M9 14 4 9l5-5" />
+          <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+        </symbol>
+        <symbol id="i-trash" viewBox="0 0 24 24">
+          <path d="M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
+        </symbol>
+        <symbol id="i-download" viewBox="0 0 24 24">
+          <path d="M12 15V3" />
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+          <path d="m7 10 5 5 5-5" />
+        </symbol>
+        <symbol id="i-pointer" viewBox="0 0 24 24">
+          <path
+            d="M4.04 4.69a.5.5 0 0 1 .65-.65l16 6.5a.5.5 0 0 1-.06.95l-6.13 1.58a2 2 0 0 0-1.43 1.43l-1.58 6.13a.5.5 0 0 1-.95.06z"
+          />
+        </symbol>
+        <symbol id="i-copy" viewBox="0 0 24 24">
+          <rect width="14" height="14" x="8" y="8" rx="2" />
+          <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+        </symbol>
+        <symbol id="i-pin" viewBox="0 0 24 24">
+          <path d="M12 17v5" />
+          <path
+            d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"
+          />
+        </symbol>
+        <symbol id="i-close" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12" /></symbol>
+        <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14" /></symbol>
+        <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14" /></symbol>
+        <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol>
+        <symbol id="i-github" viewBox="0 0 24 24">
+          <path
+            class="icon-fill"
+            d="M12 .3a12 12 0 0 0-3.8 23.38c.6.12.83-.26.83-.57L9 21.07c-3.34.72-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.08-.74.09-.73.09-.73 1.2.09 1.84 1.24 1.84 1.24 1.07 1.83 2.8 1.3 3.49 1 .1-.78.42-1.31.76-1.6-2.67-.3-5.47-1.34-5.47-5.94 0-1.31.47-2.38 1.24-3.22-.14-.3-.54-1.52.1-3.18 0 0 1-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.28-1.55 3.29-1.23 3.29-1.23.64 1.66.24 2.88.12 3.18a4.65 4.65 0 0 1 1.23 3.22c0 4.61-2.8 5.63-5.48 5.92.42.36.81 1.1.81 2.22l-.01 3.29c0 .31.2.69.82.57A12 12 0 0 0 12 .3"
+          />
+        </symbol>
+      </defs>
+    </svg>
+
     <a class="skip-link" href="#main-content" data-i18n="skip">Skip to content</a>
 
     <div class="sponsor-banner" role="region" data-i18n-aria="sponsorBanner.aria">
       <div class="content-wrap sponsor-banner__inner">
         <span class="sponsor-banner__badge" data-i18n="sponsorBanner.badge">Sponsors wanted</span>
         <p class="sponsor-banner__text" data-i18n="sponsorBanner.text">
-          Exclusive sponsor wanted: your logo on the website, GitHub README, and in-app credits. Individual tips welcome too.
+          Exclusive sponsor wanted: your logo on the website, GitHub README, and in-app credits. Individual tips welcome
+          too.
         </p>
-        <button type="button" class="sponsor-banner__cta" data-sponsor-open data-i18n="sponsorBanner.cta">Learn more →</button>
-        <button type="button" class="sponsor-banner__close" data-sponsor-banner-close data-i18n-aria="sponsorBanner.close">×</button>
+        <button type="button" class="sponsor-banner__cta" data-sponsor-open data-i18n="sponsorBanner.cta">
+          Learn more →
+        </button>
+        <button
+          type="button"
+          class="sponsor-banner__close"
+          data-sponsor-banner-close
+          data-i18n-aria="sponsorBanner.close"
+        >
+          ×
+        </button>
       </div>
     </div>
 
-    <header class="site-header t-scroll-reveal" data-reveal-immediate data-i18n-aria="nav.aria">
+    <header class="site-header" data-i18n-aria="nav.aria">
       <div class="content-wrap header-inner">
         <a class="brand" href="#top" data-i18n-aria="nav.brandAria">
-          <img src="assets/icon.png" width="32" height="32" alt="" aria-hidden="true" />
+          <img src="assets/icon.png" width="28" height="28" alt="" aria-hidden="true" />
           <span translate="no">MarkerOn</span>
         </a>
+        <nav class="nav-links" data-i18n-aria="nav.linksAria">
+          <a href="#features" data-i18n="nav.features">Features</a>
+          <a href="#capture" data-i18n="nav.capture">Screenshot &amp; zoom</a>
+          <a href="help.html" data-i18n="nav.help">Help</a>
+          <a href="#faq" data-i18n="nav.faq">FAQ</a>
+          <button type="button" class="nav-sponsor" data-sponsor-open data-i18n="nav.sponsor">Sponsor</button>
+        </nav>
         <div class="header-actions">
-          <nav class="nav-links" data-i18n-aria="nav.linksAria">
-            <a href="#features" data-i18n="nav.features">Features</a>
-            <a href="help.html" data-i18n="nav.help">Help</a>
-            <a href="#download" data-i18n="nav.download">Download</a>
-            <a href="#faq" data-i18n="nav.faq">FAQ</a>
-            <button type="button" class="nav-sponsor" data-sponsor-open data-i18n="nav.sponsor">Sponsor</button>
-            <a class="nav-cta" href="https://github.com/ifer47/markeron" data-i18n="nav.github">GitHub</a>
-          </nav>
           <div class="lang-switch" role="group" data-i18n-aria="nav.langAria">
             <button type="button" class="lang-btn" data-lang="en" aria-pressed="true">EN</button>
             <button type="button" class="lang-btn" data-lang="zh-CN" aria-pressed="false">中文</button>
           </div>
+          <a class="icon-link" href="https://github.com/ifer47/markeron" data-i18n-aria="nav.github">
+            <svg class="icon" aria-hidden="true"><use href="#i-github" /></svg>
+          </a>
+          <a class="button button-primary button-sm" href="#download">
+            <svg class="icon" aria-hidden="true"><use href="#i-download" /></svg>
+            <span data-i18n="nav.download">Download</span>
+          </a>
         </div>
       </div>
     </header>
 
     <main id="main-content">
-      <section class="hero" id="top" aria-labelledby="hero-title">
-        <img
-          class="hero-image"
-          src="assets/hero.png"
-          width="1600"
-          height="900"
-          alt=""
-          aria-hidden="true"
-          fetchpriority="high"
-        />
-        <div class="hero-shade" aria-hidden="true"></div>
-        <div class="content-wrap hero-grid">
-          <div class="hero-content">
-            <div class="t-stagger" id="hero-stagger">
-              <p class="eyebrow t-stagger-line t-stagger-line--1" data-i18n="hero.eyebrow">Open source / Tauri v2 / ~1.5&nbsp;MB</p>
-              <h1 id="hero-title" class="t-stagger-line t-stagger-line--2" translate="no">MarkerOn</h1>
-              <p class="hero-copy t-stagger-line t-stagger-line--3" data-i18n="hero.copy">
-                A keyboard-first screen annotation tool for demos, teaching, meetings, and recordings. Draw over any app,
-                then switch to click-through mode while your marks stay visible.
-              </p>
-              <div class="hero-actions t-stagger-line t-stagger-line--4" data-i18n-aria="hero.downloadAria">
-                <a class="button primary" href="https://github.com/ifer47/markeron/releases/latest" data-i18n="hero.downloadLatest">
-                  Download Latest
-                </a>
-                <a
-                  class="button secondary"
-                  href="https://get.microsoft.com/installer/download/9n6623x973jv?referrer=appbadge"
-                  data-i18n="hero.msStore"
-                >
-                  Microsoft Store
-                </a>
-              </div>
-            </div>
-            <ul class="hero-chips t-avatar-group t-scroll-reveal" data-reveal-immediate data-reveal-delay="5" data-i18n-aria="hero.chipsAria">
-              <li class="t-avatar" data-i18n="hero.chip.tools">Keyboard-first drawing tools</li>
-              <li class="t-avatar" data-i18n="hero.chip.clickThrough">Click-through mode</li>
-              <li class="t-avatar" data-i18n="hero.chip.whiteboard">Whiteboard mode</li>
-              <li class="t-avatar" data-i18n="hero.chip.platforms">Win / macOS</li>
-            </ul>
-          </div>
-          <aside class="hero-aside t-scroll-reveal" data-reveal-immediate data-reveal-delay="3" data-i18n-aria="hero.quickStartAria">
-            <h2 class="hero-aside-title" data-i18n="hero.quickStartTitle">Quick Start</h2>
-            <ol class="quick-steps">
-              <li>
-                <span class="quick-step-keys" data-i18n-html="hero.quickStep1Keys">
-                  <span class="kbd-combo"><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>D</kbd></span>
-                </span>
-                <span class="quick-step-desc" data-i18n="hero.quickStep1Desc">Enter annotation</span>
-              </li>
-              <li>
-                <span class="quick-step-keys" data-i18n-html="hero.quickStep2Keys">
-                  <span class="kbd-combo"><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>X</kbd></span>
-                </span>
-                <span class="quick-step-desc" data-i18n="hero.quickStep2Desc">Click through</span>
-              </li>
-              <li>
-                <span class="quick-step-keys" data-i18n-html="hero.quickStep3Keys"><kbd>Esc</kbd></span>
-                <span class="quick-step-desc" data-i18n="hero.quickStep3Desc">Exit</span>
-              </li>
-              <li>
-                <span class="quick-step-keys" data-i18n-html="hero.quickStep4Keys"><kbd>Space</kbd></span>
-                <span class="quick-step-desc" data-i18n="hero.quickStep4Desc">Toolbar</span>
-              </li>
-            </ol>
-          </aside>
-        </div>
-      </section>
-
-      <section class="proof-band" data-i18n-aria="proof.aria">
-        <div class="content-wrap proof-grid">
-          <article class="proof-item t-scroll-reveal" data-reveal-delay="0">
-            <strong data-i18n="proof.instantTitle">Instant</strong>
-            <p data-i18n-html="proof.instantBody">
-              Press
-              <span class="kbd-combo"><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>D</kbd></span>
-              and start drawing over any app.
+      <!-- Hero: the whole section is a drawing surface (see landing.js → initHeroCanvas). -->
+      <section class="hero" id="top" aria-labelledby="hero-title" data-hero>
+        <canvas class="hero-canvas" aria-hidden="true" data-hero-canvas></canvas>
+        <div class="content-wrap hero-inner">
+          <div class="hero-copy t-stagger" id="hero-stagger">
+            <p class="hero-pill t-stagger-line t-stagger-line--1">
+              <span class="hero-pill__dot" aria-hidden="true"></span>
+              <span data-i18n="hero.pill">Free &amp; open source · ~1.5&nbsp;MB · Windows &amp; macOS</span>
             </p>
-          </article>
-          <article class="proof-item t-scroll-reveal" data-reveal-delay="1">
-            <strong data-i18n="proof.unintrusiveTitle">Unintrusive</strong>
-            <p data-i18n="proof.unintrusiveBody">Runs in the tray — no account, telemetry, or cloud dependency.</p>
-          </article>
-          <article class="proof-item t-scroll-reveal" data-reveal-delay="2">
-            <strong data-i18n="proof.preciseTitle">Precise</strong>
-            <p data-i18n="proof.preciseBody">Shortcuts, angle snapping, custom widths, undo/redo — no menus required.</p>
-          </article>
+            <h1 id="hero-title" class="hero-title t-stagger-line t-stagger-line--2" data-i18n-html="hero.title">
+              <span class="ink-hl">Draw</span> right on your <span class="ink-circle">screen</span>.
+            </h1>
+            <p class="hero-lead t-stagger-line t-stagger-line--3" data-i18n-html="hero.lead">Press a shortcut to annotate over any app, capture and pin, or zoom in on the details.</p>
+            <div class="hero-actions t-stagger-line t-stagger-line--4">
+              <a class="button button-primary button-lg" href="https://github.com/ifer47/markeron/releases/latest">
+                <svg class="icon" aria-hidden="true"><use href="#i-download" /></svg>
+                <span data-i18n="hero.download">Free download</span>
+              </a>
+              <a
+                class="button button-ghost button-lg"
+                href="https://apps.microsoft.com/detail/9n6623x973jv"
+                data-i18n="hero.store"
+              >
+                Microsoft Store
+              </a>
+            </div>
+            <p class="hero-keys t-stagger-line t-stagger-line--5" data-i18n-html="hero.keys">
+              Press
+              <span class="kbd-combo"
+                ><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd
+                ><span class="kbd-plus" aria-hidden="true">+</span><kbd>D</kbd></span
+              >
+              to start drawing (<kbd>⌘</kbd> on macOS)
+            </p>
+          </div>
+
+          <div class="hero-stage t-scroll-reveal" data-reveal-immediate data-reveal-delay="4">
+            <div class="mock-window">
+              <div class="mock-window__bar" aria-hidden="true">
+                <span class="mock-window__dots"><i></i><i></i><i></i></span>
+                <span class="mock-window__title" data-i18n="hero.stage.file">Q3 review.pptx</span>
+              </div>
+              <svg class="hero-slide" viewBox="0 0 960 470" role="img" data-i18n-aria="hero.stage.aria">
+                <text x="44" y="60" class="s-title" data-i18n="hero.stage.title">Q3 growth review</text>
+                <text x="44" y="88" class="s-sub" data-i18n="hero.stage.sub">July – September · Product team</text>
+                <g class="s-card">
+                  <rect x="44" y="114" width="276" height="122" rx="14" />
+                  <text x="66" y="148" class="s-label" data-i18n="hero.stage.users">Total users</text>
+                  <text x="66" y="198" class="s-value">12,847</text>
+                  <text x="66" y="222" class="s-up">↑ 12.5%</text>
+                </g>
+                <g class="s-card">
+                  <rect x="342" y="114" width="276" height="122" rx="14" />
+                  <text x="364" y="148" class="s-label" data-i18n="hero.stage.active">Daily active</text>
+                  <text x="364" y="198" class="s-value">3,621</text>
+                  <text x="364" y="222" class="s-up">↑ 8.3%</text>
+                </g>
+                <g class="s-card">
+                  <rect x="640" y="114" width="276" height="122" rx="14" />
+                  <text x="662" y="148" class="s-label" data-i18n="hero.stage.conversion">Conversion</text>
+                  <text x="662" y="198" class="s-value s-value--accent">18.5%</text>
+                  <text x="662" y="222" class="s-up">↑ 2.1%</text>
+                </g>
+                <rect x="44" y="258" width="872" height="186" rx="14" class="s-chart-bg" />
+                <path class="s-grid" d="M72 300H888M72 346H888M72 392H888" />
+                <path
+                  class="s-area"
+                  d="M72 420 C160 410 220 398 300 392 S440 376 520 360 S680 318 760 300 S860 280 888 276 V430 H72Z"
+                />
+                <path
+                  class="s-line"
+                  d="M72 420 C160 410 220 398 300 392 S440 376 520 360 S680 318 760 300 S860 280 888 276"
+                />
+                <!-- Pre-drawn annotations: the same marks MarkerOn would leave on a slide. -->
+                <g class="ink-demo" aria-hidden="true">
+                  <path class="ink ink--hl" pathLength="1" d="M62 142 C90 141 128 143 172 141" />
+                  <path
+                    class="ink ink--red"
+                    pathLength="1"
+                    d="M690 163 C730 157 800 160 818 180 C834 198 796 220 736 220 C684 220 650 208 654 190 C658 174 690 165 728 165"
+                  />
+                  <path class="ink ink--blue" pathLength="1" d="M836 372 C820 330 800 290 770 242" />
+                  <path class="ink ink--blue" pathLength="1" d="M756 262 L768 238 L792 254" />
+                  <text x="796" y="402" class="ink-note" data-i18n="hero.stage.note">key metric</text>
+                </g>
+              </svg>
+            </div>
+
+            <div class="hero-toolbar" role="toolbar" data-i18n-aria="hero.toolbar.aria" data-hero-toolbar>
+              <button type="button" class="tb-btn" data-tool="pen" aria-pressed="true" data-i18n-aria="tool.pen">
+                <svg class="icon" aria-hidden="true"><use href="#i-pen" /></svg><span class="tb-key">1</span>
+              </button>
+              <button
+                type="button"
+                class="tb-btn"
+                data-tool="highlighter"
+                aria-pressed="false"
+                data-i18n-aria="tool.highlighter"
+              >
+                <svg class="icon" aria-hidden="true"><use href="#i-highlighter" /></svg><span class="tb-key">2</span>
+              </button>
+              <button type="button" class="tb-btn" data-tool="arrow" aria-pressed="false" data-i18n-aria="tool.arrow">
+                <svg class="icon" aria-hidden="true"><use href="#i-arrow" /></svg><span class="tb-key">3</span>
+              </button>
+              <button type="button" class="tb-btn" data-tool="rect" aria-pressed="false" data-i18n-aria="tool.rect">
+                <svg class="icon" aria-hidden="true"><use href="#i-rect" /></svg><span class="tb-key">4</span>
+              </button>
+              <button
+                type="button"
+                class="tb-btn"
+                data-tool="ellipse"
+                aria-pressed="false"
+                data-i18n-aria="tool.ellipse"
+              >
+                <svg class="icon" aria-hidden="true"><use href="#i-ellipse" /></svg><span class="tb-key">5</span>
+              </button>
+              <button type="button" class="tb-btn" data-tool="laser" aria-pressed="false" data-i18n-aria="tool.laser">
+                <svg class="icon" aria-hidden="true"><use href="#i-laser" /></svg><span class="tb-key">8</span>
+              </button>
+              <span class="tb-sep" aria-hidden="true"></span>
+              <button
+                type="button"
+                class="tb-swatch"
+                data-color="#FF3B30"
+                aria-pressed="true"
+                style="--swatch: #ff3b30"
+                data-i18n-aria="color.red"
+              ></button>
+              <button
+                type="button"
+                class="tb-swatch"
+                data-color="#FF6B35"
+                aria-pressed="false"
+                style="--swatch: #ff6b35"
+                data-i18n-aria="color.orange"
+              ></button>
+              <button
+                type="button"
+                class="tb-swatch"
+                data-color="#FFCC02"
+                aria-pressed="false"
+                style="--swatch: #ffcc02"
+                data-i18n-aria="color.yellow"
+              ></button>
+              <button
+                type="button"
+                class="tb-swatch"
+                data-color="#34C759"
+                aria-pressed="false"
+                style="--swatch: #34c759"
+                data-i18n-aria="color.green"
+              ></button>
+              <button
+                type="button"
+                class="tb-swatch"
+                data-color="#007AFF"
+                aria-pressed="false"
+                style="--swatch: #007aff"
+                data-i18n-aria="color.blue"
+              ></button>
+              <span class="tb-sep" aria-hidden="true"></span>
+              <button type="button" class="tb-btn" data-action="undo" data-i18n-aria="hero.toolbar.undo">
+                <svg class="icon" aria-hidden="true"><use href="#i-undo" /></svg>
+              </button>
+              <button type="button" class="tb-btn" data-action="clear" data-i18n-aria="hero.toolbar.clear">
+                <svg class="icon" aria-hidden="true"><use href="#i-trash" /></svg>
+              </button>
+            </div>
+            <p class="hero-try" aria-hidden="true">
+              <svg class="hero-try__arrow" viewBox="0 0 44 28" fill="none">
+                <path d="M40 18 C30 8 18 8 6 14 M14 6 L5 14 L15 20" />
+              </svg>
+              <span data-i18n="hero.try">Go ahead, draw on this page</span>
+            </p>
+          </div>
         </div>
       </section>
 
-      <section class="feature-section" id="features" aria-labelledby="features-title">
+      <section class="section features" id="features" aria-labelledby="features-title">
         <div class="content-wrap">
-          <div class="section-heading t-scroll-reveal">
-            <p class="eyebrow" data-i18n="features.eyebrow">Built for live explanation</p>
-            <h2 id="features-title" data-i18n="features.title">Keep the screen moving while your marks stay put.</h2>
-          </div>
+          <header class="section-head t-scroll-reveal">
+            <h2 id="features-title" class="section-title" data-i18n-html="features.title">
+              More than a <span class="ink-under">pen</span>
+            </h2>
+            <p class="section-lead" data-i18n="features.lead">Annotate, click through, capture, pin, zoom, and whiteboard, all one shortcut away.</p>
+          </header>
 
-          <div class="product-board">
-            <div class="feature-grid">
-              <article class="feature feature-highlight t-scroll-reveal" data-reveal-delay="0">
-                <h3 data-i18n="features.clickThroughTitle">Click-through mode</h3>
-                <p data-i18n-html="features.clickThroughBody">
-                  Toggle from the toolbar or with
-                  <span class="kbd-combo"><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>X</kbd></span>.
-                  Annotations stay visible while clicks, scrolls, and typing reach the app underneath.
+          <div class="bento">
+            <!-- Annotate -->
+            <article class="card card--wide tint-orange t-scroll-reveal" aria-labelledby="annotate-title">
+              <div class="card-text">
+                <p class="card-keys">
+                  <span class="kbd-combo"
+                    ><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd
+                    ><span class="kbd-plus" aria-hidden="true">+</span><kbd>D</kbd></span
+                  >
                 </p>
-              </article>
-              <article class="feature t-scroll-reveal" data-reveal-delay="1">
-                <h3 data-i18n="features.keyboardTitle">Keyboard-first tools</h3>
-                <p data-i18n-html="features.keyboardBody">
-                  Number keys and <kbd>V</kbd> (Select) switch tools. <kbd>Ctrl</kbd>+scroll adjusts width.
-                  <kbd>Q</kbd>/<kbd>E</kbd> cycle colors. Copy and clear without opening menus.
-                </p>
-              </article>
-              <article class="feature t-scroll-reveal" data-reveal-delay="2">
-                <h3 data-i18n="features.whiteboardTitle">Whiteboard when needed</h3>
-                <p data-i18n-html="features.whiteboardBody">
-                  Press <kbd>W</kbd> for a clean board, keep content between sessions, and copy as an image for docs
-                  or chats.
-                </p>
-              </article>
-            </div>
-
-            <div class="showcase-row">
-              <div class="showcase-tilt t-scroll-reveal" data-reveal-delay="0">
-                <article class="panel-card t-tilt-card">
-                  <p class="panel-eyebrow" data-i18n="showcase.surfaceEyebrow">Product surface</p>
-                  <h3 class="panel-title" data-i18n="showcase.toolsTitle">Annotation tools</h3>
-                  <figure class="panel-media">
-                    <img
-                      src="assets/tools.png"
-                      width="960"
-                      height="600"
-                      loading="lazy"
-                      data-i18n-alt="showcase.toolsAlt"
-                      alt="MarkerOn annotation tools"
-                    />
-                  </figure>
-                  <p class="panel-caption" data-i18n="showcase.toolsCaption">Select, pen, highlighter, laser, arrow, shapes, eraser, text, stamp, and colors.</p>
-                  <div class="t-tilt-glare" aria-hidden="true"></div>
-                </article>
+                <h3 id="annotate-title" class="card-title" data-i18n="annotate.title">11 annotation tools</h3>
+                <p class="card-body" data-i18n-html="annotate.body">Pen, highlighter, arrow, rectangle, ellipse, line, eraser, laser, text, and numbered stamps, plus a select tool to move or delete marks in bulk. Every tool has a single-key shortcut.</p>
+                <div class="tool-tabs" role="group" data-i18n-aria="annotate.tabsAria" data-tool-tabs>
+                  <button type="button" class="tool-tab" data-demo-tool="pen" aria-pressed="true">
+                    <svg class="icon" aria-hidden="true"><use href="#i-pen" /></svg><span data-i18n="tool.pen">Pen</span
+                    ><kbd>1</kbd>
+                  </button>
+                  <button type="button" class="tool-tab" data-demo-tool="highlighter" aria-pressed="false">
+                    <svg class="icon" aria-hidden="true"><use href="#i-highlighter" /></svg
+                    ><span data-i18n="tool.highlighter">Highlighter</span><kbd>2</kbd>
+                  </button>
+                  <button type="button" class="tool-tab" data-demo-tool="arrow" aria-pressed="false">
+                    <svg class="icon" aria-hidden="true"><use href="#i-arrow" /></svg
+                    ><span data-i18n="tool.arrow">Arrow</span><kbd>3</kbd>
+                  </button>
+                  <button type="button" class="tool-tab" data-demo-tool="rect" aria-pressed="false">
+                    <svg class="icon" aria-hidden="true"><use href="#i-rect" /></svg
+                    ><span data-i18n="tool.rect">Rectangle</span><kbd>4</kbd>
+                  </button>
+                  <button type="button" class="tool-tab" data-demo-tool="ellipse" aria-pressed="false">
+                    <svg class="icon" aria-hidden="true"><use href="#i-ellipse" /></svg
+                    ><span data-i18n="tool.ellipse">Ellipse</span><kbd>5</kbd>
+                  </button>
+                  <button type="button" class="tool-tab" data-demo-tool="laser" aria-pressed="false">
+                    <svg class="icon" aria-hidden="true"><use href="#i-laser" /></svg
+                    ><span data-i18n="tool.laser">Laser</span><kbd>8</kbd>
+                  </button>
+                  <button type="button" class="tool-tab" data-demo-tool="text" aria-pressed="false">
+                    <svg class="icon" aria-hidden="true"><use href="#i-text" /></svg
+                    ><span data-i18n="tool.text">Text</span><kbd>T</kbd>
+                  </button>
+                  <button type="button" class="tool-tab" data-demo-tool="stamp" aria-pressed="false">
+                    <svg class="icon" aria-hidden="true"><use href="#i-stamp" /></svg
+                    ><span data-i18n="tool.stamp">Stamp</span><kbd>N</kbd>
+                  </button>
+                </div>
               </div>
-
-              <div class="showcase-tilt t-scroll-reveal" data-reveal-delay="1">
-                <article class="panel-card t-tilt-card">
-                  <p class="panel-eyebrow" data-i18n="showcase.surfaceEyebrow">Product surface</p>
-                  <h3 class="panel-title" data-i18n="showcase.settingsTitle">Settings panel</h3>
-                  <figure class="panel-media">
-                    <img
-                      src="assets/settings.png"
-                      width="960"
-                      height="600"
-                      loading="lazy"
-                      data-i18n-alt="showcase.settingsAlt"
-                      alt="MarkerOn settings panel"
+              <div class="card-demo">
+                <svg
+                  class="demo-screen"
+                  viewBox="0 0 560 330"
+                  role="img"
+                  data-i18n-aria="annotate.demoAria"
+                  data-tool-demo
+                >
+                  <rect class="d-bg" width="560" height="330" rx="12" />
+                  <text x="32" y="46" class="d-title" data-i18n="annotate.demo.title">Sign-up funnel</text>
+                  <text x="32" y="70" class="d-sub" data-i18n="annotate.demo.sub">Last 30 days</text>
+                  <g class="d-bars">
+                    <rect x="48" y="110" width="96" height="180" rx="8" />
+                    <rect x="172" y="150" width="96" height="140" rx="8" />
+                    <rect x="296" y="214" width="96" height="76" rx="8" class="d-bar-low" />
+                    <rect x="420" y="190" width="96" height="100" rx="8" />
+                  </g>
+                  <g class="d-bar-labels">
+                    <text x="96" y="100" data-i18n="annotate.demo.visit">Visit</text>
+                    <text x="220" y="140" data-i18n="annotate.demo.signup">Sign up</text>
+                    <text x="344" y="204" data-i18n="annotate.demo.verify">Verify</text>
+                    <text x="468" y="180" data-i18n="annotate.demo.pay">Pay</text>
+                  </g>
+                  <g class="d-ink" data-ink="pen">
+                    <path
+                      class="ink ink--red"
+                      pathLength="1"
+                      d="M300 300 C320 312 352 314 378 306 C392 302 400 296 404 288"
                     />
-                  </figure>
-                  <p class="panel-caption" data-i18n="showcase.settingsCaption">Toolbar, whiteboard, drag modes, shortcuts, and startup.</p>
-                  <div class="t-tilt-glare" aria-hidden="true"></div>
-                </article>
+                    <path
+                      class="ink ink--red"
+                      pathLength="1"
+                      d="M410 116 C420 108 436 106 446 114 C456 124 440 136 430 144 C426 148 428 156 432 160"
+                    />
+                    <circle class="ink-dot" cx="434" cy="172" r="3.5" />
+                  </g>
+                  <g class="d-ink" data-ink="highlighter">
+                    <path class="ink ink--hl-wide" pathLength="1" d="M30 40 C90 39 150 41 196 40" />
+                    <path class="ink ink--hl-wide ink--hl-green" pathLength="1" d="M318 198 C340 197 360 199 374 198" />
+                  </g>
+                  <g class="d-ink" data-ink="arrow">
+                    <path class="ink ink--blue" pathLength="1" d="M470 72 C430 100 400 150 370 202" />
+                    <path class="ink ink--blue" pathLength="1" d="M362 180 L368 206 L392 194" />
+                  </g>
+                  <g class="d-ink" data-ink="rect">
+                    <path class="ink ink--orange" pathLength="1" d="M284 204 H404 V298 H284 Z" />
+                  </g>
+                  <g class="d-ink" data-ink="ellipse">
+                    <path
+                      class="ink ink--purple"
+                      pathLength="1"
+                      d="M344 186 C392 186 412 212 410 248 C408 290 380 312 344 312 C306 312 282 288 280 250 C278 212 300 186 344 186 Z"
+                    />
+                  </g>
+                  <g class="d-ink d-ink--laser" data-ink="laser">
+                    <path
+                      class="ink ink--laser"
+                      pathLength="1"
+                      d="M120 220 C170 170 230 260 280 230 S330 180 344 240"
+                    />
+                    <circle class="ink-laser-tip" cx="344" cy="240" r="7" />
+                  </g>
+                  <g class="d-ink" data-ink="text">
+                    <text x="536" y="96" class="ink-text" data-i18n="annotate.demo.textNote">-62% here?</text>
+                  </g>
+                  <g class="d-ink" data-ink="stamp">
+                    <g class="ink-stamp">
+                      <circle cx="96" cy="128" r="15" />
+                      <text x="96" y="133">1</text>
+                    </g>
+                    <g class="ink-stamp">
+                      <circle cx="220" cy="168" r="15" />
+                      <text x="220" y="173">2</text>
+                    </g>
+                    <g class="ink-stamp">
+                      <circle cx="344" cy="232" r="15" />
+                      <text x="344" y="237">3</text>
+                    </g>
+                  </g>
+                </svg>
               </div>
+            </article>
 
-              <div class="showcase-tilt t-scroll-reveal" data-reveal-delay="2">
-                <article class="panel-card panel-card-demo t-tilt-card" aria-labelledby="click-through-demo-title">
-                  <p class="panel-eyebrow" data-i18n="showcase.demoEyebrow">Live demo</p>
-                  <h3 class="panel-title" id="click-through-demo-title" data-i18n="showcase.demoTitle">Click-through mode</h3>
-                  <figure class="panel-media panel-media-gif">
-                    <img
-                      class="demo-gif"
-                      src="assets/click-through-mode.gif"
-                      width="1280"
-                      height="720"
-                      loading="lazy"
-                      decoding="async"
-                      data-i18n-alt="showcase.demoAlt"
-                      alt="Click-through demo: draw on screen, press Ctrl+Shift+X, then select text in the app below while annotations remain visible"
-                    />
-                  </figure>
-                  <p class="panel-caption" data-i18n-html="showcase.demoCaption">
-                    Draw, press
-                    <span class="kbd-combo"><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>X</kbd></span>,
-                    then keep working underneath.
+            <!-- Screenshot & pin -->
+            <article
+              class="card card--wide card--flip tint-blue t-scroll-reveal"
+              id="capture"
+              aria-labelledby="capture-title"
+            >
+              <div class="card-text">
+                <p class="card-keys">
+                  <span class="kbd-combo"
+                    ><kbd>Alt</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>S</kbd></span
+                  >
+                  <span class="card-keys__sep" aria-hidden="true">·</span>
+                  <span class="kbd-combo"
+                    ><kbd>Alt</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>D</kbd></span
+                  >
+                </p>
+                <h3 id="capture-title" class="card-title" data-i18n="capture.title">Screenshot &amp; pin</h3>
+                <p class="card-body" data-i18n-html="capture.body">Freeze the screen, drag a region, then copy it or pin it above every window. Images on the clipboard pin just as easily, so a reference stays in view while you work.</p>
+                <ul class="tip-list">
+                  <li data-i18n-html="capture.tipZoom"><b>Scroll</b> zoom around the pointer</li>
+                  <li data-i18n-html="capture.tipOpacity">
+                    <b><kbd>Ctrl</kbd> + scroll</b> opacity 10–100%
+                  </li>
+                  <li data-i18n-html="capture.tipLock">
+                    <b><kbd>L</kbd></b> lock position
+                  </li>
+                  <li data-i18n-html="capture.tipClose">
+                    <b><kbd>Esc</kbd> / double-click</b> close
+                  </li>
+                </ul>
+              </div>
+              <div class="card-demo">
+                <div class="capture-demo" data-pin-demo>
+                  <div class="capture-screen" aria-hidden="true">
+                    <div class="capture-doc">
+                      <span class="cd-line cd-line--title"></span>
+                      <span class="cd-line"></span>
+                      <span class="cd-line cd-line--short"></span>
+                      <div class="cd-figure">
+                        <svg viewBox="0 0 200 90" class="cd-chart">
+                          <path d="M8 80 L44 52 L80 62 L116 30 L152 40 L192 12" />
+                        </svg>
+                      </div>
+                      <span class="cd-line"></span>
+                      <span class="cd-line cd-line--short"></span>
+                    </div>
+                    <div class="capture-select">
+                      <span class="capture-size">520 × 248</span>
+                      <i class="h h--tl"></i><i class="h h--tr"></i><i class="h h--bl"></i><i class="h h--br"></i>
+                      <div class="capture-actions">
+                        <span
+                          ><svg class="icon" aria-hidden="true"><use href="#i-copy" /></svg
+                          ><span data-i18n="capture.copy">Copy</span></span
+                        >
+                        <span class="is-primary"
+                          ><svg class="icon" aria-hidden="true"><use href="#i-pin" /></svg
+                          ><span data-i18n="capture.pin">Pin</span></span
+                        >
+                        <span
+                          ><svg class="icon" aria-hidden="true"><use href="#i-close" /></svg
+                          ><span data-i18n="capture.cancel">Cancel</span></span
+                        >
+                      </div>
+                    </div>
+                  </div>
+                  <div class="pin" data-pin tabindex="0" role="img" data-i18n-aria="capture.pinAria">
+                    <svg viewBox="0 0 200 90" class="cd-chart">
+                      <path d="M8 80 L44 52 L80 62 L116 30 L152 40 L192 12" />
+                    </svg>
+                    <span class="pin-badge" data-pin-badge>100%</span>
+                  </div>
+                  <div class="capture-controls">
+                    <label class="pin-opacity">
+                      <span data-i18n="capture.opacity">Pin opacity</span>
+                      <input type="range" min="10" max="100" step="5" value="100" data-pin-opacity />
+                    </label>
+                    <p class="demo-hint" data-i18n="capture.hint">Drag the pin, scroll over it to zoom</p>
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <!-- Zoom -->
+            <article class="card card--7 tint-purple t-scroll-reveal" id="zoom" aria-labelledby="zoom-title">
+              <div class="card-text">
+                <p class="card-keys">
+                  <span class="kbd-combo"
+                    ><kbd>Alt</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd
+                    ><span class="kbd-plus" aria-hidden="true">+</span><kbd>Z</kbd></span
+                  >
+                </p>
+                <h3 id="zoom-title" class="card-title" data-i18n="zoom.title">Screen zoom up to 8×</h3>
+                <p class="card-body" data-i18n="zoom.body">
+                  Freeze the screen and magnify it, like ZoomIt. Move to pan, scroll to zoom, and click to draw on the
+                  zoomed view. Small print and dense code become readable for everyone watching.
+                </p>
+              </div>
+              <div class="zoom-demo" data-zoom-demo tabindex="0" data-i18n-aria="zoom.demoAria">
+                <div class="zoom-viewport">
+                  <div class="zoom-content" data-zoom-content aria-hidden="true">
+                    <pre
+                      class="zoom-code"
+                    ><span class="c-k">const</span> overlay = <span class="c-f">createWindow</span>({
+  label: <span class="c-s">'overlay'</span>,
+  transparent: <span class="c-k">true</span>,
+  alwaysOnTop: <span class="c-k">true</span>,
+  clickThrough: <span class="c-v">state</span>.through,
+});
+<span class="c-c">// Esc once: back to panning</span>
+<span class="c-c">// Esc twice: leave zoom</span>
+<span class="c-f">registerShortcut</span>(<span class="c-s">'Alt+Shift+Z'</span>, toggleZoom);</pre>
+                  </div>
+                </div>
+                <div class="zoom-controls">
+                  <button type="button" class="zoom-btn" data-zoom-step="-1" data-i18n-aria="zoom.out">
+                    <svg class="icon" aria-hidden="true"><use href="#i-minus" /></svg>
+                  </button>
+                  <output class="zoom-level" data-zoom-level aria-live="polite">2×</output>
+                  <button type="button" class="zoom-btn" data-zoom-step="1" data-i18n-aria="zoom.in">
+                    <svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg>
+                  </button>
+                </div>
+                <p class="demo-hint" data-i18n="zoom.hint">Move over the code to pan</p>
+              </div>
+            </article>
+
+            <!-- Click-through -->
+            <article class="card card--5 tint-green t-scroll-reveal" aria-labelledby="through-title">
+              <div class="card-text">
+                <p class="card-keys">
+                  <span class="kbd-combo"
+                    ><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd
+                    ><span class="kbd-plus" aria-hidden="true">+</span><kbd>X</kbd></span
+                  >
+                </p>
+                <h3 id="through-title" class="card-title" data-i18n="through.title">Click-through mode</h3>
+                <p class="card-body" data-i18n="through.body">
+                  Your marks stay on screen while the mouse and keyboard go back to the app below. Click links, scroll,
+                  and select text without wiping anything.
+                </p>
+              </div>
+              <div class="through-demo is-through" data-through-demo>
+                <div class="through-page" aria-hidden="true">
+                  <p class="tp-line"><span data-i18n="through.demo.line1">Release checklist</span></p>
+                  <p class="tp-line tp-line--muted">
+                    <span class="tp-target" data-i18n="through.demo.line2">Ship the build on Friday</span>
                   </p>
-                  <div class="t-tilt-glare" aria-hidden="true"></div>
-                </article>
+                  <p class="tp-line tp-line--muted"><span data-i18n="through.demo.line3">Update the docs</span></p>
+                  <svg class="through-ink" viewBox="0 0 300 120" preserveAspectRatio="none">
+                    <path pathLength="1" d="M18 62 C60 40 220 40 262 56 C292 70 250 94 160 94 C80 94 20 86 24 64" />
+                  </svg>
+                  <svg class="through-cursor through-cursor--pointer" viewBox="0 0 24 24">
+                    <use href="#i-pointer" />
+                  </svg>
+                  <svg class="through-cursor through-cursor--pen" viewBox="0 0 24 24"><use href="#i-pen" /></svg>
+                </div>
+                <button type="button" class="switch" role="switch" aria-checked="true" data-through-toggle>
+                  <span class="switch__track" aria-hidden="true"><span class="switch__thumb"></span></span>
+                  <span class="switch__label" data-i18n="through.toggle">Click-through</span>
+                </button>
+                <p class="through-status" aria-live="polite">
+                  <span class="through-status__on" data-i18n="through.on">On: clicks reach the app below</span>
+                  <span class="through-status__off" data-i18n="through.off">Off: clicks keep drawing</span>
+                </p>
               </div>
-            </div>
+            </article>
 
-            <ul class="shortcut-row t-avatar-group t-scroll-reveal" data-i18n-aria="shortcuts.aria">
-              <li class="t-avatar">
-                <span class="shortcut-label" data-i18n="shortcuts.enter">Enter</span>
-                <span class="kbd-combo"><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>D</kbd></span>
-              </li>
-              <li class="t-avatar">
-                <span class="shortcut-label" data-i18n="shortcuts.toolbar">Toolbar</span>
-                <kbd>Space</kbd>
-              </li>
-              <li class="t-avatar">
-                <span class="shortcut-label" data-i18n="shortcuts.through">Through</span>
-                <span data-i18n-html="shortcuts.throughKeys">
-                  <span class="kbd-combo"><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>X</kbd></span>
-                </span>
-              </li>
-              <li class="t-avatar">
-                <span class="shortcut-label" data-i18n="shortcuts.board">Board</span>
-                <kbd>W</kbd>
-              </li>
-            </ul>
+            <!-- Whiteboard -->
+            <article class="card card--4 tint-grey t-scroll-reveal" aria-labelledby="board-title">
+              <div class="card-text">
+                <p class="card-keys"><kbd>W</kbd></p>
+                <h3 id="board-title" class="card-title" data-i18n="board.title">Whiteboard</h3>
+                <p class="card-body" data-i18n-html="board.body">Switch to a clean white or black board, sketch the idea, then copy it as an image for chat or docs.</p>
+              </div>
+              <div class="board-demo" data-board-demo data-board="white">
+                <svg class="board-sketch" viewBox="0 0 280 150" aria-hidden="true">
+                  <path class="bs bs--a" d="M24 40 H104 V92 H24 Z" />
+                  <path class="bs bs--a" d="M176 40 H256 V92 H176 Z" />
+                  <path class="bs bs--b" d="M108 66 C130 58 150 58 170 66 M160 58 L172 66 L160 74" />
+                  <text x="64" y="72" class="bs-t">App</text>
+                  <text x="216" y="72" class="bs-t">API</text>
+                  <path class="bs bs--c" d="M40 124 C90 116 180 130 240 120" />
+                </svg>
+                <button type="button" class="board-toggle" data-board-toggle>
+                  <kbd>W</kbd><span data-i18n="board.toggle">Switch board color</span>
+                </button>
+              </div>
+            </article>
+
+            <!-- Strokes -->
+            <article class="card card--4 tint-yellow t-scroll-reveal" aria-labelledby="stroke-title">
+              <div class="card-text">
+                <p class="card-keys"><kbd>D</kbd></p>
+                <h3 id="stroke-title" class="card-title" data-i18n="stroke.title">Strokes that look right</h3>
+                <p class="card-body" data-i18n-html="stroke.body">Cycle solid, dashed, and dotted. Hold still for half a second and a wobbly line snaps straight. Brush strokes thin out when you write fast.</p>
+              </div>
+              <svg class="stroke-demo" viewBox="0 0 280 150" aria-hidden="true">
+                <path class="sd sd--solid" d="M20 26 H260" />
+                <path class="sd sd--dash" d="M20 54 H260" />
+                <path class="sd sd--dot" d="M20 82 H260" />
+                <path
+                  class="sd-brush"
+                  d="M24 128 C40 104 52 100 62 116 C70 130 76 134 88 118 C100 100 112 98 120 114 C128 128 136 132 150 116 C162 102 176 100 186 112 L260 106 L260 109 L188 116 C178 108 166 110 154 122 C138 138 124 134 116 120 C108 106 102 108 92 122 C80 140 66 136 58 122 C50 108 42 110 28 130 Z"
+                />
+              </svg>
+            </article>
+
+            <!-- Shortcut sheet -->
+            <article class="card card--4 tint-white t-scroll-reveal" aria-labelledby="keys-title">
+              <div class="card-text">
+                <p class="card-keys card-keys--label" data-i18n="keys.eyebrow">Cheat sheet</p>
+                <h3 id="keys-title" class="card-title" data-i18n="keys.title">Every action has a key</h3>
+              </div>
+              <dl class="key-sheet">
+                <div>
+                  <dt data-i18n="keys.draw">Annotate</dt>
+                  <dd>
+                    <span class="kbd-combo"
+                      ><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd
+                      ><span class="kbd-plus" aria-hidden="true">+</span><kbd>D</kbd></span
+                    >
+                  </dd>
+                </div>
+                <div>
+                  <dt data-i18n="keys.through">Click-through</dt>
+                  <dd>
+                    <span class="kbd-combo"
+                      ><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd
+                      ><span class="kbd-plus" aria-hidden="true">+</span><kbd>X</kbd></span
+                    >
+                  </dd>
+                </div>
+                <div>
+                  <dt data-i18n="keys.shot">Screenshot</dt>
+                  <dd>
+                    <span class="kbd-combo"
+                      ><kbd>Alt</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>S</kbd></span
+                    >
+                  </dd>
+                </div>
+                <div>
+                  <dt data-i18n="keys.pin">Pin clipboard</dt>
+                  <dd>
+                    <span class="kbd-combo"
+                      ><kbd>Alt</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>D</kbd></span
+                    >
+                  </dd>
+                </div>
+                <div>
+                  <dt data-i18n="keys.zoom">Zoom</dt>
+                  <dd>
+                    <span class="kbd-combo"
+                      ><kbd>Alt</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd
+                      ><span class="kbd-plus" aria-hidden="true">+</span><kbd>Z</kbd></span
+                    >
+                  </dd>
+                </div>
+                <div>
+                  <dt data-i18n="keys.toolbar">Toolbar</dt>
+                  <dd><kbd>Space</kbd></dd>
+                </div>
+              </dl>
+              <a class="text-link" href="help.html" data-i18n="keys.more">All shortcuts →</a>
+            </article>
           </div>
         </div>
       </section>
 
-      <section class="bottom-section">
+      <section class="section scenes" aria-labelledby="scenes-title">
         <div class="content-wrap">
-          <div class="bottom-intro t-scroll-reveal">
-            <p class="eyebrow" data-i18n="bottom.eyebrow">Get started</p>
-            <h2 data-i18n="bottom.title">Download MarkerOn or read the FAQ.</h2>
-            <p class="section-lead" data-i18n="bottom.lead">Official installers and quick answers when comparing screen annotation tools.</p>
+          <header class="section-head t-scroll-reveal">
+            <h2 id="scenes-title" class="section-title" data-i18n="scenes.title">Wherever you explain things</h2>
+            <p class="section-lead" data-i18n="scenes.lead">
+              The same few shortcuts cover a lecture, a product demo, a call, and a tutorial.
+            </p>
+          </header>
+          <div class="scenes-box t-scroll-reveal" data-scenes>
+            <div class="scene-tabs" role="tablist" data-i18n-aria="scenes.tabsAria">
+              <button
+                type="button"
+                role="tab"
+                id="scene-tab-teach"
+                aria-controls="scene-teach"
+                aria-selected="true"
+                class="scene-tab"
+                data-i18n="scenes.teach.tab"
+              >
+                Teaching
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="scene-tab-demo"
+                aria-controls="scene-demo"
+                aria-selected="false"
+                tabindex="-1"
+                class="scene-tab"
+                data-i18n="scenes.demo.tab"
+              >
+                Product demos
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="scene-tab-meet"
+                aria-controls="scene-meet"
+                aria-selected="false"
+                tabindex="-1"
+                class="scene-tab"
+                data-i18n="scenes.meet.tab"
+              >
+                Meetings
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="scene-tab-record"
+                aria-controls="scene-record"
+                aria-selected="false"
+                tabindex="-1"
+                class="scene-tab"
+                data-i18n="scenes.record.tab"
+              >
+                Recordings
+              </button>
+            </div>
+
+            <div class="scene-panel" role="tabpanel" id="scene-teach" aria-labelledby="scene-tab-teach">
+              <div class="scene-copy">
+                <h3 class="scene-title" data-i18n="scenes.teach.title">
+                  Mark up the slide, then work it out on the board
+                </h3>
+                <p data-i18n-html="scenes.teach.body">
+                  Circle the key line on your slides, press <kbd>W</kbd> to derive a formula on a clean board, and copy
+                  the board to send to the class.
+                </p>
+              </div>
+              <ul class="scene-keys">
+                <li><kbd>2</kbd><span data-i18n="tool.highlighter">Highlighter</span></li>
+                <li><kbd>W</kbd><span data-i18n="board.title">Whiteboard</span></li>
+                <li><kbd>N</kbd><span data-i18n="tool.stamp">Stamp</span></li>
+              </ul>
+            </div>
+            <div class="scene-panel" role="tabpanel" id="scene-demo" aria-labelledby="scene-tab-demo" hidden>
+              <div class="scene-copy">
+                <h3 class="scene-title" data-i18n="scenes.demo.title">Point at it, then keep clicking</h3>
+                <p data-i18n="scenes.demo.body">
+                  Draw an arrow to the button you are about to press, switch on click-through, and keep driving the
+                  product while the arrow stays.
+                </p>
+              </div>
+              <ul class="scene-keys">
+                <li><kbd>3</kbd><span data-i18n="tool.arrow">Arrow</span></li>
+                <li><kbd>X</kbd><span data-i18n="through.title">Click-through mode</span></li>
+                <li>
+                  <span class="kbd-combo"
+                    ><kbd>Alt</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd
+                    ><span class="kbd-plus" aria-hidden="true">+</span><kbd>Z</kbd></span
+                  ><span data-i18n="keys.zoom">Zoom</span>
+                </li>
+              </ul>
+            </div>
+            <div class="scene-panel" role="tabpanel" id="scene-meet" aria-labelledby="scene-tab-meet" hidden>
+              <div class="scene-copy">
+                <h3 class="scene-title" data-i18n="scenes.meet.title">Show where, without leaving a mess</h3>
+                <p data-i18n="scenes.meet.body">
+                  While sharing your screen, the laser pointer shows where to look and fades on its own. Capture the
+                  part you are discussing and pin it beside the call.
+                </p>
+              </div>
+              <ul class="scene-keys">
+                <li><kbd>8</kbd><span data-i18n="tool.laser">Laser</span></li>
+                <li>
+                  <span class="kbd-combo"
+                    ><kbd>Alt</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>S</kbd></span
+                  ><span data-i18n="keys.shot">Screenshot</span>
+                </li>
+                <li>
+                  <span class="kbd-combo"
+                    ><kbd>Alt</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>D</kbd></span
+                  ><span data-i18n="keys.pin">Pin clipboard</span>
+                </li>
+              </ul>
+            </div>
+            <div class="scene-panel" role="tabpanel" id="scene-record" aria-labelledby="scene-tab-record" hidden>
+              <div class="scene-copy">
+                <h3 class="scene-title" data-i18n="scenes.record.title">Zoom in, number the steps, hide the secrets</h3>
+                <p data-i18n-html="scenes.record.body">
+                  Zoom into small settings, number each step with stamps, and press <kbd>F</kbd> for a solid rectangle
+                  that covers a token or an email address.
+                </p>
+              </div>
+              <ul class="scene-keys">
+                <li>
+                  <span class="kbd-combo"
+                    ><kbd>Alt</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd
+                    ><span class="kbd-plus" aria-hidden="true">+</span><kbd>Z</kbd></span
+                  ><span data-i18n="keys.zoom">Zoom</span>
+                </li>
+                <li><kbd>N</kbd><span data-i18n="tool.stamp">Stamp</span></li>
+                <li><kbd>F</kbd><span data-i18n="scenes.record.fill">Solid fill</span></li>
+              </ul>
+            </div>
           </div>
+        </div>
+      </section>
 
-          <div class="bottom-panels">
-            <div class="bottom-panel" id="download" aria-labelledby="download-label">
-              <h3 class="bottom-panel-label" id="download-label" data-i18n="bottom.downloadLabel">Official downloads</h3>
-              <div class="info-list">
-                <a class="info-card info-card-dark t-scroll-reveal" data-reveal-delay="0" href="https://github.com/ifer47/markeron/releases/latest">
-                  <span class="info-card-title" data-i18n="bottom.githubTitle">GitHub Releases</span>
-                  <span class="info-card-desc" data-i18n="bottom.githubDesc">Windows / macOS installers and Windows portable zip</span>
-                  <span class="info-card-mark" aria-hidden="true">→</span>
-                </a>
-                <a class="info-card info-card-blue t-scroll-reveal" data-reveal-delay="1" href="https://apps.microsoft.com/detail/9n6623x973jv">
-                  <span class="info-card-title" data-i18n="bottom.storeTitle">Microsoft Store</span>
-                  <span class="info-card-desc" data-i18n="bottom.storeDesc">Windows install and updates</span>
-                  <span class="info-card-mark" aria-hidden="true">→</span>
-                </a>
-                <a class="info-card info-card-green t-scroll-reveal" data-reveal-delay="2" href="https://github.com/ifer47/markeron/releases/latest">
-                  <span class="info-card-title" data-i18n="bottom.portableTitle">Windows portable</span>
-                  <span class="info-card-desc" data-i18n="bottom.portableDesc">Extract and run — config stays in data\ next to the exe</span>
-                  <span class="info-card-mark" aria-hidden="true">→</span>
-                </a>
-                <a class="info-card info-card-dark t-scroll-reveal" data-reveal-delay="3" href="https://github.com/ifer47/markeron">
-                  <span class="info-card-title" data-i18n="bottom.sourceTitle">Source Code</span>
-                  <span class="info-card-desc" data-i18n="bottom.sourceDesc">MIT licensed on GitHub</span>
-                  <span class="info-card-mark" aria-hidden="true">→</span>
-                </a>
-              </div>
-            </div>
+      <section class="section values" aria-labelledby="values-title">
+        <div class="content-wrap">
+          <header class="section-head t-scroll-reveal">
+            <h2 id="values-title" class="section-title" data-i18n="values.title">Small, quiet, and free</h2>
+          </header>
+          <ul class="value-grid">
+            <li class="value t-scroll-reveal" data-reveal-delay="0">
+              <span class="value-figure">MIT</span>
+              <h3 data-i18n="values.freeTitle">Free and open source</h3>
+              <p data-i18n="values.freeBody">
+                Every feature is free. The source code is on GitHub under the MIT License.
+              </p>
+            </li>
+            <li class="value t-scroll-reveal" data-reveal-delay="1">
+              <span class="value-figure">1.5&nbsp;MB</span>
+              <h3 data-i18n="values.lightTitle">Light enough to forget</h3>
+              <p data-i18n="values.lightBody">
+                Written in Rust with Tauri. It waits in the tray and uses little memory until you press a shortcut.
+              </p>
+            </li>
+            <li class="value t-scroll-reveal" data-reveal-delay="2">
+              <span class="value-figure" data-i18n="values.localFigure">Local</span>
+              <h3 data-i18n="values.localTitle">No account, no upload</h3>
+              <p data-i18n="values.localBody">
+                No sign-up and no telemetry. Drawings and screenshots stay on your computer.
+              </p>
+            </li>
+            <li class="value t-scroll-reveal" data-reveal-delay="3">
+              <span class="value-figure">Win · Mac</span>
+              <h3 data-i18n="values.platformTitle">Windows and macOS</h3>
+              <p data-i18n="values.platformBody">
+                Windows x64, and macOS on Apple silicon or Intel. English and Chinese interface.
+              </p>
+            </li>
+          </ul>
+        </div>
+      </section>
 
-            <div class="bottom-panel" id="faq" aria-labelledby="faq-label">
-              <h3 class="bottom-panel-label" id="faq-label" data-i18n="bottom.faqLabel">Common questions</h3>
-              <div class="info-list">
-                <article class="info-card info-card-dark t-scroll-reveal" data-reveal-delay="0">
-                  <h4 class="info-card-title" data-i18n="bottom.faq1Title">What is MarkerOn for?</h4>
-                  <p class="info-card-desc" data-i18n="bottom.faq1Desc">
-                    Live screen annotation for demos, teaching, and meetings — keyboard-first tools and click-through mode built in.
-                  </p>
-                </article>
-                <article class="info-card info-card-blue t-scroll-reveal" data-reveal-delay="1">
-                  <h4 class="info-card-title" data-i18n="bottom.faq2Title">How does click-through mode work?</h4>
-                  <p class="info-card-desc" data-i18n-html="bottom.faq2Desc">
-                    Toggle from the toolbar or with
-                    <span class="kbd-combo"><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>X</kbd></span>.
-                    Marks stay visible while you click, scroll, and type in apps below.
-                  </p>
-                </article>
-                <article class="info-card info-card-green t-scroll-reveal" data-reveal-delay="2">
-                  <h4 class="info-card-title" data-i18n="bottom.faq3Title">Account or cloud upload?</h4>
-                  <p class="info-card-desc" data-i18n="bottom.faq3Desc">No. Local-first, open source, and account-free.</p>
-                </article>
-                <a class="info-card info-card-blue t-scroll-reveal" data-reveal-delay="3" href="help.html">
-                  <span class="info-card-title" data-i18n="bottom.helpLink">Full shortcuts &amp; help</span>
-                  <span class="info-card-desc" data-i18n="bottom.helpLinkDesc">Tools, modifiers, whiteboard, and click-through tips.</span>
-                  <span class="info-card-mark" aria-hidden="true">→</span>
-                </a>
-              </div>
+      <section class="section download" id="download" aria-labelledby="download-title">
+        <div class="content-wrap">
+          <header class="section-head t-scroll-reveal">
+            <h2 id="download-title" class="section-title" data-i18n="download.title">Download MarkerOn</h2>
+            <p class="section-lead" data-i18n="download.lead">
+              Updates keep your shortcuts, colors, widths, and toolbar position.
+            </p>
+          </header>
+          <div class="download-grid">
+            <a
+              class="dl-card dl-card--main t-scroll-reveal"
+              data-reveal-delay="0"
+              href="https://github.com/ifer47/markeron/releases/latest"
+            >
+              <span class="dl-tag" data-i18n="download.recommended">Recommended</span>
+              <span class="dl-title" data-i18n="download.githubTitle">GitHub Releases</span>
+              <span class="dl-desc" data-i18n="download.githubDesc"
+                >Windows installer, Windows portable zip, and macOS builds for Apple silicon and Intel.</span
+              >
+              <span class="dl-cta"
+                ><svg class="icon" aria-hidden="true"><use href="#i-download" /></svg
+                ><span data-i18n="download.githubCta">Download latest</span></span
+              >
+            </a>
+            <a
+              class="dl-card t-scroll-reveal"
+              data-reveal-delay="1"
+              href="https://apps.microsoft.com/detail/9n6623x973jv"
+            >
+              <span class="dl-title" data-i18n="download.storeTitle">Microsoft Store</span>
+              <span class="dl-desc" data-i18n="download.storeDesc"
+                >Install on Windows and get updates through the Store.</span
+              >
+              <span class="dl-cta" data-i18n="download.storeCta">Open in Store →</span>
+            </a>
+            <a
+              class="dl-card t-scroll-reveal"
+              data-reveal-delay="2"
+              href="https://github.com/ifer47/markeron/releases/latest"
+            >
+              <span class="dl-title" data-i18n="download.portableTitle">Windows portable</span>
+              <span class="dl-desc" data-i18n="download.portableDesc"
+                >Extract and run. Settings stay in a data folder next to the exe.</span
+              >
+              <span class="dl-cta" data-i18n="download.portableCta">Get the zip →</span>
+            </a>
+            <div class="dl-card dl-card--cli t-scroll-reveal" data-reveal-delay="3">
+              <span class="dl-title">WinGet</span>
+              <code class="dl-code" data-copy-source>winget install --id 9N6623X973JV --source msstore</code>
+              <button type="button" class="copy-btn" data-copy-button>
+                <svg class="icon" aria-hidden="true"><use href="#i-copy" /></svg>
+                <span data-copy-label data-i18n="download.copy">Copy</span>
+              </button>
             </div>
+          </div>
+          <p class="download-note t-scroll-reveal" data-i18n="download.note">
+            Official downloads are GitHub Releases and the Microsoft Store only. Third-party mirrors may be outdated or
+            repackaged.
+          </p>
+        </div>
+      </section>
+
+      <section class="section faq" id="faq" aria-labelledby="faq-title">
+        <div class="content-wrap">
+          <header class="section-head t-scroll-reveal">
+            <h2 id="faq-title" class="section-title" data-i18n="faq.title">Questions</h2>
+            <p class="section-lead" data-i18n-html="faq.lead">Can’t find it here? Read the <a href="help.html">help page</a> or <a href="https://github.com/ifer47/markeron/issues">open an issue</a>.</p>
+          </header>
+          <div class="faq-list">
+            <details class="faq-item t-scroll-reveal" open>
+              <summary data-i18n="faq.q1">What is MarkerOn for?</summary>
+              <p data-i18n="faq.a1">
+                Live screen annotation for teaching, demos, meetings, and recordings. Draw over any app, then capture,
+                pin, or zoom what you are explaining.
+              </p>
+            </details>
+            <details class="faq-item t-scroll-reveal">
+              <summary data-i18n="faq.q2">How does click-through mode work?</summary>
+              <p data-i18n-html="faq.a2">
+                Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd>, or <kbd>X</kbd> while drawing. Your marks stay
+                visible while clicks, scrolling, and typing reach the app underneath. Press it again to go back to
+                drawing.
+              </p>
+            </details>
+            <details class="faq-item t-scroll-reveal">
+              <summary data-i18n="faq.q3">How do screenshots and pins work?</summary>
+              <p data-i18n-html="faq.a3">
+                <kbd>Alt</kbd>+<kbd>S</kbd> freezes the screen. Drag a region, then copy it or pin it.
+                <kbd>Alt</kbd>+<kbd>D</kbd> pins the image on the clipboard. On a pin, scroll to zoom,
+                <kbd>Ctrl</kbd>+scroll to change opacity, <kbd>L</kbd> to lock it, and <kbd>Esc</kbd> or double-click to
+                close.
+              </p>
+            </details>
+            <details class="faq-item t-scroll-reveal">
+              <summary data-i18n="faq.q4">How do I zoom the screen?</summary>
+              <p data-i18n-html="faq.a4">
+                <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> freezes and magnifies the screen up to 8×. Move to pan and
+                scroll to zoom. Click to draw on the zoomed view; <kbd>Esc</kbd> goes back to panning, and
+                <kbd>Esc</kbd> again leaves zoom with your earlier annotations intact.
+              </p>
+            </details>
+            <details class="faq-item t-scroll-reveal">
+              <summary data-i18n="faq.q5">What are the shortcuts on macOS?</summary>
+              <p data-i18n-html="faq.a5">
+                Use <kbd>⌘</kbd> wherever this page says <kbd>Ctrl</kbd>, and <kbd>⌥</kbd> for <kbd>Alt</kbd>. Every
+                shortcut can be changed in Settings.
+              </p>
+            </details>
+            <details class="faq-item t-scroll-reveal">
+              <summary data-i18n="faq.q6">Does it need an account or an internet connection?</summary>
+              <p data-i18n="faq.a6">
+                No. There is no sign-up and no telemetry, and your drawings and screenshots never leave your computer.
+              </p>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <section class="final-cta" aria-labelledby="final-title">
+        <div class="content-wrap final-cta__inner t-scroll-reveal">
+          <h2 id="final-title" class="final-title" data-i18n-html="final.title">
+            Install it before your <span class="ink-under ink-under--light">next talk</span>.
+          </h2>
+          <div class="hero-actions">
+            <a class="button button-light button-lg" href="https://github.com/ifer47/markeron/releases/latest">
+              <svg class="icon" aria-hidden="true"><use href="#i-download" /></svg>
+              <span data-i18n="hero.download">Free download</span>
+            </a>
+            <a class="button button-outline-light button-lg" href="help.html" data-i18n="final.help">Read the help</a>
           </div>
         </div>
       </section>
@@ -430,15 +1144,23 @@
 
     <footer class="site-footer">
       <div class="content-wrap footer-inner">
-        <span data-i18n-html="footer.license"><a href="https://github.com/ifer47/markeron" translate="no">MarkerOn</a> is open source under the MIT License.</span>
+        <span data-i18n-html="footer.license"
+          ><a href="https://github.com/ifer47/markeron" translate="no">MarkerOn</a> is open source under the MIT
+          License.</span
+        >
         <div class="footer-links">
-          <button type="button" class="footer-sponsor" data-sponsor-open data-i18n="footer.sponsor">Support development</button>
+          <a href="help.html" data-i18n="nav.help">Help</a>
+          <button type="button" class="footer-sponsor" data-sponsor-open data-i18n="footer.sponsor">
+            Support development
+          </button>
           <a href="https://github.com/ifer47/markeron/issues" data-i18n="footer.feedback">Feedback and issues</a>
+          <a href="classic/" data-i18n="footer.classic">Classic website</a>
         </div>
       </div>
     </footer>
     <script src="i18n.js"></script>
     <script src="sponsor.js"></script>
     <script src="motion.js"></script>
+    <script src="landing.js"></script>
   </body>
 </html>

@@ -1,46 +1,48 @@
-(function () {
-  const STORAGE_KEY = 'markeron-lang';
-  const SUPPORTED = ['en', 'zh-CN'];
+;(function () {
+  const STORAGE_KEY = 'markeron-lang'
+  const SUPPORTED = ['en', 'zh-CN']
 
   function kbdCombo(keys) {
     const keysHtml = keys
       .map((key, index) => {
-        const plus = index > 0 ? '<span class="kbd-plus" aria-hidden="true">+</span>' : '';
-        return `${plus}<kbd>${key}</kbd>`;
+        const plus = index > 0 ? '<span class="kbd-plus" aria-hidden="true">+</span>' : ''
+        return `${plus}<kbd>${key}</kbd>`
       })
-      .join('');
-    return `<span class="kbd-combo">${keysHtml}</span>`;
+      .join('')
+    return `<span class="kbd-combo">${keysHtml}</span>`
   }
 
-  const enterCombo = kbdCombo(['Ctrl', 'Shift', 'D']);
-  const enterComboMac = kbdCombo(['⌘', '⇧', 'D']);
-  const clearCombo = kbdCombo(['Ctrl', 'Shift', 'C']);
-  const clearComboMac = kbdCombo(['⌘', '⇧', 'C']);
-  const clickThroughCombo = kbdCombo(['Ctrl', 'Shift', 'X']);
-  const clickThroughComboMac = kbdCombo(['⌘', '⇧', 'X']);
-  const undoCombo = kbdCombo(['Ctrl', 'Z']);
-  const undoComboMac = kbdCombo(['⌘', 'Z']);
-  const redoCombo = kbdCombo(['Ctrl', 'Shift', 'Z']);
-  const redoComboMac = kbdCombo(['⌘', '⇧', 'Z']);
-  const copyCombo = kbdCombo(['Ctrl', 'C']);
-  const copyComboMac = kbdCombo(['⌘', 'C']);
-  const confirmCombo = kbdCombo(['Ctrl', 'Enter']);
-  const confirmComboMac = kbdCombo(['⌘', 'Return']);
-  const screenshotCombo = kbdCombo(['Alt', 'S']);
-  const screenshotComboMac = kbdCombo(['⌥', 'S']);
-  const pinCombo = kbdCombo(['Alt', 'D']);
-  const pinComboMac = kbdCombo(['⌥', 'D']);
+  const enterCombo = kbdCombo(['Ctrl', 'Shift', 'D'])
+  const enterComboMac = kbdCombo(['⌘', '⇧', 'D'])
+  const clearCombo = kbdCombo(['Ctrl', 'Shift', 'C'])
+  const clearComboMac = kbdCombo(['⌘', '⇧', 'C'])
+  const clickThroughCombo = kbdCombo(['Ctrl', 'Shift', 'X'])
+  const clickThroughComboMac = kbdCombo(['⌘', '⇧', 'X'])
+  const undoCombo = kbdCombo(['Ctrl', 'Z'])
+  const undoComboMac = kbdCombo(['⌘', 'Z'])
+  const redoCombo = kbdCombo(['Ctrl', 'Shift', 'Z'])
+  const redoComboMac = kbdCombo(['⌘', '⇧', 'Z'])
+  const copyCombo = kbdCombo(['Ctrl', 'C'])
+  const copyComboMac = kbdCombo(['⌘', 'C'])
+  const confirmCombo = kbdCombo(['Ctrl', 'Enter'])
+  const confirmComboMac = kbdCombo(['⌘', 'Return'])
+  const screenshotCombo = kbdCombo(['Alt', 'S'])
+  const screenshotComboMac = kbdCombo(['⌥', 'S'])
+  const pinCombo = kbdCombo(['Alt', 'D'])
+  const pinComboMac = kbdCombo(['⌥', 'D'])
+  const zoomCombo = kbdCombo(['Alt', 'Shift', 'Z'])
+  const zoomComboMac = kbdCombo(['⌥', '⇧', 'Z'])
 
   const messages = {
     en: {
       'meta.title': 'MarkerOn - Lightweight Screen Annotation Tool',
       'meta.description':
-        'MarkerOn is a lightweight open-source screen annotation tool with click-through mode, whiteboard mode, and keyboard-first drawing for Windows and macOS.',
+        'MarkerOn is a free, open-source screen annotation tool for Windows and macOS: draw over any app, click through, capture and pin screenshots, zoom the screen, and switch to a whiteboard.',
       'meta.keywords':
-        'screen annotation tool, desktop drawing overlay, click-through annotation, desktop whiteboard, Tauri app, screen drawing',
+        'screen annotation tool, draw on screen, click-through annotation, screenshot and pin, screen zoom, desktop whiteboard, ZoomIt alternative',
       'meta.ogTitle': 'MarkerOn - Lightweight Screen Annotation Tool',
       'meta.ogDescription':
-        'Draw, highlight, and annotate anywhere on your desktop. Click-through mode keeps annotations visible while you interact with apps below.',
+        'Draw over any app, click through to the app below, capture and pin screenshots, and zoom the screen up to 8x.',
       'helpPage.meta.title': 'MarkerOn Help & Shortcuts',
       'helpPage.meta.description':
         'MarkerOn keyboard shortcuts and help: global hotkeys, drawing tools, click-through mode, whiteboard, and modifier tips for Windows and macOS.',
@@ -49,7 +51,7 @@
       'helpPage.meta.ogTitle': 'MarkerOn Help & Shortcuts',
       'helpPage.meta.ogDescription':
         'Learn MarkerOn shortcuts: enter annotation, switch tools, toggle click-through, whiteboard, colors, and drag tips.',
-      'skip': 'Skip to content',
+      skip: 'Skip to content',
       'nav.aria': 'Primary navigation',
       'nav.brandAria': 'MarkerOn home',
       'nav.linksAria': 'Product links',
@@ -98,7 +100,7 @@
       'helpPage.quick.step1Body':
         'MarkerOn runs in the system tray. Launching again while it is already running toggles annotation — same as clicking the tray icon.',
       'helpPage.quick.step2Title': 'Enter annotation',
-      'helpPage.quick.step2Body': `Press ${enterCombo} (macOS: ${enterComboMac}) to draw over any app.`,
+      'helpPage.quick.step2Body': `Press ${enterCombo} to draw over any app. On macOS, press ${enterComboMac}.`,
       'helpPage.quick.step3Title': 'Stay visible, keep working',
       'helpPage.quick.step3Body': `Press ${clickThroughCombo} for click-through so marks stay while you click below. <kbd>Esc</kbd> returns to drawing. <kbd>Space</kbd> opens the toolbar.`,
       'helpPage.global.eyebrow': '02',
@@ -122,7 +124,59 @@
       'helpPage.global.pinMac': pinComboMac,
       'helpPage.global.note':
         'While drawing, press <kbd>X</kbd> to toggle click-through, or <kbd>Esc</kbd> to exit annotation.',
-      'helpPage.tools.eyebrow': '03',
+      'helpPage.toc.capture': 'Screenshot & zoom',
+      'helpPage.global.zoom': 'Screen zoom (press again to exit)',
+      'helpPage.global.zoomWin': zoomCombo,
+      'helpPage.global.zoomMac': zoomComboMac,
+      'helpPage.capture.eyebrow': '03',
+      'helpPage.capture.title': 'Screenshot, pin & zoom',
+      'helpPage.capture.lead':
+        'These work from anywhere, even when annotation is off. On macOS use <kbd>⌘</kbd> for <kbd>Ctrl</kbd> and <kbd>⌥</kbd> for <kbd>Alt</kbd>.',
+      'helpPage.capture.shotTitle': 'Screenshot',
+      'helpPage.capture.shotStart': 'Freeze the screen and select a region',
+      'helpPage.capture.shotStartKeys': screenshotCombo,
+      'helpPage.capture.shotActions': 'Copy or pin the region',
+      'helpPage.capture.shotActionsKeys': 'Toolbar under the selection',
+      'helpPage.capture.shotCancel': 'Cancel',
+      'helpPage.capture.shotCancelKeys': '<kbd>Esc</kbd> or the shortcut again',
+      'helpPage.capture.pinClipboard': 'Pin the image on the clipboard',
+      'helpPage.capture.pinClipboardKeys': pinCombo,
+      'helpPage.capture.pinTitle': 'Pinned image',
+      'helpPage.capture.pinZoom': 'Zoom around the pointer',
+      'helpPage.capture.pinZoomKeys': 'Scroll',
+      'helpPage.capture.pinOpacity': 'Opacity (10%–100%)',
+      'helpPage.capture.pinOpacityKeys': '<kbd>Ctrl</kbd> + scroll',
+      'helpPage.capture.pinLock': 'Lock / unlock position',
+      'helpPage.capture.pinReset': 'Reset zoom and opacity',
+      'helpPage.capture.pinResetKeys': kbdCombo(['Ctrl', '0']),
+      'helpPage.capture.pinCopy': 'Copy / save image',
+      'helpPage.capture.pinCopyKeys': `${copyCombo}<span class="help-key-sep" aria-hidden="true">/</span>${kbdCombo(['Ctrl', 'S'])}`,
+      'helpPage.capture.pinClose': 'Close',
+      'helpPage.capture.pinCloseKeys': '<kbd>Esc</kbd> / double-click',
+      'helpPage.capture.zoomTitle': 'Screen zoom',
+      'helpPage.capture.zoomToggle': 'Enter / exit zoom',
+      'helpPage.capture.zoomToggleKeys': zoomCombo,
+      'helpPage.capture.zoomLevel': 'Zoom in / out (1×–8×)',
+      'helpPage.capture.zoomLevelKeys': 'Scroll, <kbd>↑</kbd> / <kbd>↓</kbd>',
+      'helpPage.capture.zoomPan': 'Pan',
+      'helpPage.capture.zoomPanKeys': 'Move the pointer',
+      'helpPage.capture.zoomDraw': 'Freeze the view and draw on it',
+      'helpPage.capture.zoomDrawKeys':
+        'Left-click, or <kbd>1</kbd>–<kbd>8</kbd> <kbd>V</kbd> <kbd>T</kbd> <kbd>N</kbd>',
+      'helpPage.capture.zoomResume': 'Back to panning',
+      'helpPage.capture.zoomResumeKeys': '<kbd>Esc</kbd> or scroll',
+      'helpPage.capture.zoomCopy': 'Copy the zoomed view',
+      'helpPage.capture.zoomCopyKeys': copyCombo,
+      'helpPage.capture.zoomShot': 'Screenshot the zoomed view',
+      'helpPage.capture.zoomShotKeys': screenshotCombo,
+      'helpPage.capture.inkTitle': 'Drawing while zoomed',
+      'helpPage.capture.inkNew': 'New drawings',
+      'helpPage.capture.inkNewValue': 'Merge into the frozen view and move with it',
+      'helpPage.capture.inkEdit': 'Edit them later',
+      'helpPage.capture.inkEditValue': 'Not possible',
+      'helpPage.capture.inkExit': 'After leaving zoom',
+      'helpPage.capture.inkExitValue': 'Earlier marks return; zoomed ones are dropped',
+      'helpPage.tools.eyebrow': '04',
       'helpPage.tools.title': 'In-session tools',
       'helpPage.tools.lead':
         'Number keys and letter shortcuts switch tools. Press <kbd>V</kbd> for Select to marquee-select and batch move or delete.',
@@ -130,19 +184,16 @@
       'helpPage.tools.selectDesc':
         'Marquee or click to select; drag to move as a group; double-press <kbd>V</kbd> to select all, double-press again to clear; <kbd>Delete</kbd> / <kbd>Backspace</kbd> removes; <kbd>Esc</kbd> clears selection',
       'helpPage.tools.pen': 'Pen',
-      'helpPage.tools.penDesc':
-        'Freehand drawing with smooth curves; <kbd>D</kbd> cycles solid / dashed / dotted',
+      'helpPage.tools.penDesc': 'Freehand drawing with smooth curves; <kbd>D</kbd> cycles solid / dashed / dotted',
       'helpPage.tools.highlighter': 'Highlighter',
       'helpPage.tools.highlighterDesc': 'Semi-transparent highlight',
       'helpPage.tools.arrow': 'Arrow',
       'helpPage.tools.arrowDesc':
         'Arrow pointer line; select it and drag the midpoint to bend; <kbd>D</kbd> cycles dash style. Turn on Reverse arrow direction in Settings → General to put the head where you press',
       'helpPage.tools.rect': 'Rectangle',
-      'helpPage.tools.rectDesc':
-        'Rectangle; <kbd>D</kbd> cycles dash style; <kbd>F</kbd> toggles solid fill',
+      'helpPage.tools.rectDesc': 'Rectangle; <kbd>D</kbd> cycles dash style; <kbd>F</kbd> toggles solid fill',
       'helpPage.tools.ellipse': 'Ellipse',
-      'helpPage.tools.ellipseDesc':
-        'Ellipse; <kbd>D</kbd> cycles dash style; <kbd>F</kbd> toggles solid fill',
+      'helpPage.tools.ellipseDesc': 'Ellipse; <kbd>D</kbd> cycles dash style; <kbd>F</kbd> toggles solid fill',
       'helpPage.tools.line': 'Line',
       'helpPage.tools.lineDesc':
         'Straight line segment; select it and drag the midpoint to bend; <kbd>D</kbd> cycles dash style',
@@ -179,7 +230,7 @@
         'Cycle solid → dashed → dotted for pen, line, arrow, rectangle, and ellipse; with a selection, edits the selected shapes. Shift+D reverses.',
       'helpPage.session.fillHint':
         'Toggle a solid fill on rectangles and ellipses, e.g. to cover content on screen; with a selection, edits the selected shapes.',
-      'helpPage.draw.eyebrow': '04',
+      'helpPage.draw.eyebrow': '05',
       'helpPage.draw.title': 'Drawing modifiers, colors & whiteboard',
       'helpPage.draw.lead':
         'Hold modifiers while dragging to snap shapes. Cycle colors and stroke styles without leaving the canvas.',
@@ -215,7 +266,7 @@
       'helpPage.settings.boardTitle': 'Whiteboard & content',
       'helpPage.settings.boardBody':
         'Default entry chooses screen overlay or whiteboard. Keep ink after exit means the toggle-annotation shortcut leaves your drawings on screen as a click-through layer over the desktop, and one Esc does the same while a second Esc tucks the layer away. Keep on W toggle preserves drawings when switching modes without exiting; turn off to start with a blank whiteboard each time you press W. Configure these in Settings → General.',
-      'helpPage.tips.eyebrow': '05',
+      'helpPage.tips.eyebrow': '06',
       'helpPage.tips.title': 'Click-through & drag tips',
       'helpPage.tips.lead': 'Keep marks on screen while you present — then move or edit when needed.',
       'helpPage.tips.throughTitle': 'Click-through mode',
@@ -234,107 +285,186 @@
       'helpPage.cta.copy': 'Ready to annotate? Download MarkerOn and start with the tray shortcut.',
       'helpPage.cta.download': 'Download Latest',
       'helpPage.cta.home': 'Back to home',
-      'bottom.helpLink': 'Full shortcuts & help',
-      'bottom.helpLinkDesc': 'Tools, modifiers, whiteboard, and click-through tips.',
-      'hero.eyebrow': 'Open source / Tauri v2 / ~1.5\u00a0MB',
-      'hero.copy':
-        'A keyboard-first screen annotation tool for demos, teaching, meetings, and recordings. Draw over any app, then switch to click-through mode while your marks stay visible.',
-      'hero.downloadAria': 'Download actions',
-      'hero.downloadLatest': 'Download Latest',
-      'hero.msStore': 'Microsoft Store',
-      'hero.chipsAria': 'Core capabilities',
-      'hero.chip.tools': 'Keyboard-first drawing tools',
-      'hero.chip.clickThrough': 'Click-through mode',
-      'hero.chip.whiteboard': 'Whiteboard mode',
-      'hero.chip.platforms': 'Win / macOS',
-      'hero.quickStartAria': 'Quick start',
-      'hero.quickStartTitle': 'Quick Start',
-      'hero.quickStep1Keys': enterCombo,
-      'hero.quickStep1Desc': 'Enter annotation',
-      'hero.quickStep2Keys': clickThroughCombo,
-      'hero.quickStep2Desc': 'Click through',
-      'hero.quickStep3Keys': '<kbd>Esc</kbd>',
-      'hero.quickStep3Desc': 'Exit',
-      'hero.quickStep4Keys': '<kbd>Space</kbd>',
-      'hero.quickStep4Desc': 'Toolbar',
-      'proof.aria': 'Why MarkerOn',
-      'proof.instantTitle': 'Instant',
-      'proof.instantBody': `Press ${enterCombo} and start drawing over any app.`,
-      'proof.unintrusiveTitle': 'Unintrusive',
-      'proof.unintrusiveBody': 'Runs in the tray — no account, telemetry, or cloud dependency.',
-      'proof.preciseTitle': 'Precise',
-      'proof.preciseBody': 'Shortcuts, angle snapping, custom widths, undo/redo — no menus required.',
-      'features.eyebrow': 'Built for live explanation',
-      'features.title': 'Keep the screen moving while your marks stay put.',
-      'features.clickThroughTitle': 'Click-through mode',
-      'features.clickThroughBody': `Toggle from the toolbar or with ${clickThroughCombo}. Annotations stay visible while clicks, scrolls, and typing reach the app underneath.`,
-      'features.keyboardTitle': 'Keyboard-first tools',
-      'features.keyboardBody':
-        'Number keys and <kbd>V</kbd> (Select) switch tools. <kbd>Ctrl</kbd>+scroll adjusts width. <kbd>Q</kbd>/<kbd>E</kbd> cycle colors. <kbd>D</kbd> cycles solid / dashed / dotted. Copy and clear without opening menus.',
-      'features.whiteboardTitle': 'Whiteboard when needed',
-      'features.whiteboardBody':
-        'Press <kbd>W</kbd> for a clean board, keep content between sessions, and copy as an image for docs or chats.',
-      'showcase.surfaceEyebrow': 'Product surface',
-      'showcase.toolsTitle': 'Annotation tools',
-      'showcase.toolsAlt': 'MarkerOn annotation tools',
-      'showcase.toolsCaption': 'Select, pen, highlighter, laser, arrow, shapes, eraser, text, stamp, and colors.',
-      'showcase.settingsTitle': 'Settings panel',
-      'showcase.settingsAlt': 'MarkerOn settings panel',
-      'showcase.settingsCaption': 'Toolbar, whiteboard, drag modes, shortcuts, and startup.',
-      'showcase.demoEyebrow': 'Live demo',
-      'showcase.demoTitle': 'Click-through mode',
-      'showcase.demoAlt':
-        'Click-through demo: draw on screen, press Ctrl+Shift+X, then select text in the app below while annotations remain visible',
-      'showcase.demoCaption': `Draw, press ${clickThroughCombo}, then keep working underneath.`,
-      'shortcuts.aria': 'Essential shortcuts',
-      'shortcuts.enter': 'Enter',
-      'shortcuts.toolbar': 'Toolbar',
-      'shortcuts.through': 'Through',
-      'shortcuts.throughKeys': clickThroughCombo,
-      'shortcuts.board': 'Board',
-      'bottom.eyebrow': 'Get started',
-      'bottom.title': 'Download MarkerOn or read the FAQ.',
-      'bottom.lead': 'Official installers and quick answers when comparing screen annotation tools.',
-      'bottom.downloadLabel': 'Official downloads',
-      'bottom.faqLabel': 'Common questions',
-      'bottom.githubTitle': 'GitHub Releases',
-      'bottom.githubDesc': 'Windows / macOS installers and Windows portable zip',
-      'bottom.storeTitle': 'Microsoft Store',
-      'bottom.storeDesc': 'Windows install and updates',
-      'bottom.portableTitle': 'Windows portable',
-      'bottom.portableDesc': 'Extract and run — config stays in data\\ next to the exe',
-      'bottom.sourceTitle': 'Source Code',
-      'bottom.sourceDesc': 'MIT licensed on GitHub',
-      'bottom.faq1Title': 'What is MarkerOn for?',
-      'bottom.faq1Desc':
-        'Live screen annotation for demos, teaching, and meetings — keyboard-first tools and click-through mode built in.',
-      'bottom.faq2Title': 'How does click-through mode work?',
-      'bottom.faq2Desc': `Toggle from the toolbar or with ${clickThroughCombo}. Marks stay visible while you click, scroll, and type in apps below.`,
-      'bottom.faq3Title': 'Account or cloud upload?',
-      'bottom.faq3Desc': 'No. Local-first, open source, and account-free.',
+      'nav.capture': 'Screenshot & zoom',
+      'tool.pen': 'Pen',
+      'tool.highlighter': 'Highlighter',
+      'tool.arrow': 'Arrow',
+      'tool.rect': 'Rectangle',
+      'tool.ellipse': 'Ellipse',
+      'tool.laser': 'Laser',
+      'tool.text': 'Text',
+      'tool.stamp': 'Stamp',
+      'color.red': 'Red',
+      'color.orange': 'Orange',
+      'color.yellow': 'Yellow',
+      'color.green': 'Green',
+      'color.blue': 'Blue',
+      'hero.pill': 'Free & open source · ~1.5\u00a0MB · Windows & macOS',
+      'hero.title': '<span class="ink-hl">Draw</span> right on your <span class="ink-circle">screen</span>.',
+      'hero.lead': 'Press a shortcut to annotate over any app, capture and pin, or zoom in on the details.',
+      'hero.download': 'Free download',
+      'hero.store': 'Microsoft Store',
+      'hero.keys': `Press ${enterCombo} to start drawing (<kbd>⌘</kbd> on macOS)`,
+      'hero.try': 'Go ahead, draw on this page',
+      'hero.toolbar.aria': 'Try the drawing tools on this page',
+      'hero.toolbar.undo': 'Undo (Ctrl+Z)',
+      'hero.toolbar.clear': 'Clear drawings',
+      'hero.stage.file': 'Q3 review.pptx',
+      'hero.stage.aria': 'A slide with three metrics. The conversion rate is circled in red and marked with an arrow.',
+      'hero.stage.title': 'Q3 growth review',
+      'hero.stage.sub': 'July – September · Product team',
+      'hero.stage.users': 'Total users',
+      'hero.stage.active': 'Daily active',
+      'hero.stage.conversion': 'Conversion',
+      'hero.stage.note': 'key metric',
+      'features.title': 'More than a <span class="ink-under">pen</span>',
+      'features.lead': 'Annotate, click through, capture, pin, zoom, and whiteboard, all one shortcut away.',
+      'annotate.title': '11 annotation tools',
+      'annotate.body':
+        'Pen, highlighter, arrow, rectangle, ellipse, line, eraser, laser, text, and numbered stamps, plus a select tool to move or delete marks in bulk. Every tool has a single-key shortcut.',
+      'annotate.tabsAria': 'Preview a tool',
+      'annotate.demoAria': 'A sign-up funnel chart with the selected tool drawn over it',
+      'annotate.demo.title': 'Sign-up funnel',
+      'annotate.demo.sub': 'Last 30 days',
+      'annotate.demo.visit': 'Visit',
+      'annotate.demo.signup': 'Sign up',
+      'annotate.demo.verify': 'Verify',
+      'annotate.demo.pay': 'Pay',
+      'annotate.demo.textNote': '-62% here?',
+      'capture.title': 'Screenshot & pin',
+      'capture.body':
+        'Freeze the screen, drag a region, then copy it or pin it above every window. Images on the clipboard pin just as easily, so a reference stays in view while you work.',
+      'capture.tipZoom': '<b>Scroll</b> zoom around the pointer',
+      'capture.tipOpacity': '<b><kbd>Ctrl</kbd> + scroll</b> opacity 10–100%',
+      'capture.tipLock': '<b><kbd>L</kbd></b> lock position',
+      'capture.tipClose': '<b><kbd>Esc</kbd> / double-click</b> close',
+      'capture.copy': 'Copy',
+      'capture.pin': 'Pin',
+      'capture.cancel': 'Cancel',
+      'capture.pinAria':
+        'A pinned screenshot of a chart. Drag to move, scroll to zoom, Ctrl + scroll to change opacity.',
+      'capture.opacity': 'Pin opacity',
+      'capture.hint': 'Drag the pin, scroll over it to zoom',
+      'zoom.title': 'Screen zoom up to 8×',
+      'zoom.body':
+        'Freeze the screen and magnify it, like ZoomIt. Move to pan, scroll to zoom, and click to draw on the zoomed view. Small print and dense code become readable for everyone watching.',
+      'zoom.demoAria': 'Zoom preview. Use the arrow keys to change the zoom level.',
+      'zoom.in': 'Zoom in',
+      'zoom.out': 'Zoom out',
+      'zoom.hint': 'Move over the code to pan',
+      'through.title': 'Click-through mode',
+      'through.body':
+        'Your marks stay on screen while the mouse and keyboard go back to the app below. Click links, scroll, and select text without wiping anything.',
+      'through.demo.line1': 'Release checklist',
+      'through.demo.line2': 'Ship the build on Friday',
+      'through.demo.line3': 'Update the docs',
+      'through.toggle': 'Click-through',
+      'through.on': 'On: clicks reach the app below',
+      'through.off': 'Off: clicks keep drawing',
+      'board.title': 'Whiteboard',
+      'board.body':
+        'Switch to a clean white or black board, sketch the idea, then copy it as an image for chat or docs.',
+      'board.toggle': 'Switch board color',
+      'stroke.title': 'Strokes that look right',
+      'stroke.body':
+        'Cycle solid, dashed, and dotted. Hold still for half a second and a wobbly line snaps straight. Brush strokes thin out when you write fast.',
+      'keys.title': 'Every action has a key',
+      'keys.eyebrow': 'Cheat sheet',
+      'keys.draw': 'Annotate',
+      'keys.through': 'Click-through',
+      'keys.shot': 'Screenshot',
+      'keys.pin': 'Pin clipboard',
+      'keys.zoom': 'Zoom',
+      'keys.toolbar': 'Toolbar',
+      'keys.more': 'All shortcuts →',
+      'scenes.title': 'Wherever you explain things',
+      'scenes.lead': 'The same few shortcuts cover a lecture, a product demo, a call, and a tutorial.',
+      'scenes.tabsAria': 'Use cases',
+      'scenes.teach.tab': 'Teaching',
+      'scenes.teach.title': 'Mark up the slide, then work it out on the board',
+      'scenes.teach.body':
+        'Circle the key line on your slides, press <kbd>W</kbd> to derive a formula on a clean board, and copy the board to send to the class.',
+      'scenes.demo.tab': 'Product demos',
+      'scenes.demo.title': 'Point at it, then keep clicking',
+      'scenes.demo.body':
+        'Draw an arrow to the button you are about to press, switch on click-through, and keep driving the product while the arrow stays.',
+      'scenes.meet.tab': 'Meetings',
+      'scenes.meet.title': 'Show where, without leaving a mess',
+      'scenes.meet.body':
+        'While sharing your screen, the laser pointer shows where to look and fades on its own. Capture the part you are discussing and pin it beside the call.',
+      'scenes.record.tab': 'Recordings',
+      'scenes.record.title': 'Zoom in, number the steps, hide the secrets',
+      'scenes.record.body':
+        'Zoom into small settings, number each step with stamps, and press <kbd>F</kbd> for a solid rectangle that covers a token or an email address.',
+      'scenes.record.fill': 'Solid fill',
+      'values.title': 'Small, quiet, and free',
+      'values.freeTitle': 'Free and open source',
+      'values.freeBody': 'Every feature is free. The source code is on GitHub under the MIT License.',
+      'values.lightTitle': 'Light enough to forget',
+      'values.lightBody':
+        'Written in Rust with Tauri. It waits in the tray and uses little memory until you press a shortcut.',
+      'values.localFigure': 'Local',
+      'values.localTitle': 'No account, no upload',
+      'values.localBody': 'No sign-up and no telemetry. Drawings and screenshots stay on your computer.',
+      'values.platformTitle': 'Windows and macOS',
+      'values.platformBody': 'Windows x64, and macOS on Apple silicon or Intel. English and Chinese interface.',
+      'download.title': 'Download MarkerOn',
+      'download.lead': 'Updates keep your shortcuts, colors, widths, and toolbar position.',
+      'download.recommended': 'Recommended',
+      'download.githubTitle': 'GitHub Releases',
+      'download.githubDesc': 'Windows installer, Windows portable zip, and macOS builds for Apple silicon and Intel.',
+      'download.githubCta': 'Download latest',
+      'download.storeTitle': 'Microsoft Store',
+      'download.storeDesc': 'Install on Windows and get updates through the Store.',
+      'download.storeCta': 'Open in Store →',
+      'download.portableTitle': 'Windows portable',
+      'download.portableDesc': 'Extract and run. Settings stay in a data folder next to the exe.',
+      'download.portableCta': 'Get the zip →',
+      'download.copy': 'Copy',
+      'download.copied': 'Copied',
+      'download.copySelect': 'Press Ctrl+C',
+      'download.note':
+        'Official downloads are GitHub Releases and the Microsoft Store only. Third-party mirrors may be outdated or repackaged.',
+      'faq.title': 'Questions',
+      'faq.lead':
+        'Can’t find it here? Read the <a href="help.html">help page</a> or <a href="https://github.com/ifer47/markeron/issues">open an issue</a>.',
+      'faq.q1': 'What is MarkerOn for?',
+      'faq.a1':
+        'Live screen annotation for teaching, demos, meetings, and recordings. Draw over any app, then capture, pin, or zoom what you are explaining.',
+      'faq.q2': 'How does click-through mode work?',
+      'faq.a2': `Press ${clickThroughCombo}, or <kbd>X</kbd> while drawing. Your marks stay visible while clicks, scrolling, and typing reach the app underneath. Press it again to go back to drawing.`,
+      'faq.q3': 'How do screenshots and pins work?',
+      'faq.a3': `${screenshotCombo} freezes the screen. Drag a region, then copy it or pin it. ${pinCombo} pins the image on the clipboard. On a pin, scroll to zoom, <kbd>Ctrl</kbd>+scroll to change opacity, <kbd>L</kbd> to lock it, and <kbd>Esc</kbd> or double-click to close.`,
+      'faq.q4': 'How do I zoom the screen?',
+      'faq.a4': `${zoomCombo} freezes and magnifies the screen up to 8×. Move to pan and scroll to zoom. Click to draw on the zoomed view; <kbd>Esc</kbd> goes back to panning, and <kbd>Esc</kbd> again leaves zoom with your earlier annotations intact.`,
+      'faq.q5': 'What are the shortcuts on macOS?',
+      'faq.a5':
+        'Use <kbd>⌘</kbd> wherever this page says <kbd>Ctrl</kbd>, and <kbd>⌥</kbd> for <kbd>Alt</kbd>. Every shortcut can be changed in Settings.',
+      'faq.q6': 'Does it need an account or an internet connection?',
+      'faq.a6':
+        'No. There is no sign-up and no telemetry, and your drawings and screenshots never leave your computer.',
+      'final.title': 'Install it before your <span class="ink-under ink-under--light">next talk</span>.',
+      'final.help': 'Read the help',
       'footer.license':
         '<a href="https://github.com/ifer47/markeron" translate="no">MarkerOn</a> is open source under the MIT License.',
       'footer.sponsor': 'Support development',
       'footer.feedback': 'Feedback and issues',
+      'footer.classic': 'Classic website',
     },
     'zh-CN': {
       'meta.title': 'MarkerOn - 轻量级屏幕标注工具',
       'meta.description':
-        'MarkerOn 是一款轻量级开源屏幕标注工具，支持穿透模式、白板模式与快捷键优先绘制，适用于 Windows 和 macOS。',
-      'meta.keywords':
-        '屏幕标注工具, 桌面标注, 穿透模式, 桌面白板, Tauri 应用, 屏幕绘画',
+        'MarkerOn 是一款免费开源的屏幕标注工具，支持 Windows 和 macOS：在任意应用上绘画，穿透操作，截图贴图，屏幕放大，还有白板模式。',
+      'meta.keywords': '屏幕标注工具, 屏幕画笔, 穿透模式, 截图贴图, 屏幕放大, 桌面白板, ZoomIt 替代',
       'meta.ogTitle': 'MarkerOn - 轻量级屏幕标注工具',
-      'meta.ogDescription':
-        '在桌面任意位置绘画、高亮与标注。穿透模式下标注保持可见，同时可操作下层应用。',
+      'meta.ogDescription': '在任意应用上绘画标注，穿透操作下层应用，截图贴图，并把屏幕放大到 8 倍。',
       'helpPage.meta.title': 'MarkerOn 帮助与快捷键',
       'helpPage.meta.description':
         'MarkerOn 快捷键与使用帮助：全局热键、绘画工具、穿透模式、白板与修饰键提示，适用于 Windows 和 macOS。',
-      'helpPage.meta.keywords':
-        'MarkerOn 帮助, 屏幕标注快捷键, 穿透模式, 白板快捷键, Ctrl+Shift+D, 键盘绘画',
+      'helpPage.meta.keywords': 'MarkerOn 帮助, 屏幕标注快捷键, 穿透模式, 白板快捷键, Ctrl+Shift+D, 键盘绘画',
       'helpPage.meta.ogTitle': 'MarkerOn 帮助与快捷键',
-      'helpPage.meta.ogDescription':
-        '查阅 MarkerOn 快捷键：进入标注、切换工具、穿透模式、白板、颜色与拖拽技巧。',
-      'skip': '跳到主要内容',
+      'helpPage.meta.ogDescription': '查阅 MarkerOn 快捷键：进入标注、切换工具、穿透模式、白板、颜色与拖拽技巧。',
+      skip: '跳到主要内容',
       'nav.aria': '主导航',
       'nav.brandAria': 'MarkerOn 首页',
       'nav.linksAria': '产品链接',
@@ -345,7 +475,8 @@
       'nav.sponsor': '赞助',
       'sponsorBanner.aria': '赞助',
       'sponsorBanner.badge': '独家赞助招募',
-      'sponsorBanner.text': '正在招募 MarkerOn 独家赞助商，品牌 Logo 将同步展示在官网、GitHub README 与软件内致谢页，也欢迎个人打赏',
+      'sponsorBanner.text':
+        '正在招募 MarkerOn 独家赞助商，品牌 Logo 将同步展示在官网、GitHub README 与软件内致谢页，也欢迎个人打赏',
       'sponsorBanner.cta': '了解详情 →',
       'sponsorBanner.close': '关闭',
       'nav.github': 'GitHub',
@@ -354,8 +485,7 @@
       'nav.langZh': '中文',
       'helpPage.eyebrow': '快捷键速查',
       'helpPage.title': '帮助与快捷键',
-      'helpPage.lead':
-        '面向演示与教学的快捷键优先标注。本页速查全局热键、工具、修饰键与穿透模式。',
+      'helpPage.lead': '面向演示与教学的快捷键优先标注。本页速查全局热键、工具、修饰键与穿透模式。',
       'helpPage.video': '更想看演示？观看 B 站使用教程 →',
       'helpPage.tocAria': '本页目录',
       'helpPage.toc.quick': '快速开始',
@@ -379,10 +509,9 @@
       'helpPage.quick.title': '快速开始',
       'helpPage.quick.lead': '从托盘到第一笔，只需几个按键。',
       'helpPage.quick.step1Title': '启动',
-      'helpPage.quick.step1Body':
-        'MarkerOn 在系统托盘运行。应用已在后台时再次启动会切换标注 — 与点击托盘图标相同。',
+      'helpPage.quick.step1Body': 'MarkerOn 在系统托盘运行。应用已在后台时再次启动会切换标注 — 与点击托盘图标相同。',
       'helpPage.quick.step2Title': '进入标注',
-      'helpPage.quick.step2Body': `按 ${enterCombo}（macOS：${enterComboMac}）即可在任意应用上方绘画。`,
+      'helpPage.quick.step2Body': `按 ${enterCombo}，即可在任意应用上方绘画。macOS 上按 ${enterComboMac}。`,
       'helpPage.quick.step3Title': '标注可见，继续操作',
       'helpPage.quick.step3Body': `按 ${clickThroughCombo} 进入穿透模式，标注保持可见并可点击下层。<kbd>Esc</kbd> 回到绘制。<kbd>Space</kbd> 呼出工具栏。`,
       'helpPage.global.eyebrow': '02',
@@ -404,12 +533,62 @@
       'helpPage.global.pin': '贴图（剪贴板图片）',
       'helpPage.global.pinWin': pinCombo,
       'helpPage.global.pinMac': pinComboMac,
-      'helpPage.global.note':
-        '绘制中可按 <kbd>X</kbd> 切换穿透，或按 <kbd>Esc</kbd> 退出标注。',
-      'helpPage.tools.eyebrow': '03',
+      'helpPage.global.note': '绘制中可按 <kbd>X</kbd> 切换穿透，或按 <kbd>Esc</kbd> 退出标注。',
+      'helpPage.toc.capture': '截图与放大',
+      'helpPage.global.zoom': '屏幕放大（再按一次退出）',
+      'helpPage.global.zoomWin': zoomCombo,
+      'helpPage.global.zoomMac': zoomComboMac,
+      'helpPage.capture.eyebrow': '03',
+      'helpPage.capture.title': '截图、贴图与屏幕放大',
+      'helpPage.capture.lead':
+        '这些快捷键在任何时候都能用，不需要先进入标注。macOS 上把 <kbd>Ctrl</kbd> 换成 <kbd>⌘</kbd>，<kbd>Alt</kbd> 换成 <kbd>⌥</kbd>。',
+      'helpPage.capture.shotTitle': '截图',
+      'helpPage.capture.shotStart': '冻结屏幕并框选区域',
+      'helpPage.capture.shotStartKeys': screenshotCombo,
+      'helpPage.capture.shotActions': '复制或贴图',
+      'helpPage.capture.shotActionsKeys': '选区下方的工具条',
+      'helpPage.capture.shotCancel': '取消',
+      'helpPage.capture.shotCancelKeys': '<kbd>Esc</kbd> 或再按一次快捷键',
+      'helpPage.capture.pinClipboard': '贴出剪贴板里的图片',
+      'helpPage.capture.pinClipboardKeys': pinCombo,
+      'helpPage.capture.pinTitle': '贴图窗口',
+      'helpPage.capture.pinZoom': '以鼠标为中心缩放',
+      'helpPage.capture.pinZoomKeys': '滚轮',
+      'helpPage.capture.pinOpacity': '透明度（10%–100%）',
+      'helpPage.capture.pinOpacityKeys': '<kbd>Ctrl</kbd> + 滚轮',
+      'helpPage.capture.pinLock': '锁定 / 解锁位置',
+      'helpPage.capture.pinReset': '重置缩放与透明度',
+      'helpPage.capture.pinResetKeys': kbdCombo(['Ctrl', '0']),
+      'helpPage.capture.pinCopy': '复制 / 保存图片',
+      'helpPage.capture.pinCopyKeys': `${copyCombo}<span class="help-key-sep" aria-hidden="true">/</span>${kbdCombo(['Ctrl', 'S'])}`,
+      'helpPage.capture.pinClose': '关闭',
+      'helpPage.capture.pinCloseKeys': '<kbd>Esc</kbd> / 双击',
+      'helpPage.capture.zoomTitle': '屏幕放大',
+      'helpPage.capture.zoomToggle': '进入 / 退出放大',
+      'helpPage.capture.zoomToggleKeys': zoomCombo,
+      'helpPage.capture.zoomLevel': '放大 / 缩小（1×–8×）',
+      'helpPage.capture.zoomLevelKeys': '滚轮、<kbd>↑</kbd> / <kbd>↓</kbd>',
+      'helpPage.capture.zoomPan': '平移',
+      'helpPage.capture.zoomPanKeys': '移动鼠标',
+      'helpPage.capture.zoomDraw': '冻结画面并在上面标注',
+      'helpPage.capture.zoomDrawKeys':
+        '左键单击，或按 <kbd>1</kbd>–<kbd>8</kbd> <kbd>V</kbd> <kbd>T</kbd> <kbd>N</kbd>',
+      'helpPage.capture.zoomResume': '回到平移',
+      'helpPage.capture.zoomResumeKeys': '<kbd>Esc</kbd> 或滚动滚轮',
+      'helpPage.capture.zoomCopy': '复制放大后的画面',
+      'helpPage.capture.zoomCopyKeys': copyCombo,
+      'helpPage.capture.zoomShot': '截取放大后的画面',
+      'helpPage.capture.zoomShotKeys': screenshotCombo,
+      'helpPage.capture.inkTitle': '放大时的标注',
+      'helpPage.capture.inkNew': '新画的内容',
+      'helpPage.capture.inkNewValue': '合进冻结画面，随画面平移缩放',
+      'helpPage.capture.inkEdit': '之后能否编辑',
+      'helpPage.capture.inkEditValue': '不能',
+      'helpPage.capture.inkExit': '退出放大后',
+      'helpPage.capture.inkExitValue': '恢复之前的标注，放大时画的丢弃',
+      'helpPage.tools.eyebrow': '04',
       'helpPage.tools.title': '标注模式内工具',
-      'helpPage.tools.lead':
-        '数字键与字母快捷键切换工具。按 <kbd>V</kbd> 进入选择，可框选后批量移动或删除。',
+      'helpPage.tools.lead': '数字键与字母快捷键切换工具。按 <kbd>V</kbd> 进入选择，可框选后批量移动或删除。',
       'helpPage.tools.select': '选择',
       'helpPage.tools.selectDesc':
         '框选或点选；拖动整组移动；双击 <kbd>V</kbd> 全选所有标注，再次双击取消全选；<kbd>Delete</kbd> / <kbd>Backspace</kbd> 删除；<kbd>Esc</kbd> 清空选中',
@@ -418,7 +597,8 @@
       'helpPage.tools.highlighter': '荧光笔',
       'helpPage.tools.highlighterDesc': '半透明高亮标记',
       'helpPage.tools.arrow': '箭头',
-      'helpPage.tools.arrowDesc': '带箭头指示线；选中后拖中点可弯曲；按 <kbd>D</kbd> 循环线型；在「设置 → 常规」打开「反转箭头方向」后，按下处即为箭头尖',
+      'helpPage.tools.arrowDesc':
+        '带箭头指示线；选中后拖中点可弯曲；按 <kbd>D</kbd> 循环线型；在「设置 → 常规」打开「反转箭头方向」后，按下处即为箭头尖',
       'helpPage.tools.rect': '矩形',
       'helpPage.tools.rectDesc': '矩形；按 <kbd>D</kbd> 循环线型；按 <kbd>F</kbd> 切换实色填充',
       'helpPage.tools.ellipse': '椭圆',
@@ -456,9 +636,8 @@
         '画笔、激光笔与箭头 / 矩形 / 椭圆 / 直线共用粗细；荧光笔、橡皮擦各自独立；文字与序号共用字号组；选中图形时直接修改选中项。',
       'helpPage.session.dashHint':
         '画笔 / 直线 / 箭头 / 矩形 / 椭圆：实线 → 虚线 → 点线；选中图形时直接修改选中项；Shift+D 反向循环。',
-      'helpPage.session.fillHint':
-        '开关矩形、椭圆的实色填充，可用来遮挡屏幕内容；选中图形时直接修改选中项。',
-      'helpPage.draw.eyebrow': '04',
+      'helpPage.session.fillHint': '开关矩形、椭圆的实色填充，可用来遮挡屏幕内容；选中图形时直接修改选中项。',
+      'helpPage.draw.eyebrow': '05',
       'helpPage.draw.title': '绘制修饰键、颜色与白板',
       'helpPage.draw.lead': '拖动时按住修饰键吸附形状；无需离开画布即可切换颜色与线型。',
       'helpPage.draw.modifiersTitle': '修饰键 + 拖动',
@@ -493,7 +672,7 @@
       'helpPage.settings.boardTitle': '白板与内容',
       'helpPage.settings.boardBody':
         '默认进入选择屏幕叠加或白底画布。退出后保留绘制内容：快捷键关闭标注时笔迹留在桌面（可穿透操作下层窗口），Esc 按一次同样留笔迹、再按一次才完全收起。按 W 切换时保留：在标注模式内切换屏幕/白板时不重置画布；关闭后每次按 W 进入白板均为空白画布。可在「设置 → 常规」中配置。',
-      'helpPage.tips.eyebrow': '05',
+      'helpPage.tips.eyebrow': '06',
       'helpPage.tips.title': '穿透与拖拽技巧',
       'helpPage.tips.lead': '演示时让标注留在屏幕上 — 需要时再移动或编辑。',
       'helpPage.tips.throughTitle': '穿透模式',
@@ -512,186 +691,273 @@
       'helpPage.cta.copy': '准备好标注了？下载 MarkerOn，用托盘快捷键开始。',
       'helpPage.cta.download': '下载最新版',
       'helpPage.cta.home': '返回首页',
-      'bottom.helpLink': '完整快捷键与帮助',
-      'bottom.helpLinkDesc': '工具、修饰键、白板与穿透模式技巧。',
-      'hero.eyebrow': '开源 / Tauri v2 / 约 1.5 MB',
-      'hero.copy':
-        '面向演示、教学、会议与录屏的快捷键优先屏幕标注工具。可在任意应用上方绘画，并切换到穿透模式，标注保持可见。',
-      'hero.downloadAria': '下载操作',
-      'hero.downloadLatest': '下载最新版',
-      'hero.msStore': '微软商店',
-      'hero.chipsAria': '核心能力',
-      'hero.chip.tools': '快捷键优先工具集',
-      'hero.chip.clickThrough': '穿透模式',
-      'hero.chip.whiteboard': '白板模式',
-      'hero.chip.platforms': 'Win / macOS',
-      'hero.quickStartAria': '快速开始',
-      'hero.quickStartTitle': '快速开始',
-      'hero.quickStep1Keys': enterCombo,
-      'hero.quickStep1Desc': '进入标注',
-      'hero.quickStep2Keys': clickThroughCombo,
-      'hero.quickStep2Desc': '穿透操作',
-      'hero.quickStep3Keys': '<kbd>Esc</kbd>',
-      'hero.quickStep3Desc': '退出',
-      'hero.quickStep4Keys': '<kbd>Space</kbd>',
-      'hero.quickStep4Desc': '呼出工具栏',
-      'proof.aria': '为什么选择 MarkerOn',
-      'proof.instantTitle': '即开即用',
-      'proof.instantBody': `按 ${enterCombo}，即可在任意应用上方开始标注。`,
-      'proof.unintrusiveTitle': '轻量无扰',
-      'proof.unintrusiveBody': '托盘常驻 — 无需账号、遥测或云端依赖。',
-      'proof.preciseTitle': '精准高效',
-      'proof.preciseBody': '快捷键、角度吸附、自定义线宽、撤销重做 — 无需打开菜单。',
-      'features.eyebrow': '为现场讲解而生',
-      'features.title': '屏幕继续操作，标注留在原地。',
-      'features.clickThroughTitle': '穿透模式',
-      'features.clickThroughBody': `在工具栏或按 ${clickThroughCombo} 切换。标注保持可见，点击、滚动与输入可到达下层应用。`,
-      'features.keyboardTitle': '快捷键优先',
-      'features.keyboardBody':
-        '数字键与 <kbd>V</kbd>（选择）切换工具。<kbd>Ctrl</kbd>+滚轮调整线宽。<kbd>Q</kbd>/<kbd>E</kbd> 切换颜色。<kbd>D</kbd> 循环实线 / 虚线 / 点线。复制与清空无需打开菜单。',
-      'features.whiteboardTitle': '需要时使用白板',
-      'features.whiteboardBody':
-        '按 <kbd>W</kbd> 打开干净白板，内容可跨会话保留，并复制为图片用于文档或聊天。',
-      'showcase.surfaceEyebrow': '产品界面',
-      'showcase.toolsTitle': '标注工具',
-      'showcase.toolsAlt': 'MarkerOn 标注工具',
-      'showcase.toolsCaption': '选择、画笔、荧光笔、激光笔、箭头、形状、橡皮擦、文字、序号与颜色。',
-      'showcase.settingsTitle': '设置面板',
-      'showcase.settingsAlt': 'MarkerOn 设置面板',
-      'showcase.settingsCaption': '工具栏、白板、拖拽模式、快捷键与启动项。',
-      'showcase.demoEyebrow': '动态演示',
-      'showcase.demoTitle': '穿透模式',
-      'showcase.demoAlt': '穿透模式演示：在屏幕上绘画，按 Ctrl+Shift+X 后可在保留标注的同时操作下层应用',
-      'showcase.demoCaption': `绘画后按 ${clickThroughCombo}，继续操作下层内容。`,
-      'shortcuts.aria': '常用快捷键',
-      'shortcuts.enter': '进入',
-      'shortcuts.toolbar': '工具栏',
-      'shortcuts.through': '穿透',
-      'shortcuts.throughKeys': clickThroughCombo,
-      'shortcuts.board': '白板',
-      'bottom.eyebrow': '开始使用',
-      'bottom.title': '下载 MarkerOn 或查看常见问题。',
-      'bottom.lead': '官方安装包与对比屏幕标注工具时的快速解答。',
-      'bottom.downloadLabel': '官方下载',
-      'bottom.faqLabel': '常见问题',
-      'bottom.githubTitle': 'GitHub Releases',
-      'bottom.githubDesc': 'Windows / macOS 安装包与 Windows 绿色版 zip',
-      'bottom.storeTitle': '微软商店',
-      'bottom.storeDesc': 'Windows 安装与更新',
-      'bottom.portableTitle': 'Windows 绿色版',
-      'bottom.portableDesc': '解压即用，配置保存在程序旁 data\\ 目录',
-      'bottom.sourceTitle': '源代码',
-      'bottom.sourceDesc': 'GitHub 开源，MIT 协议',
-      'bottom.faq1Title': 'MarkerOn 适合什么场景？',
-      'bottom.faq1Desc': '演示、教学、会议与录屏时的屏幕标注，内置快捷键工具与穿透模式。',
-      'bottom.faq2Title': '穿透模式怎么用？',
-      'bottom.faq2Desc': `在工具栏切换，或按 ${clickThroughCombo}。标注保持可见，同时可点击、滚动并在下层应用中输入。`,
-      'bottom.faq3Title': '需要账号或上传截图吗？',
-      'bottom.faq3Desc': '不需要。本地优先、开源、无需账号。',
-      'footer.license':
-        '<a href="https://github.com/ifer47/markeron" translate="no">MarkerOn</a> 基于 MIT 协议开源。',
+      'nav.capture': '截图与放大',
+      'tool.pen': '画笔',
+      'tool.highlighter': '荧光笔',
+      'tool.arrow': '箭头',
+      'tool.rect': '矩形',
+      'tool.ellipse': '椭圆',
+      'tool.laser': '激光笔',
+      'tool.text': '文字',
+      'tool.stamp': '序号',
+      'color.red': '红色',
+      'color.orange': '橙色',
+      'color.yellow': '黄色',
+      'color.green': '绿色',
+      'color.blue': '蓝色',
+      'hero.pill': '免费开源 · 约 1.5\u00a0MB · Windows 与 macOS',
+      'hero.title':
+        '在<span class="ink-circle">屏幕</span>上<span class="punct">，</span><span class="ink-hl">随手就画</span><span class="punct punct--end">。</span>',
+      'hero.lead': '按下快捷键，在任何应用上标注、截图贴图、放大屏幕。',
+      'hero.download': '免费下载',
+      'hero.store': '微软商店',
+      'hero.keys': `按 ${enterCombo} 开始标注（macOS 用 <kbd>⌘</kbd>）`,
+      'hero.try': '试试看，直接在这页上画',
+      'hero.toolbar.aria': '在本页试用标注工具',
+      'hero.toolbar.undo': '撤销（Ctrl+Z）',
+      'hero.toolbar.clear': '清空笔迹',
+      'hero.stage.file': '第三季度复盘.pptx',
+      'hero.stage.aria': '一页包含三个指标的幻灯片，转化率被红圈圈出并用箭头标注。',
+      'hero.stage.title': '第三季度增长复盘',
+      'hero.stage.sub': '7 月 – 9 月 · 产品组',
+      'hero.stage.users': '总用户',
+      'hero.stage.active': '日活跃',
+      'hero.stage.conversion': '转化率',
+      'hero.stage.note': '关键指标',
+      'features.title': '不止是一支<span class="ink-under">画笔</span>',
+      'features.lead': '标注、穿透、截图、贴图、放大、白板，一个快捷键全都叫得出来。',
+      'annotate.title': '11 种标注工具',
+      'annotate.body':
+        '画笔、荧光笔、箭头、矩形、椭圆、直线、橡皮擦、激光笔、文字和序号，外加框选工具，可以整体移动或删除。每个工具都有单键快捷键，不用翻菜单。',
+      'annotate.tabsAria': '预览工具效果',
+      'annotate.demoAria': '一张注册漏斗图，上面画着所选工具的标注效果',
+      'annotate.demo.title': '注册转化漏斗',
+      'annotate.demo.sub': '近 30 天',
+      'annotate.demo.visit': '访问',
+      'annotate.demo.signup': '注册',
+      'annotate.demo.verify': '验证',
+      'annotate.demo.pay': '付费',
+      'annotate.demo.textNote': '掉了 62%？',
+      'capture.title': '截图与贴图',
+      'capture.body':
+        '冻结屏幕框选区域，一键复制，或贴在所有窗口最上层；剪贴板里的图片也能直接贴出来。写代码、填表、讲解时，参考资料一直在眼前。',
+      'capture.tipZoom': '<b>滚轮</b> 以鼠标为中心缩放',
+      'capture.tipOpacity': '<b><kbd>Ctrl</kbd> + 滚轮</b> 透明度 10–100%',
+      'capture.tipLock': '<b><kbd>L</kbd></b> 锁定位置',
+      'capture.tipClose': '<b><kbd>Esc</kbd> / 双击</b> 关闭',
+      'capture.copy': '复制',
+      'capture.pin': '贴图',
+      'capture.cancel': '取消',
+      'capture.pinAria': '一张贴在桌面上的图表截图。拖动可移动，滚轮缩放，Ctrl + 滚轮调整透明度。',
+      'capture.opacity': '贴图透明度',
+      'capture.hint': '拖动贴图，在上面滚动滚轮可缩放',
+      'zoom.title': '屏幕放大，最高 8 倍',
+      'zoom.body':
+        '冻结屏幕并放大，用法类似 ZoomIt。移动鼠标平移，滚轮缩放，单击就能在放大的画面上标注。再小的字、再密的代码，观众也看得清。',
+      'zoom.demoAria': '放大预览。按方向键上下调整放大倍数。',
+      'zoom.in': '放大',
+      'zoom.out': '缩小',
+      'zoom.hint': '在代码上移动鼠标即可平移',
+      'through.title': '穿透模式',
+      'through.body': '标注留在屏幕上，鼠标和键盘交还给下面的应用。点链接、滚页面、选文字，画好的内容都不会丢。',
+      'through.demo.line1': '发版检查清单',
+      'through.demo.line2': '周五发布新版本',
+      'through.demo.line3': '更新文档',
+      'through.toggle': '穿透模式',
+      'through.on': '开启：点击会传到下面的应用',
+      'through.off': '关闭：点击继续在画布上画',
+      'board.title': '白板模式',
+      'board.body': '一键切到干净的白板或黑板画思路，讲完复制成图片，发到群里或贴进文档。',
+      'board.toggle': '切换白板颜色',
+      'stroke.title': '笔迹好看',
+      'stroke.body': '实线、虚线、点线随时切换。画线时停顿半秒，歪扭的线会自动拉直；开启笔锋后，写得越快笔画越细。',
+      'keys.title': '每个操作都有快捷键',
+      'keys.eyebrow': '快捷键速查',
+      'keys.draw': '开始标注',
+      'keys.through': '穿透模式',
+      'keys.shot': '截图',
+      'keys.pin': '贴剪贴板图片',
+      'keys.zoom': '屏幕放大',
+      'keys.toolbar': '工具栏',
+      'keys.more': '查看全部快捷键 →',
+      'scenes.title': '需要讲清楚的时候，都用得上',
+      'scenes.lead': '同样几组快捷键，讲课、演示、开会、录教程都够用。',
+      'scenes.tabsAria': '使用场景',
+      'scenes.teach.tab': '讲课',
+      'scenes.teach.title': '课件上圈重点，白板上推公式',
+      'scenes.teach.body': '在课件上圈出重点句子，按 <kbd>W</kbd> 切到白板推导公式，讲完把白板复制下来发给学生。',
+      'scenes.demo.tab': '产品演示',
+      'scenes.demo.title': '先指给大家看，再接着点',
+      'scenes.demo.body': '画个箭头指向马上要点的按钮，打开穿透模式继续操作产品，箭头一直留在原处。',
+      'scenes.meet.tab': '线上会议',
+      'scenes.meet.title': '指清楚位置，不留一屏涂鸦',
+      'scenes.meet.body': '共享屏幕时用激光笔指示位置，痕迹会自己消失。把正在讨论的部分截下来，贴在会议窗口旁边。',
+      'scenes.record.tab': '录屏教程',
+      'scenes.record.title': '放大细节，标好步骤，遮住隐私',
+      'scenes.record.body': '放大看清小小的设置项，用序号标出每一步，按 <kbd>F</kbd> 画实心矩形，盖住密钥或邮箱地址。',
+      'scenes.record.fill': '实心填充',
+      'values.title': '小巧、安静、免费',
+      'values.freeTitle': '免费开源',
+      'values.freeBody': '所有功能免费使用，源代码以 MIT 协议公开在 GitHub。',
+      'values.lightTitle': '轻到感觉不到',
+      'values.lightBody': '用 Rust 和 Tauri 编写，平时安静待在托盘里，占用内存很少，按下快捷键才出来。',
+      'values.localFigure': '本地',
+      'values.localTitle': '不要账号，不传云端',
+      'values.localBody': '无需注册，没有遥测，笔迹和截图都只留在你的电脑上。',
+      'values.platformTitle': 'Windows 与 macOS',
+      'values.platformBody': '支持 Windows x64，以及 Apple 芯片和 Intel 的 macOS，提供中英文界面。',
+      'download.title': '下载 MarkerOn',
+      'download.lead': '升级会保留你的快捷键、颜色、线宽和工具栏位置。',
+      'download.recommended': '推荐',
+      'download.githubTitle': 'GitHub Releases',
+      'download.githubDesc': 'Windows 安装包、Windows 绿色版 zip，以及 Apple 芯片和 Intel 的 macOS 安装包。',
+      'download.githubCta': '下载最新版',
+      'download.storeTitle': '微软商店',
+      'download.storeDesc': '在 Windows 上安装，通过商店自动更新。',
+      'download.storeCta': '前往商店 →',
+      'download.portableTitle': 'Windows 绿色版',
+      'download.portableDesc': '解压即用，配置就存在程序目录里。',
+      'download.portableCta': '下载 zip →',
+      'download.copy': '复制',
+      'download.copied': '已复制',
+      'download.copySelect': '请按 Ctrl+C',
+      'download.note': '官方下载渠道只有 GitHub Releases 和微软商店，第三方镜像可能版本过旧或被改包。',
+      'faq.title': '常见问题',
+      'faq.lead':
+        '没找到答案？看看<a href="help.html">帮助页</a>，或在 GitHub <a href="https://github.com/ifer47/markeron/issues">提交 Issue</a>。',
+      'faq.q1': 'MarkerOn 适合做什么？',
+      'faq.a1': '讲课、演示、开会和录屏时在屏幕上实时标注。可以在任意应用上画，也能截图、贴图或放大正在讲的内容。',
+      'faq.q2': '穿透模式怎么用？',
+      'faq.a2': `按 ${clickThroughCombo}，或在标注时按 <kbd>X</kbd>。标注保持可见，点击、滚动和输入都会传给下面的应用。再按一次回到绘制。`,
+      'faq.q3': '截图和贴图怎么用？',
+      'faq.a3': `${screenshotCombo} 冻结屏幕，拖动框选区域后可以复制或贴图。${pinCombo} 把剪贴板里的图片贴出来。在贴图上滚动滚轮缩放，<kbd>Ctrl</kbd>+滚轮调透明度，<kbd>L</kbd> 锁定位置，<kbd>Esc</kbd> 或双击关闭。`,
+      'faq.q4': '屏幕放大怎么用？',
+      'faq.a4': `${zoomCombo} 冻结并放大屏幕，最高 8 倍。移动鼠标平移，滚轮缩放。单击后可以在放大的画面上标注；按 <kbd>Esc</kbd> 回到平移，再按一次 <kbd>Esc</kbd> 退出放大，之前的标注原样保留。`,
+      'faq.q5': 'macOS 上快捷键是什么？',
+      'faq.a5':
+        '本页写 <kbd>Ctrl</kbd> 的地方换成 <kbd>⌘</kbd>，<kbd>Alt</kbd> 换成 <kbd>⌥</kbd>。所有快捷键都可以在设置里修改。',
+      'faq.q6': '需要账号或联网吗？',
+      'faq.a6': '不需要。无需注册，没有遥测，笔迹和截图都不会离开你的电脑。',
+      'final.title': '下次讲解之前，<span class="ink-under ink-under--light">先装上它</span>。',
+      'final.help': '查看帮助',
+      'footer.license': '<a href="https://github.com/ifer47/markeron" translate="no">MarkerOn</a> 基于 MIT 协议开源。',
       'footer.sponsor': '赞助开发',
       'footer.feedback': '反馈与 Issue',
+      'footer.classic': '旧版网站',
     },
-  };
+  }
 
   function normalizeLocale(locale) {
-    if (!locale) return 'en';
-    if (locale === 'zh' || locale.startsWith('zh-')) return 'zh-CN';
-    return SUPPORTED.includes(locale) ? locale : 'en';
+    if (!locale) return 'en'
+    if (locale === 'zh' || locale.startsWith('zh-')) return 'zh-CN'
+    return SUPPORTED.includes(locale) ? locale : 'en'
   }
 
   function detectLocale() {
-    const params = new URLSearchParams(window.location.search);
-    const fromQuery = params.get('lang');
-    if (fromQuery) return normalizeLocale(fromQuery);
+    const params = new URLSearchParams(window.location.search)
+    const fromQuery = params.get('lang')
+    if (fromQuery) return normalizeLocale(fromQuery)
 
-    const stored = localStorage.getItem(STORAGE_KEY);
-    if (stored) return normalizeLocale(stored);
+    const stored = localStorage.getItem(STORAGE_KEY)
+    if (stored) return normalizeLocale(stored)
 
-    return normalizeLocale(navigator.language || 'en');
+    return normalizeLocale(navigator.language || 'en')
   }
 
   function t(locale, key) {
-    return messages[locale]?.[key] ?? messages.en[key] ?? '';
+    return messages[locale]?.[key] ?? messages.en[key] ?? ''
   }
 
   function setMeta(name, content, attr) {
-    const selector = attr === 'property' ? `meta[property="${name}"]` : `meta[name="${name}"]`;
-    const node = document.querySelector(selector);
-    if (node) node.setAttribute('content', content);
+    const selector = attr === 'property' ? `meta[property="${name}"]` : `meta[name="${name}"]`
+    const node = document.querySelector(selector)
+    if (node) node.setAttribute('content', content)
   }
 
   function applyTextNodes(locale) {
     document.querySelectorAll('[data-i18n]').forEach((node) => {
-      const key = node.getAttribute('data-i18n');
-      node.textContent = t(locale, key);
-    });
+      const key = node.getAttribute('data-i18n')
+      node.textContent = t(locale, key)
+    })
   }
 
   function applyHtmlNodes(locale) {
     document.querySelectorAll('[data-i18n-html]').forEach((node) => {
-      const key = node.getAttribute('data-i18n-html');
-      node.innerHTML = t(locale, key);
-    });
+      const key = node.getAttribute('data-i18n-html')
+      node.innerHTML = t(locale, key)
+    })
   }
 
   function applyAriaNodes(locale) {
     document.querySelectorAll('[data-i18n-aria]').forEach((node) => {
-      const key = node.getAttribute('data-i18n-aria');
-      node.setAttribute('aria-label', t(locale, key));
-    });
+      const key = node.getAttribute('data-i18n-aria')
+      node.setAttribute('aria-label', t(locale, key))
+    })
   }
 
   function applyAltNodes(locale) {
     document.querySelectorAll('[data-i18n-alt]').forEach((node) => {
-      const key = node.getAttribute('data-i18n-alt');
-      node.setAttribute('alt', t(locale, key));
-    });
+      const key = node.getAttribute('data-i18n-alt')
+      node.setAttribute('alt', t(locale, key))
+    })
   }
 
   function updateLangSwitcher(locale) {
     document.querySelectorAll('[data-lang]').forEach((button) => {
-      const active = button.getAttribute('data-lang') === locale;
-      button.setAttribute('aria-pressed', active ? 'true' : 'false');
-    });
+      const active = button.getAttribute('data-lang') === locale
+      button.setAttribute('aria-pressed', active ? 'true' : 'false')
+    })
   }
 
   function applyLocale(locale) {
-    const normalized = normalizeLocale(locale);
-    document.documentElement.lang = normalized === 'zh-CN' ? 'zh-CN' : 'en';
-    document.documentElement.dataset.locale = normalized;
+    const normalized = normalizeLocale(locale)
+    document.documentElement.lang = normalized === 'zh-CN' ? 'zh-CN' : 'en'
+    document.documentElement.dataset.locale = normalized
 
-    const metaPrefix = document.body?.dataset?.page === 'help' ? 'helpPage.meta' : 'meta';
-    document.title = t(normalized, `${metaPrefix}.title`);
-    setMeta('description', t(normalized, `${metaPrefix}.description`));
-    setMeta('keywords', t(normalized, `${metaPrefix}.keywords`));
-    setMeta('og:title', t(normalized, `${metaPrefix}.ogTitle`), 'property');
-    setMeta('og:description', t(normalized, `${metaPrefix}.ogDescription`), 'property');
+    const metaPrefix = document.body?.dataset?.page === 'help' ? 'helpPage.meta' : 'meta'
+    document.title = t(normalized, `${metaPrefix}.title`)
+    setMeta('description', t(normalized, `${metaPrefix}.description`))
+    setMeta('keywords', t(normalized, `${metaPrefix}.keywords`))
+    setMeta('og:title', t(normalized, `${metaPrefix}.ogTitle`), 'property')
+    setMeta('og:description', t(normalized, `${metaPrefix}.ogDescription`), 'property')
 
-    applyTextNodes(normalized);
-    applyHtmlNodes(normalized);
-    applyAriaNodes(normalized);
-    applyAltNodes(normalized);
-    updateLangSwitcher(normalized);
+    applyTextNodes(normalized)
+    applyHtmlNodes(normalized)
+    applyAriaNodes(normalized)
+    applyAltNodes(normalized)
+    updateLangSwitcher(normalized)
 
-    localStorage.setItem(STORAGE_KEY, normalized);
+    try {
+      localStorage.setItem(STORAGE_KEY, normalized)
+    } catch {
+      // Storage can be blocked (private mode); the page still switches language.
+    }
+    currentLocale = normalized
+    document.dispatchEvent(new CustomEvent('markeron:locale', { detail: { locale: normalized } }))
+  }
+
+  let currentLocale = 'en'
+
+  // Read-only bridge for scripts that render text at runtime (landing.js).
+  window.MarkerOnI18n = {
+    t: (key) => t(currentLocale, key),
+    locale: () => currentLocale,
   }
 
   function init() {
-    const locale = detectLocale();
-    applyLocale(locale);
+    const locale = detectLocale()
+    applyLocale(locale)
 
     document.querySelectorAll('[data-lang]').forEach((button) => {
       button.addEventListener('click', () => {
-        applyLocale(button.getAttribute('data-lang'));
-      });
-    });
+        applyLocale(button.getAttribute('data-lang'))
+      })
+    })
   }
 
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', init);
+    document.addEventListener('DOMContentLoaded', init)
   } else {
-    init();
+    init()
   }
-})();
+})()

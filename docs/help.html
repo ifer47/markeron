@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#101114" />
+    <meta name="theme-color" content="#f5f6fa" />
     <title>MarkerOn Help &amp; Shortcuts</title>
     <meta
       name="description"
@@ -63,58 +63,44 @@
       </div>
     </div>
 
-    <header class="site-header t-scroll-reveal" data-reveal-immediate data-i18n-aria="nav.aria">
+    <header class="site-header" data-i18n-aria="nav.aria">
       <div class="content-wrap header-inner">
         <a class="brand" href="index.html" data-i18n-aria="nav.brandAria">
-          <img src="assets/icon.png" width="32" height="32" alt="" aria-hidden="true" />
+          <img src="assets/icon.png" width="28" height="28" alt="" aria-hidden="true" />
           <span translate="no">MarkerOn</span>
         </a>
+        <nav class="nav-links" data-i18n-aria="nav.linksAria">
+          <a href="index.html#features" data-i18n="nav.features">Features</a>
+          <a href="index.html#capture" data-i18n="nav.capture">Screenshot &amp; zoom</a>
+          <a href="help.html" aria-current="page" data-i18n="nav.help">Help</a>
+          <a href="index.html#faq" data-i18n="nav.faq">FAQ</a>
+          <button type="button" class="nav-sponsor" data-sponsor-open data-i18n="nav.sponsor">Sponsor</button>
+        </nav>
         <div class="header-actions">
-          <nav class="nav-links" data-i18n-aria="nav.linksAria">
-            <a href="index.html#features" data-i18n="nav.features">Features</a>
-            <a href="help.html" aria-current="page" data-i18n="nav.help">Help</a>
-            <a href="index.html#download" data-i18n="nav.download">Download</a>
-            <a href="index.html#faq" data-i18n="nav.faq">FAQ</a>
-            <button type="button" class="nav-sponsor" data-sponsor-open data-i18n="nav.sponsor">Sponsor</button>
-            <a class="nav-cta" href="https://github.com/ifer47/markeron" data-i18n="nav.github">GitHub</a>
-          </nav>
           <div class="lang-switch" role="group" data-i18n-aria="nav.langAria">
             <button type="button" class="lang-btn" data-lang="en" aria-pressed="true">EN</button>
             <button type="button" class="lang-btn" data-lang="zh-CN" aria-pressed="false">中文</button>
           </div>
+          <a class="icon-link" href="https://github.com/ifer47/markeron" data-i18n-aria="nav.github">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                class="icon-fill"
+                d="M12 .3a12 12 0 0 0-3.8 23.38c.6.12.83-.26.83-.57L9 21.07c-3.34.72-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.08-.74.09-.73.09-.73 1.2.09 1.84 1.24 1.84 1.24 1.07 1.83 2.8 1.3 3.49 1 .1-.78.42-1.31.76-1.6-2.67-.3-5.47-1.34-5.47-5.94 0-1.31.47-2.38 1.24-3.22-.14-.3-.54-1.52.1-3.18 0 0 1-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.28-1.55 3.29-1.23 3.29-1.23.64 1.66.24 2.88.12 3.18a4.65 4.65 0 0 1 1.23 3.22c0 4.61-2.8 5.63-5.48 5.92.42.36.81 1.1.81 2.22l-.01 3.29c0 .31.2.69.82.57A12 12 0 0 0 12 .3"
+              />
+            </svg>
+          </a>
+          <a class="button button-primary button-sm" href="index.html#download">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3" /><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="m7 10 5 5 5-5" /></svg>
+            <span data-i18n="nav.download">Download</span>
+          </a>
         </div>
       </div>
     </header>
 
     <main id="main-content">
       <section class="help-hero" aria-labelledby="help-title">
-        <div class="help-hero-ink" aria-hidden="true">
-          <svg class="help-hero-ink__svg" viewBox="0 0 640 280" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <path
-              class="help-hero-ink__stroke help-hero-ink__stroke--red"
-              d="M48 188C98 128 148 96 214 92c66-4 98 28 148 54s118 42 178 18"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-            <path
-              class="help-hero-ink__stroke help-hero-ink__stroke--blue"
-              d="M72 214c54-36 112-58 176-52 52 5 88 34 132 48"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-            <path
-              class="help-hero-ink__stroke help-hero-ink__stroke--green"
-              d="M420 72c28 18 46 48 42 82-4 36-28 58-62 70"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-            <circle class="help-hero-ink__dot" cx="556" cy="118" r="5" />
-            <rect class="help-hero-ink__frame" x="468" y="148" width="92" height="58" rx="6" />
-          </svg>
-        </div>
         <div class="content-wrap help-hero-grid t-scroll-reveal" data-reveal-immediate>
           <div class="help-hero-copy">
-            <p class="help-eyebrow" data-i18n="helpPage.eyebrow">Shortcuts reference</p>
             <h1 id="help-title" class="help-title">
               <span class="help-title-brand" translate="no">MarkerOn</span>
               <span class="help-title-text" data-i18n="helpPage.title">Help &amp; shortcuts</span>
@@ -126,6 +112,7 @@
             <nav class="help-toc" data-i18n-aria="helpPage.tocAria">
               <a href="#quick-start" data-i18n="helpPage.toc.quick">Quick start</a>
               <a href="#global" data-i18n="helpPage.toc.global">Global</a>
+              <a href="#capture" data-i18n="helpPage.toc.capture">Screenshot &amp; zoom</a>
               <a href="#tools" data-i18n="helpPage.toc.tools">Tools</a>
               <a href="#draw" data-i18n="helpPage.toc.draw">Draw &amp; board</a>
               <a href="#tips" data-i18n="helpPage.toc.tips">Tips</a>
@@ -281,6 +268,14 @@
               <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.global.pinMac">
                 <span class="kbd-combo"><kbd>⌥</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>D</kbd></span>
               </span>
+            </div>            <div class="help-shortcut-row" role="row">
+              <span class="help-shortcut-label" role="cell" data-i18n="helpPage.global.zoom">Screen zoom (press again to exit)</span>
+              <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.global.zoomWin">
+                <span class="kbd-combo"><kbd>Alt</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Z</kbd></span>
+              </span>
+              <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.global.zoomMac">
+                <span class="kbd-combo"><kbd>⌥</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>⇧</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Z</kbd></span>
+              </span>
             </div>
           </div>
           <p class="help-note t-scroll-reveal" data-i18n-html="helpPage.global.note">
@@ -289,12 +284,151 @@
         </div>
       </section>
 
-      <section class="help-section" aria-labelledby="tools-title">
+      <section class="help-section" aria-labelledby="capture-title">
+        <div class="content-wrap">
+          <div class="help-section-heading t-scroll-reveal" id="capture">
+            <p class="help-section-eyebrow" data-i18n="helpPage.capture.eyebrow">03</p>
+            <h2 id="capture-title" data-i18n="helpPage.capture.title">Screenshot, pin &amp; zoom</h2>
+            <p class="help-section-lead" data-i18n-html="helpPage.capture.lead">
+              These work from anywhere, even when annotation is off. On macOS use <kbd>⌘</kbd> for <kbd>Ctrl</kbd> and
+              <kbd>⌥</kbd> for <kbd>Alt</kbd>.
+            </p>
+          </div>
+
+          <div class="help-capture-grid">
+            <div class="help-draw-stack">
+              <div class="help-panel t-scroll-reveal" data-reveal-delay="0">
+                <h3 data-i18n="helpPage.capture.shotTitle">Screenshot</h3>
+                <div class="help-mini-table" role="table">
+                  <div class="help-shortcut-row" role="row">
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.shotStart">Freeze the screen and select a region</span>
+                    <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.capture.shotStartKeys">
+                      <span class="kbd-combo"><kbd>Alt</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>S</kbd></span>
+                    </span>
+                  </div>
+                  <div class="help-shortcut-row" role="row">
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.shotActions">Copy or pin the region</span>
+                    <span class="help-shortcut-keys" role="cell" data-i18n="helpPage.capture.shotActionsKeys">Toolbar under the selection</span>
+                  </div>
+                  <div class="help-shortcut-row" role="row">
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.shotCancel">Cancel</span>
+                    <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.capture.shotCancelKeys"><kbd>Esc</kbd></span>
+                  </div>
+                  <div class="help-shortcut-row" role="row">
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.pinClipboard">Pin the image on the clipboard</span>
+                    <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.capture.pinClipboardKeys">
+                      <span class="kbd-combo"><kbd>Alt</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>D</kbd></span>
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="help-panel t-scroll-reveal" data-reveal-delay="1">
+                <h3 data-i18n="helpPage.capture.pinTitle">Pinned image</h3>
+                <div class="help-mini-table" role="table">
+                  <div class="help-shortcut-row" role="row">
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.pinZoom">Zoom around the pointer</span>
+                    <span class="help-shortcut-keys" role="cell" data-i18n="helpPage.capture.pinZoomKeys">Scroll</span>
+                  </div>
+                  <div class="help-shortcut-row" role="row">
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.pinOpacity">Opacity (10%–100%)</span>
+                    <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.capture.pinOpacityKeys"><kbd>Ctrl</kbd> + scroll</span>
+                  </div>
+                  <div class="help-shortcut-row" role="row">
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.pinLock">Lock / unlock position</span>
+                    <span class="help-shortcut-keys" role="cell"><kbd>L</kbd></span>
+                  </div>
+                  <div class="help-shortcut-row" role="row">
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.pinReset">Reset zoom and opacity</span>
+                    <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.capture.pinResetKeys">
+                      <span class="kbd-combo"><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>0</kbd></span>
+                    </span>
+                  </div>
+                  <div class="help-shortcut-row" role="row">
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.pinCopy">Copy / save image</span>
+                    <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.capture.pinCopyKeys">
+                      <span class="kbd-combo"><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>C</kbd></span>
+                      <span class="help-key-sep" aria-hidden="true">/</span>
+                      <span class="kbd-combo"><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>S</kbd></span>
+                    </span>
+                  </div>
+                  <div class="help-shortcut-row" role="row">
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.pinClose">Close</span>
+                    <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.capture.pinCloseKeys"><kbd>Esc</kbd> / double-click</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="help-draw-stack">
+              <div class="help-panel t-scroll-reveal" data-reveal-delay="1">
+                <h3 data-i18n="helpPage.capture.zoomTitle">Screen zoom</h3>
+                <div class="help-mini-table" role="table">
+                  <div class="help-shortcut-row" role="row">
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.zoomToggle">Enter / exit zoom</span>
+                    <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.capture.zoomToggleKeys">
+                      <span class="kbd-combo"><kbd>Alt</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Z</kbd></span>
+                    </span>
+                  </div>
+                  <div class="help-shortcut-row" role="row">
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.zoomLevel">Zoom in / out (1×–8×)</span>
+                    <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.capture.zoomLevelKeys">Scroll, <kbd>↑</kbd> / <kbd>↓</kbd></span>
+                  </div>
+                  <div class="help-shortcut-row" role="row">
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.zoomPan">Pan</span>
+                    <span class="help-shortcut-keys" role="cell" data-i18n="helpPage.capture.zoomPanKeys">Move the pointer</span>
+                  </div>
+                  <div class="help-shortcut-row" role="row">
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.zoomDraw">Freeze the view and draw on it</span>
+                    <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.capture.zoomDrawKeys">Left-click, or <kbd>1</kbd>–<kbd>8</kbd> <kbd>V</kbd> <kbd>T</kbd> <kbd>N</kbd></span>
+                  </div>
+                  <div class="help-shortcut-row" role="row">
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.zoomResume">Back to panning</span>
+                    <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.capture.zoomResumeKeys"><kbd>Esc</kbd> or scroll</span>
+                  </div>
+                  <div class="help-shortcut-row" role="row">
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.zoomCopy">Copy the zoomed view</span>
+                    <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.capture.zoomCopyKeys">
+                      <span class="kbd-combo"><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>C</kbd></span>
+                    </span>
+                  </div>
+                  <div class="help-shortcut-row" role="row">
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.zoomShot">Screenshot the zoomed view</span>
+                    <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.capture.zoomShotKeys">
+                      <span class="kbd-combo"><kbd>Alt</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>S</kbd></span>
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="help-panel t-scroll-reveal" data-reveal-delay="2">
+                <h3 data-i18n="helpPage.capture.inkTitle">Drawing while zoomed</h3>
+                <div class="help-mini-table" role="table">
+                  <div class="help-shortcut-row" role="row">
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.inkNew">New drawings</span>
+                    <span class="help-shortcut-keys" role="cell" data-i18n="helpPage.capture.inkNewValue">Merge into the frozen view and move with it</span>
+                  </div>
+                  <div class="help-shortcut-row" role="row">
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.inkEdit">Edit them later</span>
+                    <span class="help-shortcut-keys" role="cell" data-i18n="helpPage.capture.inkEditValue">Not possible</span>
+                  </div>
+                  <div class="help-shortcut-row" role="row">
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.inkExit">After leaving zoom</span>
+                    <span class="help-shortcut-keys" role="cell" data-i18n="helpPage.capture.inkExitValue">Earlier marks return; zoomed ones are dropped</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="help-section help-section-alt" aria-labelledby="tools-title">
         <div class="content-wrap">
           <div class="help-section-heading t-scroll-reveal" id="tools">
-            <p class="help-section-eyebrow" data-i18n="helpPage.tools.eyebrow">03</p>
+            <p class="help-section-eyebrow" data-i18n="helpPage.tools.eyebrow">04</p>
             <h2 id="tools-title" data-i18n="helpPage.tools.title">In-session tools</h2>
-            <p class="help-section-lead" data-i18n="helpPage.tools.lead">
+            <p class="help-section-lead" data-i18n-html="helpPage.tools.lead">
               Number keys and letter shortcuts switch tools. Press <kbd>V</kbd> for Select to marquee-select and batch
               move or delete.
             </p>
@@ -311,7 +445,7 @@
             <article class="help-tool-card t-scroll-reveal" data-reveal-delay="1">
               <kbd>1</kbd>
               <h3 data-i18n="helpPage.tools.pen">Pen</h3>
-              <p data-i18n="helpPage.tools.penDesc">Freehand drawing with smooth curves</p>
+              <p data-i18n-html="helpPage.tools.penDesc">Freehand drawing with smooth curves</p>
             </article>
             <article class="help-tool-card t-scroll-reveal" data-reveal-delay="2">
               <kbd>2</kbd>
@@ -321,27 +455,27 @@
             <article class="help-tool-card t-scroll-reveal" data-reveal-delay="0">
               <kbd>3</kbd>
               <h3 data-i18n="helpPage.tools.arrow">Arrow</h3>
-              <p data-i18n="helpPage.tools.arrowDesc">Arrow pointer line</p>
+              <p data-i18n-html="helpPage.tools.arrowDesc">Arrow pointer line</p>
             </article>
             <article class="help-tool-card t-scroll-reveal" data-reveal-delay="1">
               <kbd>4</kbd>
               <h3 data-i18n="helpPage.tools.rect">Rectangle</h3>
-              <p data-i18n="helpPage.tools.rectDesc">Rectangle; press F to toggle solid fill</p>
+              <p data-i18n-html="helpPage.tools.rectDesc">Rectangle; press F to toggle solid fill</p>
             </article>
             <article class="help-tool-card t-scroll-reveal" data-reveal-delay="2">
               <kbd>5</kbd>
               <h3 data-i18n="helpPage.tools.ellipse">Ellipse</h3>
-              <p data-i18n="helpPage.tools.ellipseDesc">Ellipse; press F to toggle solid fill</p>
+              <p data-i18n-html="helpPage.tools.ellipseDesc">Ellipse; press F to toggle solid fill</p>
             </article>
             <article class="help-tool-card t-scroll-reveal" data-reveal-delay="0">
               <kbd>6</kbd>
               <h3 data-i18n="helpPage.tools.line">Line</h3>
-              <p data-i18n="helpPage.tools.lineDesc">Straight line segment</p>
+              <p data-i18n-html="helpPage.tools.lineDesc">Straight line segment</p>
             </article>
             <article class="help-tool-card t-scroll-reveal" data-reveal-delay="1">
               <kbd>7</kbd>
               <h3 data-i18n="helpPage.tools.eraser">Eraser</h3>
-              <p data-i18n="helpPage.tools.eraserDesc">
+              <p data-i18n-html="helpPage.tools.eraserDesc">
                 Separate width; press <kbd>7</kbd> again while selected to switch stroke / object erase (also in Settings →
                 General)
               </p>
@@ -436,10 +570,10 @@
         </div>
       </section>
 
-      <section class="help-section help-section-alt" aria-labelledby="draw-title">
+      <section class="help-section" aria-labelledby="draw-title">
         <div class="content-wrap">
           <div class="help-section-heading t-scroll-reveal" id="draw">
-            <p class="help-section-eyebrow" data-i18n="helpPage.draw.eyebrow">04</p>
+            <p class="help-section-eyebrow" data-i18n="helpPage.draw.eyebrow">05</p>
             <h2 id="draw-title" data-i18n="helpPage.draw.title">Drawing modifiers, colors &amp; whiteboard</h2>
             <p class="help-section-lead" data-i18n="helpPage.draw.lead">
               Hold modifiers while dragging to snap shapes. Cycle colors and stroke styles without leaving the canvas.
@@ -490,14 +624,6 @@
                 </div>
               </div>
 
-              <article class="help-explain-card t-scroll-reveal" data-reveal-delay="1">
-                <h3 data-i18n="helpPage.settings.eraserTitle">Eraser modes</h3>
-                <p data-i18n="helpPage.settings.eraserBody">
-                  Stroke: erase pixels along the drag path (undoable). Object: delete entire shapes or text when you pass
-                  over them (undoable). Element dragging is disabled while the eraser is selected, even with hover drag on.
-                  Switch in Settings → General, or press <kbd>7</kbd> again while the eraser is selected.
-                </p>
-              </article>
             </div>
 
             <div class="help-draw-stack help-draw-stack--right">
@@ -551,25 +677,33 @@
                 </div>
               </div>
 
-              <article class="help-explain-card t-scroll-reveal" data-reveal-delay="3">
-                <h3 data-i18n="helpPage.settings.boardTitle">Whiteboard &amp; content</h3>
-                <p data-i18n="helpPage.settings.boardBody">
-                  Default entry chooses screen overlay or whiteboard. Keep ink after exit means the toggle-annotation
-                  shortcut leaves your drawings on screen as a click-through layer over the desktop, and one Esc does the
-                  same while a second Esc tucks the layer away. Keep on W toggle preserves drawings when switching modes
-                  without exiting; turn off to start with a blank whiteboard each time you press W. Configure these in
-                  Settings → General.
-                </p>
-              </article>
             </div>
+            <article class="help-explain-card t-scroll-reveal" data-reveal-delay="1">
+              <h3 data-i18n="helpPage.settings.eraserTitle">Eraser modes</h3>
+              <p data-i18n-html="helpPage.settings.eraserBody">
+                Stroke: erase pixels along the drag path (undoable). Object: delete entire shapes or text when you pass
+                over them (undoable). Element dragging is disabled while the eraser is selected, even with hover drag on.
+                Switch in Settings → General, or press <kbd>7</kbd> again while the eraser is selected.
+              </p>
+            </article>
+            <article class="help-explain-card t-scroll-reveal" data-reveal-delay="3">
+              <h3 data-i18n="helpPage.settings.boardTitle">Whiteboard &amp; content</h3>
+              <p data-i18n="helpPage.settings.boardBody">
+                Default entry chooses screen overlay or whiteboard. Keep ink after exit means the toggle-annotation
+                shortcut leaves your drawings on screen as a click-through layer over the desktop, and one Esc does the
+                same while a second Esc tucks the layer away. Keep on W toggle preserves drawings when switching modes
+                without exiting; turn off to start with a blank whiteboard each time you press W. Configure these in
+                Settings → General.
+              </p>
+            </article>
           </div>
         </div>
       </section>
 
-      <section class="help-section" aria-labelledby="tips-title">
+      <section class="help-section help-section-alt" aria-labelledby="tips-title">
         <div class="content-wrap">
           <div class="help-section-heading t-scroll-reveal" id="tips">
-            <p class="help-section-eyebrow" data-i18n="helpPage.tips.eyebrow">05</p>
+            <p class="help-section-eyebrow" data-i18n="helpPage.tips.eyebrow">06</p>
             <h2 id="tips-title" data-i18n="helpPage.tips.title">Click-through &amp; drag tips</h2>
             <p class="help-section-lead" data-i18n="helpPage.tips.lead">
               Keep marks on screen while you present — then move or edit when you need to.
@@ -594,7 +728,7 @@
             </article>
             <article class="help-tip-card t-scroll-reveal" data-reveal-delay="2">
               <h3 data-i18n="helpPage.tips.dragTitle">Drag elements</h3>
-              <p data-i18n="helpPage.tips.dragBody">
+              <p data-i18n-html="helpPage.tips.dragBody">
                 In General settings: off, hover to drag, or hold Ctrl/Command to drag. Dragging is disabled while the
                 eraser is selected. Prefer Select (<kbd>V</kbd>) for moving several marks at once.
               </p>
@@ -638,6 +772,7 @@
         <div class="footer-links">
           <button type="button" class="footer-sponsor" data-sponsor-open data-i18n="footer.sponsor">Support development</button>
           <a href="https://github.com/ifer47/markeron/issues" data-i18n="footer.feedback">Feedback and issues</a>
+          <a href="classic/help.html" data-i18n="footer.classic">Classic website</a>
         </div>
       </div>
     </footer>

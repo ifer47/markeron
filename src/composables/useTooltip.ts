@@ -72,11 +72,14 @@ export function useTooltip(options: UseTooltipOptions) {
     scheduleHide(TIP_DURATION_MS)
   }
 
+  /** Hide the tip now. Callers use this when the overlay goes away (zoom swap, capture,
+   * mode change), so a tip must not outlive it with no timer left to clear it. */
   function dispose() {
     if (timer) {
       clearTimeout(timer)
       timer = null
     }
+    clear()
   }
 
   return {

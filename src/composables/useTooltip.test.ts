@@ -144,14 +144,15 @@ describe('useTooltip', () => {
   })
 
   describe('dispose', () => {
-    it('clears pending timers', () => {
-      const { state, showTool, dispose } = createTooltip()
-      showTool('pen')
+    it('hides the tip so it cannot reappear without a pending hide timer', () => {
+      const { state, showMessage, dispose } = createTooltip()
+      showMessage('Zoom 200%')
       dispose()
 
+      expect(state.text.value).toBe('')
+      expect(state.visible.value).toBe(false)
       vi.advanceTimersByTime(5000)
-      // Timer was cleared, so text should remain (not auto-cleared)
-      expect(state.text.value).toBe('Pen')
+      expect(state.visible.value).toBe(false)
     })
   })
 })

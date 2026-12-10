@@ -365,6 +365,96 @@ describe('pin shortcut', () => {
   })
 })
 
+describe('double-click to pin', () => {
+  const dragged = { x: 200, y: 200, width: 300, height: 250 }
+
+  async function openWithDraggedSelection() {
+    app = createApp(CaptureOverlay)
+    app.mount(host)
+    await flush()
+    releaseDefaultRect({ x: 0, y: 0, width: 1280, height: 800 })
+    await flush()
+    await pointer('pointerdown', 200, 200)
+    await pointer('pointermove', 500, 450)
+    await pointer('pointerup', 500, 450)
+  }
+
+  async function click(x: number, y: number, jitter = 0) {
+    await pointer('pointerdown', x, y)
+    if (jitter) await pointer('pointermove', x + jitter, y - jitter)
+    await pointer('pointerup', x + jitter, y - jitter)
+  }
+
+  async function dblclick(x: number, y: number) {
+    const root = host.querySelector('.capture-root') as HTMLElement
+    root.dispatchEvent(
+      new MouseEvent('dblclick', { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y }),
+    )
+    await flush()
+  }
+
+  function box() {
+    const el = host.querySelector('.capture-selection') as HTMLElement
+    return { left: el.style.left, top: el.style.top, width: el.style.width }
+  }
+
+  it('pins the unshifted selection even when the second click jitters', async () => {
+    await openWithDraggedSelection()
+    await click(300, 300)
+    await click(300, 300, 2)
+    expect(box()).toEqual({ left: '200px', top: '200px', width: '300px' })
+    await dblclick(302, 298)
+    expect(pinCalls).toHaveBeenCalledTimes(1)
+    expect(pinCalls).toHaveBeenCalledWith(expect.objectContaining({ generation: 1, selection: dragged }))
+  })
+
+  it('moves the selection with the pointer once a press leaves the dead zone', async () => {
+    await openWithDraggedSelection()
+    await pointer('pointerdown', 300, 300)
+    await pointer('pointermove', 310, 300)
+    expect(box().left).toBe('210px')
+    await pointer('pointermove', 301, 300)
+    // Past the slop the move tracks the press point exactly, so small offsets work.
+    expect(box().left).toBe('201px')
+    await pointer('pointerup', 301, 300)
+  })
+
+  it('does not pin when the double-click follows a move', async () => {
+    await openWithDraggedSelection()
+    await click(300, 300)
+    await pointer('pointerdown', 300, 300)
+    await pointer('pointermove', 340, 300)
+    await pointer('pointerup', 340, 300)
+    await click(340, 300)
+    await dblclick(340, 300)
+    expect(pinCalls).not.toHaveBeenCalled()
+  })
+
+  it('does not pin when a toolbar press splits the clicks', async () => {
+    await openWithDraggedSelection()
+    await click(300, 300)
+    const toolbar = host.querySelector('.capture-toolbar-wrap') as HTMLElement
+    toolbar.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 }))
+    await click(300, 300)
+    await dblclick(300, 300)
+    expect(pinCalls).not.toHaveBeenCalled()
+  })
+
+  it('ignores double-clicks on a resize handle or outside the selection', async () => {
+    await openWithDraggedSelection()
+    await click(500, 450)
+    await click(500, 450)
+    await dblclick(500, 450)
+    expect(pinCalls).not.toHaveBeenCalled()
+    expect(host.querySelectorAll('.capture-handle')).toHaveLength(8)
+
+    await click(900, 700)
+    await click(900, 700)
+    await dblclick(900, 700)
+    expect(pinCalls).not.toHaveBeenCalled()
+  })
+})
+
 describe('capture empty-state hint', () => {
   it('stays hidden while the default region is loading and after it is applied', async () => {
     app = createApp(CaptureOverlay)

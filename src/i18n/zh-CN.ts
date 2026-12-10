@@ -109,7 +109,7 @@ export default {
     zoomDrawingsDiscarded: '已退出放大，放大画面上的标注未保留',
   },
   capture: {
-    hint: '拖动选择区域 · Esc 取消',
+    hint: '拖动选择区域 · 双击贴图 · Esc 取消',
     copy: '复制',
     pin: '贴图',
     cancel: '取消',
@@ -353,7 +353,7 @@ export default {
       toggleAnnotation: '显示或隐藏标注层，可在「快捷键」中修改。',
       clearAll: '清空当前所有标注，可用撤销恢复。',
       togglePenetration: '标注层不拦截鼠标，可直接操作下层窗口。',
-      screenshot: '冻结屏幕后框选区域，可复制或把截图贴在桌面上。再按一次取消。',
+      screenshot: '冻结屏幕后框选区域，可复制或把截图贴在桌面上（双击选区直接贴图）。再按一次取消。',
       pin: '把剪贴板里的图片贴到桌面上（需先复制一张图片）。',
       zoom: '冻结当前屏幕并放大：移动鼠标平移，滚轮缩放，单击后可在放大画面上标注。平移时按 Esc 或再按一次快捷键退出，放大时画的内容不会保留。',
       zoomInOut: '最多放大 8 倍，方向键和 +/- 同样可用。',

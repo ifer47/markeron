@@ -110,7 +110,7 @@ export default {
     zoomDrawingsDiscarded: 'Left zoom; drawings on the zoomed view were not kept',
   },
   capture: {
-    hint: 'Drag to select a region · Esc to cancel',
+    hint: 'Drag to select a region · Double-click to pin · Esc to cancel',
     copy: 'Copy',
     pin: 'Pin',
     cancel: 'Cancel',
@@ -360,7 +360,7 @@ export default {
       clearAll: 'Clear every annotation; undo restores them.',
       togglePenetration: 'The overlay stops intercepting the mouse so the window underneath stays usable.',
       screenshot:
-        'Freeze the screen, select a region, then copy it or pin it above other windows. Press the shortcut again to cancel.',
+        'Freeze the screen, select a region, then copy it or pin it above other windows (double-click the selection to pin). Press the shortcut again to cancel.',
       pin: 'Pin the image currently on the clipboard to the desktop (copy an image first).',
       zoom: 'Freeze the screen and magnify it: move to pan, scroll to zoom, click to draw on the zoomed view. Esc while panning or the shortcut again exits; drawings made while zoomed are discarded.',
       zoomInOut: 'Up to 8x; the arrow keys and +/- work too.',

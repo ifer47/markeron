@@ -1,7 +1,10 @@
 import { describe, it, expect } from 'vitest'
 import {
   clampRect,
+  DRAG_SLOP,
+  exceedsDragSlop,
   hitTestHandle,
+  isPinDoubleClick,
   moveRect,
   normalizeRect,
   physicalSize,
@@ -108,5 +111,40 @@ describe('captureGeometry', () => {
     expect(fractional.height).toBeCloseTo(960, 2)
     // A missing/zero device scale must not divide by zero.
     expect(previewCssSize(800, 600, 0)).toEqual({ width: 800, height: 600 })
+  })
+  describe('exceedsDragSlop', () => {
+    const start = { x: 100, y: 100 }
+    it('treats jitter inside the dead zone as a click', () => {
+      expect(exceedsDragSlop(start, start)).toBe(false)
+      expect(exceedsDragSlop(start, { x: 101, y: 99 })).toBe(false)
+      expect(exceedsDragSlop(start, { x: 100 + DRAG_SLOP, y: 100 - DRAG_SLOP })).toBe(false)
+    })
+    it('starts a drag once either axis leaves the dead zone', () => {
+      expect(exceedsDragSlop(start, { x: 100 + DRAG_SLOP + 1, y: 100 })).toBe(true)
+      expect(exceedsDragSlop(start, { x: 100, y: 100 - DRAG_SLOP - 1 })).toBe(true)
+    })
+    it('honours a custom slop', () => {
+      expect(exceedsDragSlop(start, { x: 101, y: 100 }, 0)).toBe(true)
+    })
+  })
+  describe('isPinDoubleClick', () => {
+    const rect = { x: 100, y: 100, width: 200, height: 120 }
+    it('pins on two plain clicks inside the selection', () => {
+      expect(isPinDoubleClick(rect, { x: 200, y: 160 }, 2)).toBe(true)
+      expect(isPinDoubleClick(rect, { x: 200, y: 160 }, 5)).toBe(true)
+    })
+    it('ignores a double-click that followed a drag or resize', () => {
+      expect(isPinDoubleClick(rect, { x: 200, y: 160 }, 1)).toBe(false)
+      expect(isPinDoubleClick(rect, { x: 200, y: 160 }, 0)).toBe(false)
+    })
+    it('keeps resize handles and the outside area from pinning', () => {
+      expect(isPinDoubleClick(rect, { x: 300, y: 220 }, 2)).toBe(false)
+      expect(isPinDoubleClick(rect, { x: 200, y: 103 }, 2)).toBe(false)
+      expect(isPinDoubleClick(rect, { x: 50, y: 50 }, 2)).toBe(false)
+    })
+    it('needs a real selection', () => {
+      expect(isPinDoubleClick(null, { x: 200, y: 160 }, 2)).toBe(false)
+      expect(isPinDoubleClick({ x: 100, y: 100, width: 1, height: 1 }, { x: 100, y: 100 }, 2)).toBe(false)
+    })
   })
 })

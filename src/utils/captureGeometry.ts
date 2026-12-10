@@ -85,6 +85,24 @@ export function hitTestHandle(rect: Rect, x: number, y: number, tolerance = 8): 
   return null
 }
 
+/** Pointer travel (CSS px per axis) a press may jitter before moving or resizing the selection. */
+export const DRAG_SLOP = 3
+/** Whether the pointer has left the click dead zone around the press point. */
+export function exceedsDragSlop(start: Point, p: Point, slop = DRAG_SLOP): boolean {
+  return Math.abs(p.x - start.x) > slop || Math.abs(p.y - start.y) > slop
+}
+/**
+ * Whether a double-click should pin the selection.
+ *
+ * `clickStreak` counts consecutive presses that released without reshaping the
+ * selection; the browser also reports a drag followed by a quick click as a
+ * double-click, which must not pin. Handles stay reserved for resizing.
+ */
+export function isPinDoubleClick(rect: Rect | null, p: Point, clickStreak: number): boolean {
+  if (clickStreak < 2 || !rect || rect.width < 2 || rect.height < 2) return false
+  if (hitTestHandle(rect, p.x, p.y)) return false
+  return pointInRect(rect, p.x, p.y)
+}
 export function physicalSize(rect: Rect, scaleX: number, scaleY: number): { width: number; height: number } {
   return {
     width: Math.max(0, Math.round(rect.width * scaleX)),

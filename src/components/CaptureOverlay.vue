@@ -5,7 +5,9 @@ import { listen } from '@tauri-apps/api/event'
 import { useI18n } from '../i18n'
 import {
   clampRect,
+  exceedsDragSlop,
   hitTestHandle,
+  isPinDoubleClick,
   moveRect,
   normalizeRect,
   pointInRect,
@@ -34,8 +36,8 @@ const emit = defineEmits<{
 
 type DragAction =
   | { type: 'new'; start: Point; keepIfUnmoved: boolean; moved: boolean }
-  | { type: 'move'; start: Point; origin: Rect }
-  | { type: 'resize'; start: Point; origin: Rect; handle: ResizeHandle }
+  | { type: 'move'; start: Point; origin: Rect; moved: boolean }
+  | { type: 'resize'; start: Point; origin: Rect; handle: ResizeHandle; moved: boolean }
 
 const { t } = useI18n()
 
@@ -45,6 +47,8 @@ const deviceScale = ref(window.devicePixelRatio || 1)
 
 const selection = ref<Rect | null>(null)
 const drag = ref<DragAction | null>(null)
+/** Consecutive presses released without reshaping the selection (double-click to pin). */
+let clickStreak = 0
 const hoverHandle = ref<ResizeHandle | null>(null)
 const lastPointer = ref<Point | null>(null)
 const ready = ref(false)
@@ -241,9 +245,9 @@ function onPointerDown(event: PointerEvent) {
   } else if (rect) {
     const handle = hitTestHandle(rect, p.x, p.y)
     if (handle) {
-      drag.value = { type: 'resize', start: p, origin: { ...rect }, handle }
+      drag.value = { type: 'resize', start: p, origin: { ...rect }, handle, moved: false }
     } else if (pointInRect(rect, p.x, p.y)) {
-      drag.value = { type: 'move', start: p, origin: { ...rect } }
+      drag.value = { type: 'move', start: p, origin: { ...rect }, moved: false }
     } else {
       drag.value = { type: 'new', start: p, keepIfUnmoved: false, moved: false }
     }
@@ -278,7 +282,16 @@ function onPointerMove(event: PointerEvent) {
       drag.value = { ...action, moved: true }
     }
     selection.value = next
-  } else if (action.type === 'move') {
+    hoverHandle.value = null
+    return
+  }
+  // A click on the selection must not nudge it, or a double-click to pin would
+  // read as a move and the pinned region would shift by the jitter.
+  if (!action.moved) {
+    if (!exceedsDragSlop(action.start, p)) return
+    drag.value = { ...action, moved: true }
+  }
+  if (action.type === 'move') {
     selection.value = moveRect(
       action.origin,
       p.x - action.start.x,
@@ -310,6 +323,7 @@ function finishDrag(event?: PointerEvent) {
   if (!drag.value) return
   const action = drag.value
   drag.value = null
+  clickStreak = action.moved ? 0 : clickStreak + 1
   if (action.type === 'new' && !action.moved) {
     // A click (rather than a drag) keeps the hovered window locked in place.
     if (!action.keepIfUnmoved) selection.value = null
@@ -331,6 +345,21 @@ function onPointerUp(event: PointerEvent) {
 
 function onPointerCancel(event: PointerEvent) {
   finishDrag(event)
+  clickStreak = 0
+}
+
+/** A toolbar press never reaches finishDrag; it must still break a selection click run. */
+function onToolbarPointerDown() {
+  clickStreak = 0
+}
+
+/** Double-clicking inside the selection pins it, same as the toolbar Pin button. */
+function onDoubleClick(event: MouseEvent) {
+  if (!ready.value || busy.value || hoverResting.value || event.button !== 0) return
+  if (!isPinDoubleClick(selection.value, { x: event.clientX, y: event.clientY }, clickStreak)) return
+  clickStreak = 0
+  event.preventDefault()
+  void runAction('pin')
 }
 
 const HOVER_INTERVAL_MS = 50
@@ -380,6 +409,7 @@ async function runHover() {
 /** Right-click returns a locked/dragged selection to the moving hover preview. */
 function resetHover() {
   if (!ready.value || busy.value) return
+  clickStreak = 0
   hoverSeq += 1
   hoverPending = null
   if (hoverTimer) {
@@ -683,6 +713,7 @@ async function startCaptureUi(generation: number) {
   updateViewport()
   selection.value = null
   drag.value = null
+  clickStreak = 0
   hoverHandle.value = null
   lastPointer.value = null
   hoverResting.value = false
@@ -891,6 +922,7 @@ onUnmounted(() => {
     @pointermove="onPointerMove"
     @pointerup="onPointerUp"
     @pointercancel="onPointerCancel"
+    @dblclick="onDoubleClick"
     @contextmenu.prevent="resetHover"
   >
     <canvas v-if="localCaptureFrame" ref="localFrameCanvas" class="capture-frame" />
@@ -957,9 +989,10 @@ onUnmounted(() => {
         v-if="hasSelection && !drag && !busy"
         class="capture-toolbar-wrap"
         :style="{ top: toolbarTop }"
-        @pointerdown.stop
+        @pointerdown.stop="onToolbarPointerDown"
         @pointermove.stop
         @pointerup.stop
+        @dblclick.stop
       >
         <div class="capture-toolbar" :style="{ transform: `translateX(${toolbarOffset}px)` }">
           <button type="button" class="capture-tool" @click.stop="runAction('copy')">

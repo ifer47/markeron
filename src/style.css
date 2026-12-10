@@ -328,6 +328,21 @@ html:not(.settings) {
   }
 }
 
+/*
+ * Drawing overlay guide lines: 1px dashed, full screen. Dark dashes alternate with
+ * light ones so the line stays visible on both light and dark content.
+ */
+.overlay-guide-line--h {
+  width: 100vw;
+  height: 1px;
+  background-image: repeating-linear-gradient(to right, rgba(0, 0, 0, 0.6) 0 4px, rgba(255, 255, 255, 0.6) 4px 8px);
+}
+.overlay-guide-line--v {
+  width: 1px;
+  height: 100vh;
+  background-image: repeating-linear-gradient(to bottom, rgba(0, 0, 0, 0.6) 0 4px, rgba(255, 255, 255, 0.6) 4px 8px);
+}
+
 /* macOS transparent overlay: avoid white bleed at rounded corners */
 .overlay-panel-surface {
   -webkit-backface-visibility: hidden;

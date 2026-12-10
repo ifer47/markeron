@@ -510,6 +510,7 @@ const laserMode = ref<LaserMode>('trail')
 const cursorScale = ref<CursorScalePercent>(100)
 const autoRevertToPen = ref(false)
 const reverseArrowDirection = ref(false)
+const guideLines = ref(false)
 const inkTaper = ref(true)
 const preserveDrawings = ref(false)
 const whiteboardPreserveDrawings = ref(true)
@@ -550,6 +551,7 @@ onMounted(async () => {
   cursorScale.value = resolveCursorScale(cfg.general)
   autoRevertToPen.value = resolveAutoRevertToPen(cfg.general)
   reverseArrowDirection.value = cfg.general?.reverseArrowDirection ?? false
+  guideLines.value = cfg.general?.guideLines ?? false
   inkTaper.value = resolveInkTaper(cfg.general)
   preserveDrawings.value = cfg.general?.preserveDrawings ?? false
   whiteboardPreserveDrawings.value = cfg.general?.whiteboardPreserveDrawings ?? true
@@ -576,6 +578,7 @@ onMounted(async () => {
     cursorScale.value = resolveCursorScale(general)
     autoRevertToPen.value = resolveAutoRevertToPen(general)
     reverseArrowDirection.value = general?.reverseArrowDirection ?? false
+    guideLines.value = general?.guideLines ?? false
     inkTaper.value = resolveInkTaper(general)
     preserveDrawings.value = general?.preserveDrawings ?? false
     whiteboardPreserveDrawings.value = general?.whiteboardPreserveDrawings ?? true
@@ -859,6 +862,7 @@ onUnmounted(() => {
         :cursor-scale="cursorScale"
         :auto-revert-to-pen="autoRevertToPen"
         :reverse-arrow-direction="reverseArrowDirection"
+        :guide-lines="guideLines"
         :ink-taper="inkTaper"
         :preserve-drawings="preserveDrawings"
         :whiteboard-preserve-drawings="whiteboardPreserveDrawings"
@@ -874,6 +878,7 @@ onUnmounted(() => {
         @update:cursor-scale="cursorScale = $event"
         @update:auto-revert-to-pen="autoRevertToPen = $event"
         @update:reverse-arrow-direction="reverseArrowDirection = $event"
+        @update:guide-lines="guideLines = $event"
         @update:ink-taper="inkTaper = $event"
         @update:preserve-drawings="preserveDrawings = $event"
         @update:whiteboard-preserve-drawings="whiteboardPreserveDrawings = $event"

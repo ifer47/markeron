@@ -102,6 +102,8 @@ import {
   usesCrosshairCursor,
   type CrosshairCursorStyle,
 } from '../utils/crosshairCursor'
+import { shouldShowGuideLines, snapToDevicePixel } from '../utils/guideLines'
+import type { ReshapeHandleId } from '../composables/drawingReshape'
 import {
   cursorGlyph,
   cursorDropShadowFilter,
@@ -797,9 +799,13 @@ const pointerOverReshapeHandle = ref(false)
 const reshapeHandleCursor = ref('default')
 const isMoving = ref(false)
 const isReshaping = ref(false)
+/** Handle that started the current reshape; only meaningful while isReshaping. */
+const reshapeHandleId = ref<ReshapeHandleId | null>(null)
 const dragMode = ref<DragMode>('off')
 const penCursorStyle = ref<PenCursorStyle>('pen')
 const crosshairCursorStyle = ref<CrosshairCursorStyle>('crosshair')
+/** Settings: full-screen dashed guides through the pointer (see utils/guideLines). */
+const guideLinesEnabled = ref(false)
 const cursorScale = ref<CursorScalePercent>(100)
 const pointerModDown = ref(false)
 const preserveDrawings = ref(false)
@@ -1579,6 +1585,7 @@ async function onPointerDown(e: PointerEvent) {
       dragStartY = e.clientY
       isMoving.value = true
       reshapeHandleCursor.value = groupHandle.cursor
+      reshapeHandleId.value = groupHandle.id
       beginGroupReshape(groupHandle.id, pos)
       updateReshape({ x: e.clientX, y: e.clientY }, e.shiftKey, e.altKey)
       return
@@ -1593,6 +1600,7 @@ async function onPointerDown(e: PointerEvent) {
       dragStartY = e.clientY
       isMoving.value = true
       reshapeHandleCursor.value = reshapeHandle.cursor
+      reshapeHandleId.value = reshapeHandle.id
       beginReshape(action, reshapeHandle.id, pos)
       updateReshape({ x: e.clientX, y: e.clientY }, e.shiftKey, e.altKey)
       return
@@ -2214,6 +2222,7 @@ function getCursorHotspot(): { x: number; y: number } {
 }
 
 function updateCursorEl(x: number, y: number) {
+  updateGuideLineEls(x, y)
   if (!cursorEl.value) return
   if (currentTool.value === 'eraser') {
     // The glyph stays centered under the pointer when Ctrl+wheel resizes the eraser.
@@ -2280,6 +2289,56 @@ const canvasCursor = computed(() => {
 })
 
 const showCustomCursor = computed(() => wantsCustomCursor.value && hoveredPin.value === null)
+
+// Guide lines: positioned via transform next to the cursor, never painted into a canvas,
+// so undo, copy, capture and zoom never see them.
+const guideHorizontalEl = ref<HTMLDivElement | null>(null)
+const guideVerticalEl = ref<HTMLDivElement | null>(null)
+
+const showGuideLines = computed(() =>
+  shouldShowGuideLines({
+    enabled: guideLinesEnabled.value,
+    tool: currentTool.value,
+    reshapeHandle: isReshaping.value ? reshapeHandleId.value : null,
+    textBoxOpen: !!textBoxPos.value,
+    suppressed:
+      !active.value ||
+      !customCursorPositionReady.value ||
+      zoomPhase.value === 'pan' ||
+      penetrationMode.value ||
+      !!props.captureActive ||
+      hideUiForCapture.value ||
+      showQuickColors.value ||
+      toolbarPanelHovered.value ||
+      toolbarPanelDragging.value ||
+      hoveredPin.value !== null ||
+      !!showDragCursor.value,
+  }),
+)
+
+function updateGuideLineEls(x: number, y: number) {
+  if (!showGuideLines.value) return
+  const dpr = window.devicePixelRatio || 1
+  if (guideHorizontalEl.value) guideHorizontalEl.value.style.transform = `translateY(${snapToDevicePixel(y, dpr)}px)`
+  if (guideVerticalEl.value) guideVerticalEl.value.style.transform = `translateX(${snapToDevicePixel(x, dpr)}px)`
+}
+
+/**
+ * Guides stay hidden until their position is fresh. They often reappear after the
+ * pointer was over a pin or the toolbar (separate windows), where the overlay saw no
+ * pointermove, so lastPointerX/Y can be stale; re-read the OS pointer first.
+ */
+const guidePositionReady = ref(false)
+let guideSeedToken = 0
+watch(showGuideLines, async (visible) => {
+  const token = ++guideSeedToken
+  guidePositionReady.value = false
+  if (!visible) return
+  await seedPointerPosition()
+  if (token !== guideSeedToken || !showGuideLines.value) return
+  updateGuideLineEls(lastPointerX, lastPointerY)
+  guidePositionReady.value = true
+})
 
 // Fix cursor offset when switching tools/colors via shortcut while pointer is stationary
 watch([currentTool, currentColor, penCursorStyle, crosshairCursorStyle, cursorScale], () => {
@@ -2644,6 +2703,7 @@ onMounted(async () => {
     whiteboardPreserveDrawings.value = cfg.general?.whiteboardPreserveDrawings ?? true
     setAngleSnapStep(cfg.general?.angleSnapStep ?? 15)
     setReverseArrowDirection(cfg.general?.reverseArrowDirection ?? false)
+    guideLinesEnabled.value = cfg.general?.guideLines ?? false
     currentTheme = resolveThemePref(cfg.general)
     await applyTheme(currentTheme)
     stopThemeWatch = watchSystemTheme(() => currentTheme)
@@ -2670,6 +2730,7 @@ onMounted(async () => {
       whiteboardPreserveDrawings.value = event.payload.general?.whiteboardPreserveDrawings ?? true
       setAngleSnapStep(event.payload.general?.angleSnapStep ?? 15)
       setReverseArrowDirection(event.payload.general?.reverseArrowDirection ?? false)
+      guideLinesEnabled.value = event.payload.general?.guideLines ?? false
       currentTheme = resolveThemePref(event.payload.general)
       void applyTheme(currentTheme)
     }),
@@ -3689,6 +3750,20 @@ function exitDrawing(reason: 'keyboard' | 'toolbar' | 'unknown' = 'unknown') {
         />
       </svg>
     </div>
+
+    <!-- Guide lines: full-screen 1px dashed crosshair through the pointer (settings toggle) -->
+    <div
+      v-show="showGuideLines && guidePositionReady"
+      ref="guideHorizontalEl"
+      class="overlay-guide-line--h fixed top-0 left-0 pointer-events-none"
+      style="z-index: 100009; will-change: transform"
+    />
+    <div
+      v-show="showGuideLines && guidePositionReady"
+      ref="guideVerticalEl"
+      class="overlay-guide-line--v fixed top-0 left-0 pointer-events-none"
+      style="z-index: 100009; will-change: transform"
+    />
 
     <TextBox
       v-if="active && textBoxPos && !hideUiForCapture"

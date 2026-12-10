@@ -260,6 +260,9 @@ export default {
     reverseArrowDirection: 'Reverse arrow direction',
     reverseArrowDirectionDesc:
       'The arrowhead lands where you press and dragging pulls out the tail, so you can pin the target first. When off, arrows draw the default way: the press point is the tail and the release point is the head.',
+    guideLines: 'Guide lines',
+    guideLinesDesc:
+      'Show full-screen dashed horizontal and vertical lines through the pointer, so you can check whether far-apart points line up. They appear with the line, arrow, rectangle, ellipse, stamp and text tools, and while dragging the endpoint or corner of a selected shape. They are never drawn, copied or saved.',
     inkTaper: 'Brush strokes',
     inkTaperDesc:
       'Pen width follows how fast you write — thin when you race, thick when you dwell — with a short, sharp landing and a long trailing tail, so handwriting looks brushed. The highlighter stays uniform, and lines and shapes carry no taper. Works with a mouse, touch and stylus alike; turn it off for uniform round ends.',

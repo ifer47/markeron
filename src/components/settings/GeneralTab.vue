@@ -87,6 +87,7 @@ const props = defineProps<{
   cursorScale: CursorScalePercent
   autoRevertToPen: boolean
   reverseArrowDirection: boolean
+  guideLines: boolean
   inkTaper: boolean
   preserveDrawings: boolean
   whiteboardPreserveDrawings: boolean
@@ -106,6 +107,7 @@ const emit = defineEmits<{
   'update:cursorScale': [value: CursorScalePercent]
   'update:autoRevertToPen': [value: boolean]
   'update:reverseArrowDirection': [value: boolean]
+  'update:guideLines': [value: boolean]
   'update:inkTaper': [value: boolean]
   'update:preserveDrawings': [value: boolean]
   'update:whiteboardPreserveDrawings': [value: boolean]
@@ -324,6 +326,26 @@ async function toggleReverseArrowDirection() {
     await invoke('save_general', { general: cfg.general })
   } catch (error) {
     console.error('Failed to save reverse-arrow-direction setting:', error)
+  }
+}
+
+async function toggleGuideLines() {
+  const newValue = !props.guideLines
+  emit('update:guideLines', newValue)
+  try {
+    const cfg = await invoke<AppConfig>('get_config')
+    if (!cfg.general)
+      cfg.general = {
+        dragMode: props.dragMode,
+        guideLines: newValue,
+        preserveDrawings: false,
+        whiteboardPreserveDrawings: true,
+        angleSnapStep: props.angleSnapStep,
+      }
+    cfg.general.guideLines = newValue
+    await invoke('save_general', { general: cfg.general })
+  } catch (error) {
+    console.error('Failed to save guide-lines setting:', error)
   }
 }
 
@@ -746,6 +768,26 @@ async function commitAngleSnapStep(step: number) {
           </button>
         </div>
         <p class="settings-card-desc">{{ t('settings.reverseArrowDirectionDesc') }}</p>
+      </div>
+
+      <div class="settings-card">
+        <div class="settings-card-row">
+          <span class="settings-text-label">{{ t('settings.guideLines') }}</span>
+          <button
+            role="switch"
+            :aria-checked="guideLines"
+            :aria-label="t('settings.guideLines')"
+            class="relative w-8 h-4.5 rounded-full transition-colors duration-200 cursor-pointer border-none p-0 outline-none shadow-inner"
+            :class="guideLines ? 'settings-toggle-on' : 'settings-toggle-off'"
+            @click="toggleGuideLines"
+          >
+            <span
+              class="absolute top-0.5 left-0.5 size-3.5 rounded-full bg-white shadow-md transition-transform duration-200"
+              :class="guideLines ? 'translate-x-3.5' : 'translate-x-0'"
+            />
+          </button>
+        </div>
+        <p class="settings-card-desc">{{ t('settings.guideLinesDesc') }}</p>
       </div>
 
       <div class="settings-card">

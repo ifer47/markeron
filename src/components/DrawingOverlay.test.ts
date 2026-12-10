@@ -25,6 +25,8 @@ const native = {
   zoomCapture: null as (() => unknown) | null,
   /** Overrides the submit_capture_frame reply; default accepts the frame. */
   submitCaptureFrame: null as (() => unknown) | null,
+  /** Overrides the get_overlay_pointer_position reply (OS cursor in overlay px). */
+  pointerPosition: null as { x: number; y: number; screenX: number; screenY: number } | null,
   config: {
     shortcuts: {
       toggleDrawing: 'Control+Shift+D',
@@ -151,10 +153,12 @@ beforeEach(async () => {
   native.calls = []
   native.zoomCapture = null
   native.submitCaptureFrame = null
+  native.pointerPosition = null
   localCaptureFrame.value = null
   native.config.general.defaultEntryMode = 'screen'
   native.config.general.preserveDrawings = false
   native.config.general.autoRevertToPen = false
+  native.config.general.guideLines = false
   native.config.general.toolbarVisibility = 'space'
   // Keep the overlay, drawing composable and event bridge real; replace only
   // native IPC and browser APIs unavailable in jsdom.
@@ -166,6 +170,7 @@ beforeEach(async () => {
       if (command === 'zoom_capture') return native.zoomCapture ? native.zoomCapture() : zoomFrame(4, 4)
       if (command === 'submit_capture_frame' && native.submitCaptureFrame) return native.submitCaptureFrame()
       if (command === 'get_capture_generation') return 7
+      if (command === 'get_overlay_pointer_position') return native.pointerPosition
       if (command === 'raise_toolbar' && native.raiseToolbarBarrier) return native.raiseToolbarBarrier
       const event =
         payload && typeof payload === 'object' && 'event' in payload
@@ -270,6 +275,73 @@ it('hides the pen over pins and restores it at the next canvas position without 
   expect(cursor.style.transform).toBe('translate(288px, 174px)')
   expect(native.state?.currentTool).toBe('pen')
   expect(native.state?.penetrationMode).toBe(false)
+})
+
+describe('guide lines (issue #109)', () => {
+  function guides() {
+    return {
+      h: host.querySelector('.overlay-guide-line--h') as HTMLElement,
+      v: host.querySelector('.overlay-guide-line--v') as HTMLElement,
+    }
+  }
+
+  it('stays hidden when the setting is off', async () => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'selectTool', tool: 'line' })
+    await pointerMove({ clientX: 120, clientY: 90 })
+    expect(guides().h.style.display).toBe('none')
+    expect(guides().v.style.display).toBe('none')
+  })
+
+  it('follows the pointer with the line tool, while hovering and while drawing', async () => {
+    native.config.general.guideLines = true
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'selectTool', tool: 'line' })
+    await pointerMove({ clientX: 120, clientY: 90, buttons: 0 })
+    const { h, v } = guides()
+    expect(h.style.display).not.toBe('none')
+    expect(h.style.transform).toBe('translateY(90px)')
+    expect(v.style.transform).toBe('translateX(120px)')
+
+    await pointerDown({ clientX: 120, clientY: 90 })
+    await pointerMove({ clientX: 400, clientY: 260 })
+    expect(h.style.display).not.toBe('none')
+    expect(h.style.transform).toBe('translateY(260px)')
+    expect(v.style.transform).toBe('translateX(400px)')
+    await pointerUp({ clientX: 400, clientY: 260 })
+  })
+
+  it('stays hidden for freehand tools and over pins', async () => {
+    native.config.general.guideLines = true
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await pointerMove({ clientX: 120, clientY: 90, buttons: 0 })
+    expect(guides().h.style.display).toBe('none')
+
+    await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'selectTool', tool: 'stamp' })
+    await pointerMove({ clientX: 130, clientY: 95, buttons: 0 })
+    expect(guides().h.style.display).not.toBe('none')
+    await sendEvent(PIN_HOVER_EVENT, { label: 'pin-1', hovered: true })
+    expect(guides().h.style.display).toBe('none')
+  })
+
+  it('reappears at the real pointer after a pin, not where the overlay last saw it', async () => {
+    native.config.general.guideLines = true
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'selectTool', tool: 'line' })
+    await pointerMove({ clientX: 120, clientY: 90, buttons: 0 })
+    await sendEvent(PIN_HOVER_EVENT, { label: 'pin-1', hovered: true })
+    // The pointer moved on over the pin window; the overlay saw none of it.
+    native.pointerPosition = { x: 500, y: 320, screenX: 500, screenY: 320 }
+    await sendEvent(PIN_HOVER_EVENT, { label: 'pin-1', hovered: false })
+    const { h, v } = guides()
+    expect(h.style.display).not.toBe('none')
+    expect(h.style.transform).toBe('translateY(320px)')
+    expect(v.style.transform).toBe('translateX(500px)')
+  })
 })
 
 describe('overlay tool selection across sessions', () => {

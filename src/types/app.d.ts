@@ -40,6 +40,8 @@ export interface AppConfig {
     autoRevertToPen?: boolean
     /** Arrow head at the press point, tail follows the pointer. Default off. */
     reverseArrowDirection?: boolean
+    /** Full-screen dashed guide lines through the pointer for precise placement. Default off. */
+    guideLines?: boolean
     /**
      * 毛笔字效果: pen width follows nib speed, with a 露锋 entry and a 出锋 exit.
      * The config key predates the brush profile — it still gates both. Default on.

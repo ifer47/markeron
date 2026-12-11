@@ -59,8 +59,10 @@ export interface KeyboardActions {
   showCrosshairTip?: () => void
   /** Cycle solid → dashed → dotted (D) or reverse (Shift+D). */
   cycleShapeDash?: (direction: 1 | -1) => void
-  /** Toggle solid fill for rect / ellipse (F). */
-  toggleShapeFill?: () => void
+  /** Step fill opacity for rect / ellipse: +1 = F, -1 = Shift+F. */
+  cycleShapeFill?: (direction: 1 | -1) => void
+  /** Toggle the border of filled rect / ellipse (B). */
+  toggleShapeBorder?: () => void
   /** Arrow-key nudge of the current selection (Shift = 10px). */
   nudgeSelected?: (dx: number, dy: number) => boolean
   /** Double-press V: select all, or clear when everything is selected. */
@@ -271,18 +273,31 @@ export function createKeyDownHandler(ctx: KeyboardContext, actions: KeyboardActi
 
     // Stroke dash cycle (pen, line, arrow, rect, ellipse): D forward, Shift+D reverse.
     // Ignore Ctrl/Meta so we don't steal OS chords (e.g. ⌘D / Ctrl+D).
-    // Non-dashable tools no-op inside cycleShapeDash (no tip).
+    // Works from any tool: it sets the session style for the next dashable stroke,
+    // including modifier-held temporary shapes.
     if ((e.key === 'd' || e.key === 'D') && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault()
       actions.cycleShapeDash?.(e.shiftKey ? -1 : 1)
       return
     }
 
-    // Solid fill toggle (rect, ellipse): F. Ignore modifiers so OS chords (⌘F / Ctrl+F) pass.
-    if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+    // Fill opacity cycle (rect, ellipse): F forward, Shift+F reverse. Works from any
+    // tool, so Ctrl / Shift + drag temporary shapes pick it up.
+    // Ignore Ctrl/Meta/Alt so OS chords (⌘F / Ctrl+F) pass; ignore auto-repeat so
+    // holding F does not race through the steps.
+    if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault()
       if (e.repeat) return
-      actions.toggleShapeFill?.()
+      actions.cycleShapeFill?.(e.shiftKey ? -1 : 1)
+      return
+    }
+
+    // Border toggle for filled rect / ellipse: B, from any tool. Shift is allowed so it
+    // still works while Shift is held for a temporary ellipse; Ctrl/Meta/Alt pass through.
+    if ((e.key === 'b' || e.key === 'B') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault()
+      if (e.repeat) return
+      actions.toggleShapeBorder?.()
       return
     }
 

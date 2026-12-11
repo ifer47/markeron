@@ -533,7 +533,7 @@ describe('drawingRender solid fill', () => {
 
   it('fills a filled rect in its color, then strokes the outline on top', () => {
     const calls: string[] = []
-    drawActionDirect(makeShapeContext(calls), shape('rect', { fill: true }))
+    drawActionDirect(makeShapeContext(calls), shape('rect', { fill: 1 }))
     expect(calls).toEqual(['fill:#123456', 'stroke'])
   })
 
@@ -543,17 +543,59 @@ describe('drawingRender solid fill', () => {
     expect(calls).toEqual(['stroke'])
   })
 
-  it('fills a filled circle without drawing the hidden centre dot', () => {
+  it('fills a solid circle without drawing the hidden centre dot', () => {
     const calls: string[] = []
-    drawActionDirect(makeShapeContext(calls), shape('ellipse', { fill: true }))
+    drawActionDirect(makeShapeContext(calls), shape('ellipse', { fill: 1 }))
     expect(calls).toEqual(['fill:#123456', 'stroke'])
+  })
+
+  it('paints a translucent fill at its level × the action opacity and strokes at full opacity', () => {
+    const calls: string[] = []
+    const ctx = makeShapeContext(calls)
+    const alphas: Record<string, number> = {}
+    ctx.fill = vi.fn(() => {
+      alphas.fill = ctx.globalAlpha
+      calls.push('fill')
+    }) as unknown as CanvasRenderingContext2D['fill']
+    ctx.stroke = vi.fn(() => {
+      alphas.stroke = ctx.globalAlpha
+      calls.push('stroke')
+    }) as unknown as CanvasRenderingContext2D['stroke']
+    drawActionDirect(ctx, shape('rect', { fill: 0.25, opacity: 0.8 }))
+    expect(calls).toEqual(['fill', 'stroke'])
+    expect(alphas.fill).toBeCloseTo(0.2)
+    expect(alphas.stroke).toBeCloseTo(0.8)
+  })
+
+  it('keeps the centre dot on a translucent circle', () => {
+    const calls: string[] = []
+    drawActionDirect(makeShapeContext(calls), shape('ellipse', { fill: 0.5 }))
+    expect(calls).toEqual(['fill:#123456', 'stroke', 'arc', 'fill:#123456'])
+  })
+
+  it('paints a borderless block as fill only', () => {
+    const calls: string[] = []
+    drawActionDirect(makeShapeContext(calls), shape('rect', { fill: 0.25, borderless: true }))
+    expect(calls).toEqual(['fill:#123456'])
+  })
+
+  it('draws a borderless circle without its centre dot', () => {
+    const calls: string[] = []
+    drawActionDirect(makeShapeContext(calls), shape('ellipse', { fill: 0.5, borderless: true }))
+    expect(calls).toEqual(['fill:#123456'])
+  })
+
+  it('keeps the border of an unfilled shape flagged borderless', () => {
+    const calls: string[] = []
+    drawActionDirect(makeShapeContext(calls), shape('rect', { borderless: true }))
+    expect(calls).toEqual(['stroke'])
   })
 
   it('ignores the fill flag on tools that cannot be filled', () => {
     const calls: string[] = []
     const ctx = makeShapeContext(calls)
     Object.assign(ctx, { moveTo: vi.fn(), lineTo: vi.fn() })
-    drawActionDirect(ctx, { ...shape('rect', { fill: true }), tool: 'line' })
+    drawActionDirect(ctx, { ...shape('rect', { fill: 1 }), tool: 'line' })
     expect(calls).toEqual(['stroke'])
   })
 })

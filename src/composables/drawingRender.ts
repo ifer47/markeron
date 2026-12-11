@@ -8,7 +8,13 @@ import {
   sampleQuadratic,
   textInkBox,
 } from './drawingGeometry'
-import { isDashableTool, isFilledShape, isNonSolidDashStyle, shapeDashPattern } from '../constants/tools'
+import {
+  hasShapeBorder,
+  isDashableTool,
+  isNonSolidDashStyle,
+  shapeDashPattern,
+  shapeFillAlpha,
+} from '../constants/tools'
 import { getActiveTextOutline } from '../constants/textOutline'
 import {
   stampContrastColor,
@@ -286,14 +292,27 @@ export function drawCurvedArrow(ctx: CanvasRenderingContext2D, points: Point[], 
 }
 
 /**
- * Rectangle from diagonal corners. `fill` paints the interior with the current fill style
- * first; the stroke still runs on top so the block keeps the outline's outer edge.
+ * Fill the current path at `fill` × the context's alpha, leaving the alpha untouched for
+ * the stroke that follows. `fill` ≤ 0 paints nothing.
  */
-export function drawRect(ctx: CanvasRenderingContext2D, start: Point, end: Point, fill = false) {
+function fillPathAt(ctx: CanvasRenderingContext2D, fill: number) {
+  if (!(fill > 0)) return
+  const alpha = ctx.globalAlpha
+  ctx.globalAlpha = alpha * Math.min(1, fill)
+  ctx.fill()
+  ctx.globalAlpha = alpha
+}
+
+/**
+ * Rectangle from diagonal corners. `fill` (0–1) paints the interior with the current fill
+ * style at that opacity first; the stroke still runs on top at full opacity so the block
+ * keeps the outline's outer edge. `stroke` = false paints the fill alone (borderless).
+ */
+export function drawRect(ctx: CanvasRenderingContext2D, start: Point, end: Point, fill = 0, stroke = true) {
   ctx.beginPath()
   ctx.rect(start.x, start.y, end.x - start.x, end.y - start.y)
-  if (fill) ctx.fill()
-  ctx.stroke()
+  fillPathAt(ctx, fill)
+  if (stroke) ctx.stroke()
 }
 
 /** True when the axis-aligned ellipse from diagonal corners is effectively a circle. */
@@ -322,7 +341,7 @@ export function drawEllipse(
   ctx: CanvasRenderingContext2D,
   start: Point,
   end: Point,
-  options?: { lineWidth?: number; showCenter?: boolean; fill?: boolean },
+  options?: { lineWidth?: number; showCenter?: boolean; fill?: number; stroke?: boolean },
 ) {
   const cx = (start.x + end.x) / 2
   const cy = (start.y + end.y) / 2
@@ -331,11 +350,14 @@ export function drawEllipse(
 
   ctx.beginPath()
   ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2)
-  if (options?.fill) ctx.fill()
-  ctx.stroke()
+  const fill = options?.fill ?? 0
+  const stroke = options?.stroke !== false
+  fillPathAt(ctx, fill)
+  if (stroke) ctx.stroke()
 
-  // A filled disc hides its own centre dot, so skip it.
-  const showCenter = options?.showCenter !== false && !options?.fill && isAxisAlignedCircle(start, end)
+  // A solid disc hides its own centre dot, so skip it; a translucent one still shows it.
+  // A borderless disc is a highlight, not a geometry figure, so it has no dot either.
+  const showCenter = options?.showCenter !== false && stroke && fill < 1 && isAxisAlignedCircle(start, end)
   if (showCenter) {
     drawCircleCenter(ctx, cx, cy, options?.lineWidth ?? ctx.lineWidth)
   }
@@ -588,9 +610,10 @@ export function drawActionDirect(
         ctx.rotate(rot)
         ctx.translate(-cx, -cy)
       }
-      const fill = isFilledShape(action)
-      if (action.tool === 'rect') drawRect(ctx, pts[0], pts[1], fill)
-      else drawEllipse(ctx, pts[0], pts[1], { lineWidth: action.lineWidth, fill })
+      const fill = shapeFillAlpha(action)
+      const stroke = hasShapeBorder(action)
+      if (action.tool === 'rect') drawRect(ctx, pts[0], pts[1], fill, stroke)
+      else drawEllipse(ctx, pts[0], pts[1], { lineWidth: action.lineWidth, fill, stroke })
       break
     }
   }

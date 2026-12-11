@@ -1,7 +1,7 @@
 import type { DrawAction, Point } from './drawingTypes'
 import { textOutlinePadding } from '../constants/textOutline'
 import { stampBboxPad, stampRadius } from '../constants/stamp'
-import { isFilledShape, isNonSolidDashStyle } from '../constants/tools'
+import { hasShapeBorder, isFilledShape, isNonSolidDashStyle, shapeFillAlpha } from '../constants/tools'
 import {
   brushProfileFor,
   connectingQuadPoints,
@@ -384,6 +384,8 @@ export function perfectCircleCornersFromCenter(center: Point, pointer: Point): {
 export function hitTestAction(action: DrawAction, p: Point, extraMargin = 0, fillInterior = true): boolean {
   const pts = action.points
   if (pts.length === 0) return false
+  // A borderless block has no outline to grab: without its interior nothing is visible.
+  if (!fillInterior && !hasShapeBorder(action)) return false
 
   const bbox = action.bbox
   if (bbox) {
@@ -830,8 +832,15 @@ export function stampInkBox(action: DrawAction): { x1: number; y1: number; x2: n
  * eraser would start removing a stroke while its own glyph is still far away. This test
  * compares the *paint itself* against the footprint, so erasing starts when the visible
  * eraser glyph — stroke plus its AA/shadow halo — touches the ink.
+ *
+ * `fillInterior` = false ignores the interior of a filled rect / ellipse, so only its
+ * outline counts; see {@link classifyFootprintHit}.
  */
-export function hitTestActionWithFootprint(action: DrawAction, footprint: EraserFootprint): boolean {
+export function hitTestActionWithFootprint(
+  action: DrawAction,
+  footprint: EraserFootprint,
+  fillInterior = true,
+): boolean {
   const pts = action.points
   if (pts.length === 0) return false
 
@@ -985,8 +994,8 @@ export function hitTestActionWithFootprint(action: DrawAction, footprint: Eraser
         { x: rect.x1, y: rect.y1 },
         { x: rect.x0, y: rect.y1 },
       ]
-      // A solid block is erased by touching its interior too.
-      if (isFilledShape(action) && distanceConvexPolygons(local, corners) <= reach) return true
+      // A filled block is erased by touching its interior too.
+      if (fillInterior && isFilledShape(action) && distanceConvexPolygons(local, corners) <= reach) return true
       for (let i = 0; i < corners.length; i++) {
         if (distanceSegmentToConvexPolygon(corners[i], corners[(i + 1) % corners.length], local) <= reach) {
           return true
@@ -1012,7 +1021,7 @@ export function hitTestActionWithFootprint(action: DrawAction, footprint: Eraser
       const { rx, ry } = ellipse
       // A solid disc is erased by touching its interior too: a footprint vertex inside the
       // ellipse, or the footprint covering the centre. Edge crossings fall to the ring test.
-      if (isFilledShape(action)) {
+      if (fillInterior && isFilledShape(action)) {
         const centre = { x: ellipse.cx, y: ellipse.cy }
         if (pointInConvexPolygon(centre, local)) return true
         for (const v of local) {
@@ -1034,4 +1043,59 @@ export function hitTestActionWithFootprint(action: DrawAction, footprint: Eraser
     default:
       return false
   }
+}
+
+/**
+ * How the eraser footprint touches an action: `ink` = visible stroke, outline or glyph;
+ * `interior` = only the inside of a filled rect / ellipse; `none` = not at all.
+ */
+export type FootprintHitKind = 'none' | 'ink' | 'interior'
+
+export function classifyFootprintHit(action: DrawAction, footprint: EraserFootprint): FootprintHitKind {
+  // A borderless block has no visible outline: all of it is interior.
+  if (!hasShapeBorder(action)) return hitTestActionWithFootprint(action, footprint, true) ? 'interior' : 'none'
+  if (hitTestActionWithFootprint(action, footprint, false)) return 'ink'
+  if (isFilledShape(action) && hitTestActionWithFootprint(action, footprint, true)) return 'interior'
+  return 'none'
+}
+
+/**
+ * Object-eraser rule for one footprint sample: erase what lies on top first.
+ *
+ * `hits` are the actions the footprint touches, topmost first. Ink hits are always
+ * removed. A filled shape touched only on its interior is removed unless the same
+ * sample also touches other visible ink — ink above it, or ink below it showing
+ * through a translucent fill. In that case the shape is protected instead, and stays
+ * protected for the rest of the gesture (`isProtected`), so sweeping across the gaps
+ * between handwriting inside a highlight never takes the highlight with it. The
+ * outline still removes a protected shape. Ink hidden under a solid block that stays
+ * is left alone; when the block itself is erased, the ink under it goes too, as before.
+ */
+export function resolveObjectEraserSample(
+  hits: readonly { action: DrawAction; kind: FootprintHitKind }[],
+  isProtected: (action: DrawAction) => boolean,
+): { remove: DrawAction[]; protect: DrawAction[] } {
+  const remove: DrawAction[] = []
+  const protect: DrawAction[] = []
+  // Walking top-down: once a solid block stays on the canvas, the ink beneath it at
+  // this spot is hidden, so the eraser must not reach through and take it.
+  let coveredBySolid = false
+  for (let i = 0; i < hits.length; i++) {
+    const hit = hits[i]
+    if (hit.kind === 'ink') {
+      if (!coveredBySolid) remove.push(hit.action)
+      continue
+    }
+    if (hit.kind !== 'interior') continue
+    const translucent = shapeFillAlpha(hit.action) < 1
+    const showsOtherInk = hits.some((other, j) => j !== i && other.kind === 'ink' && (j < i || translucent))
+    let stays = true
+    if (showsOtherInk) protect.push(hit.action)
+    else if (!isProtected(hit.action)) {
+      remove.push(hit.action)
+      stays = false
+    }
+    if (stays && !translucent) coveredBySolid = true
+  }
+  return { remove, protect }
 }

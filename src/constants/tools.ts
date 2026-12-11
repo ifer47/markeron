@@ -133,7 +133,7 @@ const STROKE_TOOLS = new Set<Tool>(['pen', 'laser', 'arrow', 'rect', 'ellipse', 
 /** Tools that honor the session stroke dash style (D / Shift+D). */
 const DASHABLE_TOOLS = new Set<Tool>(['pen', 'line', 'arrow', 'rect', 'ellipse'])
 
-/** Closed shapes that can be painted as a solid block (F). */
+/** Closed shapes that can have an interior fill (F / Shift+F). */
 const FILLABLE_TOOLS = new Set<Tool>(['rect', 'ellipse'])
 
 /** Solid → dashed → dotted → solid (D); Shift+D reverses. */
@@ -159,9 +159,44 @@ export function isFillableTool(tool: Tool): boolean {
   return FILLABLE_TOOLS.has(tool)
 }
 
-/** True when the action is a closed shape painted as a solid block. */
-export function isFilledShape(action: { tool: Tool; fill?: boolean }): boolean {
-  return action.fill === true && FILLABLE_TOOLS.has(action.tool)
+/**
+ * Fill opacity steps for rect / ellipse: outline → 25% → 50% → 75% → solid (F);
+ * Shift+F reverses. `0` = outline only.
+ */
+export const SHAPE_FILL_LEVELS: readonly number[] = [0, 0.25, 0.5, 0.75, 1]
+/**
+ * Snap a stored fill to the nearest step. Legacy `true` = solid; anything else
+ * that is not a positive finite number = outline only.
+ */
+export function normalizeShapeFill(value: unknown): number {
+  if (value === true) return 1
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return 0
+  let best = SHAPE_FILL_LEVELS[0]
+  for (const level of SHAPE_FILL_LEVELS) {
+    if (Math.abs(level - value) < Math.abs(best - value)) best = level
+  }
+  return best
+}
+/** `direction` +1 = F (more opaque), -1 = Shift+F. Wraps at both ends. */
+export function nextShapeFill(current: number, direction: 1 | -1 = 1): number {
+  const i = SHAPE_FILL_LEVELS.indexOf(normalizeShapeFill(current))
+  const len = SHAPE_FILL_LEVELS.length
+  return SHAPE_FILL_LEVELS[(i + direction + len) % len]
+}
+/** Fill opacity (relative to the action's own opacity) to paint; 0 when the tool cannot be filled. */
+export function shapeFillAlpha(action: { tool: Tool; fill?: number }): number {
+  return FILLABLE_TOOLS.has(action.tool) ? normalizeShapeFill(action.fill) : 0
+}
+/** True when the action is a closed shape with any interior fill (hit-testable from inside). */
+export function isFilledShape(action: { tool: Tool; fill?: number }): boolean {
+  return shapeFillAlpha(action) > 0
+}
+/**
+ * False only for a filled rect / ellipse switched to borderless (B). Every other
+ * action keeps its stroke, so an unfilled shape can never become invisible.
+ */
+export function hasShapeBorder(action: { tool: Tool; fill?: number; borderless?: boolean }): boolean {
+  return !(action.borderless === true && isFilledShape(action))
 }
 
 export function normalizeStrokeDashStyle(value: unknown): StrokeDashStyle {

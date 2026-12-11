@@ -12,7 +12,9 @@ import {
   rotatePointAround,
   updateShapeHitCache,
   hitTestAction,
-  hitTestActionWithFootprint,
+  classifyFootprintHit,
+  resolveObjectEraserSample,
+  type FootprintHitKind,
   isLockedInkAction,
   perfectCircleCornersFromCenter,
   snapPointToAngle,
@@ -105,16 +107,23 @@ import {
   highlighterLineWidth,
   isDashableTool,
   isFillableTool,
+  isFilledShape,
   isNonSolidDashStyle,
   isStrokeTool,
+  nextShapeFill,
   nextStrokeDashStyle,
+  normalizeShapeFill,
   normalizeStrokeDashStyle,
   resolveLineWidths,
+  shapeFillAlpha,
   toolLineWidthGroup,
   type StrokeDashStyle,
   type ToolLineWidths,
 } from '../constants/tools'
 import { COLOR_PALETTE } from '../constants/colors'
+
+/** Fill state of a rect / ellipse, restored together by F / B undo. */
+type ShapeFillSnapshot = Pick<DrawAction, 'fill' | 'borderless'>
 
 const HIT_GRID_SIZE = 192
 const HIT_GRID_MAX_CELLS = 64
@@ -157,8 +166,10 @@ export function useDrawing(
   const laserMode = ref<LaserMode>('trail')
   /** Session stroke dash style for pen / shapes (D / Shift+D). */
   const shapeDashStyle = ref<StrokeDashStyle>('solid')
-  /** Session solid fill for rect / ellipse (F). */
-  const shapeFill = ref(false)
+  /** Session fill opacity for rect / ellipse, one of `SHAPE_FILL_LEVELS` (F / Shift+F). 0 = outline. */
+  const shapeFill = ref(0)
+  /** Session borderless for filled rect / ellipse (B). Always false while `shapeFill` is 0. */
+  const shapeBorderless = ref(false)
 
   /** Live ink buffer needs rebake (declared early for mid-gesture width sync). */
   let inkPreviewDirty = true
@@ -285,40 +296,115 @@ export function useDrawing(
     return true
   }
 
-  /** Set the session fill used by the next rect / ellipse; also applies to the shape being drawn. */
-  function setShapeFill(fill: boolean) {
-    shapeFill.value = fill
+  /**
+   * Set the session fill used by the next rect / ellipse; also applies to the shape being drawn.
+   * Going back to outline only restores the border, so the shape can never vanish.
+   */
+  function setShapeFill(fill: number) {
+    const next = normalizeShapeFill(fill)
+    shapeFill.value = next
+    if (next === 0) shapeBorderless.value = false
     const action = currentAction.value
     if (isDrawing.value && action && isFillableTool(action.tool)) {
-      action.fill = fill ? true : undefined
+      action.fill = next > 0 ? next : undefined
+      if (next === 0) action.borderless = undefined
       previewDirty = true
       scheduleRender()
     }
   }
 
   /**
-   * Toggle solid fill on the selected rect / ellipse actions (F).
-   * Mixed selections all follow the first target's flipped state.
+   * Set the session border used by the next filled rect / ellipse (B); also applies to the
+   * shape being drawn. Returns false (and changes nothing) while the session has no fill,
+   * since a borderless outline-only shape would be invisible.
+   */
+  function setShapeBorderless(borderless: boolean): boolean {
+    if (borderless && shapeFill.value === 0) return false
+    shapeBorderless.value = borderless
+    const action = currentAction.value
+    if (isDrawing.value && action && isFillableTool(action.tool)) {
+      action.borderless = borderless ? true : undefined
+      previewDirty = true
+      scheduleRender()
+    }
+    return true
+  }
+
+  function fillSnapshot(action: DrawAction): ShapeFillSnapshot {
+    return { fill: action.fill, borderless: action.borderless }
+  }
+
+  function applyFillSnapshot(action: DrawAction, snapshot: ShapeFillSnapshot) {
+    action.fill = snapshot.fill
+    action.borderless = snapshot.borderless
+  }
+
+  /**
+   * Toggle the border of the selected filled rect / ellipse actions (B).
+   * Mixed selections all follow the first filled target's flipped state.
+   * Returns the new state, `none` when the selection has no rect / ellipse (the caller falls back to
+   * the session border), and `needsFill` when it has some but none is filled.
+   */
+  function toggleSelectedBorder(): 'bordered' | 'borderless' | 'none' | 'needsFill' {
+    const fillable = selectedActions.value.filter(
+      (action) => isFillableTool(action.tool) && history.indexOf(action) !== -1,
+    )
+    if (fillable.length === 0) return 'none'
+    const targets = fillable.filter((action) => isFilledShape(action))
+    if (targets.length === 0) return 'needsFill'
+
+    const nextBorderless = targets[0].borderless === true ? undefined : true
+    const items: { action: DrawAction; before: ShapeFillSnapshot; after: ShapeFillSnapshot }[] = []
+    for (const action of targets) {
+      if (action.borderless === nextBorderless) continue
+      const before = fillSnapshot(action)
+      action.borderless = nextBorderless
+      items.push({ action, before, after: fillSnapshot(action) })
+    }
+
+    // Keep the session border (next shape) aligned with the edit when it can carry it.
+    if (shapeFill.value > 0) shapeBorderless.value = nextBorderless === true
+
+    if (items.length > 0) {
+      undoStack.push({ type: 'fill', items })
+      redoStack.length = 0
+      markHistoryStacksChanged()
+    }
+
+    invalidateCache()
+    previewDirty = true
+    flushRender()
+    return nextBorderless ? 'borderless' : 'bordered'
+  }
+
+  /**
+   * Step the fill opacity of the selected rect / ellipse actions (F / Shift+F).
+   * Mixed selections all follow the first target's next step.
    * Returns false when the selection has no fillable action, so the caller can
    * fall back to the session fill used by the next drawing.
    */
-  function toggleSelectedFill(): boolean {
+  function cycleSelectedFill(direction: 1 | -1): boolean {
     const targets = selectedActions.value.filter(
       (action) => isFillableTool(action.tool) && history.indexOf(action) !== -1,
     )
     if (targets.length === 0) return false
 
-    const next = targets[0].fill !== true
-    const nextFill = next ? true : undefined
-    const items: { action: DrawAction; before: boolean | undefined; after: boolean | undefined }[] = []
+    const next = nextShapeFill(normalizeShapeFill(targets[0].fill), direction)
+    const nextFill = next > 0 ? next : undefined
+    const items: { action: DrawAction; before: ShapeFillSnapshot; after: ShapeFillSnapshot }[] = []
     for (const action of targets) {
-      if (action.fill === nextFill) continue
-      items.push({ action, before: action.fill, after: nextFill })
+      // Back to outline only also restores the border, so the shape stays visible.
+      const nextBorderless = nextFill === undefined ? undefined : action.borderless
+      if (action.fill === nextFill && action.borderless === nextBorderless) continue
+      const before = fillSnapshot(action)
       action.fill = nextFill
+      action.borderless = nextBorderless
+      items.push({ action, before, after: fillSnapshot(action) })
     }
 
     // Keep the session fill (next shape) aligned with the edit.
     shapeFill.value = next
+    if (next === 0) shapeBorderless.value = false
 
     if (items.length > 0) {
       undoStack.push({ type: 'fill', items })
@@ -501,6 +587,8 @@ export function useDrawing(
 
   let objectEraserBatch: { action: DrawAction; index: number }[] = []
   let objectEraserRemovedSet = new Set<DrawAction>()
+  /** Filled shapes the current object-eraser gesture must keep: it erased ink on their interior. */
+  let objectEraserProtectedSet = new Set<DrawAction>()
   let objectEraserLastProcessedPt = 0
   /**
    * Index every action had when the eraser gesture began.
@@ -580,7 +668,7 @@ export function useDrawing(
       }
     | {
         type: 'fill'
-        items: { action: DrawAction; before: boolean | undefined; after: boolean | undefined }[]
+        items: { action: DrawAction; before: ShapeFillSnapshot; after: ShapeFillSnapshot }[]
       }
     | {
         type: 'color'
@@ -1995,7 +2083,10 @@ export function useDrawing(
    * the cell query: an action whose bbox sits in a neighbouring cell is still within
    * reach of a large eraser.
    */
-  function collectActionsTouchingFootprint(footprint: EraserFootprint, out: DrawAction[]) {
+  function collectActionsTouchingFootprint(
+    footprint: EraserFootprint,
+    out: { action: DrawAction; kind: FootprintHitKind }[],
+  ) {
     ensureHitGrid()
     const { x1, y1, x2, y2 } = footprint.bounds
     const minCellX = Math.floor(x1 / HIT_GRID_SIZE)
@@ -2007,7 +2098,8 @@ export function useDrawing(
     const consider = (candidate: DrawAction) => {
       if (seen.has(candidate)) return
       seen.add(candidate)
-      if (hitTestActionWithFootprint(candidate, footprint)) out.push(candidate)
+      const kind = classifyFootprintHit(candidate, footprint)
+      if (kind !== 'none') out.push({ action: candidate, kind })
     }
 
     for (let cy = minCellY; cy <= maxCellY; cy++) {
@@ -2019,7 +2111,7 @@ export function useDrawing(
     }
     for (let i = 0; i < hitGridOverflow.length; i++) consider(hitGridOverflow[i])
 
-    out.sort((a, b) => (hitGridOrder.get(b) ?? 0) - (hitGridOrder.get(a) ?? 0))
+    out.sort((a, b) => (hitGridOrder.get(b.action) ?? 0) - (hitGridOrder.get(a.action) ?? 0))
   }
 
   /** Remove one action because the object eraser touched it; returns true when it was live. */
@@ -2039,7 +2131,9 @@ export function useDrawing(
   }
 
   /**
-   * Object eraser: drop every element the eraser footprint touches.
+   * Object eraser: drop every element the eraser footprint touches, except that a
+   * filled shape touched only on its interior survives while the same sample also
+   * erases ink on it (see `resolveObjectEraserSample`).
    *
    * The footprint is swept along the eraser path — a slow drag stores sub-pixel steps
    * and a fast drag stores whole 20–30px jumps, so testing the stored points alone
@@ -2054,7 +2148,8 @@ export function useDrawing(
     // outside the eraser icon.
     const cursorSize = eraserGlyphSize(action.lineWidth)
     let removedAny = false
-    const hits: DrawAction[] = []
+    const hits: { action: DrawAction; kind: FootprintHitKind }[] = []
+    const isProtected = (target: DrawAction) => objectEraserProtectedSet.has(target)
 
     for (let i = objectEraserLastProcessedPt; i < pts.length; i++) {
       const from = i > 0 ? pts[i - 1] : pts[i]
@@ -2066,8 +2161,11 @@ export function useDrawing(
         const t = s / steps
         hits.length = 0
         collectActionsTouchingFootprint(buildEraserFootprint(from.x + dx * t, from.y + dy * t, cursorSize), hits)
-        for (let h = 0; h < hits.length; h++) {
-          if (removeObjectEraserTarget(hits[h])) removedAny = true
+        if (hits.length === 0) continue
+        const { remove, protect } = resolveObjectEraserSample(hits, isProtected)
+        for (let p = 0; p < protect.length; p++) objectEraserProtectedSet.add(protect[p])
+        for (let r = 0; r < remove.length; r++) {
+          if (removeObjectEraserTarget(remove[r])) removedAny = true
         }
       }
     }
@@ -2117,7 +2215,10 @@ export function useDrawing(
       points: [startPoint],
       pointerType: point.pointerType ?? 'mouse',
       ...(dashNow ? { dashStyle: dashNow } : {}),
-      ...(shapeFill.value && isFillableTool(currentTool.value) ? { fill: true } : {}),
+      ...(shapeFill.value > 0 && isFillableTool(currentTool.value) ? { fill: shapeFill.value } : {}),
+      ...(shapeBorderless.value && shapeFill.value > 0 && isFillableTool(currentTool.value)
+        ? { borderless: true }
+        : {}),
     }
     previewDirty = true
     if (useInkBuffer) {
@@ -2139,6 +2240,7 @@ export function useDrawing(
       if (eraserMode.value === 'object') {
         objectEraserBatch = []
         objectEraserRemovedSet = new Set()
+        objectEraserProtectedSet = new Set()
         objectEraserIndexSnapshot = new Map(history.map((action, index) => [action, index]))
         objectEraserLastProcessedPt = 0
       } else {
@@ -2327,6 +2429,7 @@ export function useDrawing(
       }
       objectEraserBatch = []
       objectEraserRemovedSet = new Set()
+      objectEraserProtectedSet = new Set()
       objectEraserIndexSnapshot = null
       objectEraserLastProcessedPt = 0
       flushRender()
@@ -2386,6 +2489,7 @@ export function useDrawing(
     clearStrokeCanvas()
     objectEraserBatch = []
     objectEraserRemovedSet = new Set()
+    objectEraserProtectedSet = new Set()
     objectEraserIndexSnapshot = null
     objectEraserLastProcessedPt = 0
     previewDirty = true
@@ -3161,7 +3265,8 @@ export function useDrawing(
     } else if (entry.type === 'remove') {
       const target = Math.min(entry.index, history.length)
       history.splice(target, 0, entry.action)
-      appendActionToHitGrid(entry.action)
+      // Reinserted mid-stack: rebuild so hit order follows z-order again (see removeBatch).
+      hitGridDirty = true
     } else if (entry.type === 'drag') {
       restoreDragSnapshot(entry.action, entry.from)
       const cur = history.indexOf(entry.action)
@@ -3170,14 +3275,15 @@ export function useDrawing(
         const target = Math.min(entry.from.index, history.length)
         history.splice(target, 0, entry.action)
       }
-      refreshActionInHitGrid(entry.action, true)
+      // Reinserted mid-stack: rebuild so hit order follows z-order again (see removeBatch).
+      hitGridDirty = true
     } else if (entry.type === 'style') {
       for (const item of entry.items) {
         item.action.dashStyle = item.before
         pathCache.delete(item.action)
       }
     } else if (entry.type === 'fill') {
-      for (const item of entry.items) item.action.fill = item.before
+      for (const item of entry.items) applyFillSnapshot(item.action, item.before)
     } else if (entry.type === 'color') {
       for (const item of entry.items) {
         item.action.color = item.before
@@ -3209,9 +3315,8 @@ export function useDrawing(
         history.splice(target, 0, item.action)
       }
       historyIndexDirty = true
-      for (const item of byFrom) {
-        refreshActionInHitGrid(item.action, true)
-      }
+      // Reinserted mid-stack: rebuild so hit order follows z-order again (see removeBatch).
+      hitGridDirty = true
     } else if (entry.type === 'erase') {
       for (const t of entry.targets) {
         t.action.attachedErasers = t.before ? [...t.before] : undefined
@@ -3276,14 +3381,15 @@ export function useDrawing(
         const target = Math.min(entry.to.index, history.length)
         history.splice(target, 0, entry.action)
       }
-      refreshActionInHitGrid(entry.action, true)
+      // Reinserted mid-stack: rebuild so hit order follows z-order again (see removeBatch).
+      hitGridDirty = true
     } else if (entry.type === 'style') {
       for (const item of entry.items) {
         item.action.dashStyle = item.after
         pathCache.delete(item.action)
       }
     } else if (entry.type === 'fill') {
-      for (const item of entry.items) item.action.fill = item.after
+      for (const item of entry.items) applyFillSnapshot(item.action, item.after)
     } else if (entry.type === 'color') {
       for (const item of entry.items) {
         item.action.color = item.after
@@ -3314,9 +3420,8 @@ export function useDrawing(
         history.splice(target, 0, item.action)
       }
       historyIndexDirty = true
-      for (const item of byTo) {
-        refreshActionInHitGrid(item.action, true)
-      }
+      // Reinserted mid-stack: rebuild so hit order follows z-order again (see removeBatch).
+      hitGridDirty = true
     } else if (entry.type === 'erase') {
       for (const t of entry.targets) {
         t.action.attachedErasers = t.after ? [...t.after] : undefined
@@ -3546,6 +3651,7 @@ export function useDrawing(
     hitGridDirty = false
     objectEraserBatch = []
     objectEraserRemovedSet = new Set()
+    objectEraserProtectedSet = new Set()
     objectEraserIndexSnapshot = null
     objectEraserLastProcessedPt = 0
     selectedActions.value = []
@@ -3603,6 +3709,8 @@ export function useDrawing(
     ensureHistoryIndex()
 
     const bucket = hitGrid.get(`${Math.floor(p.x / HIT_GRID_SIZE)},${Math.floor(p.y / HIT_GRID_SIZE)}`)
+    /** Topmost translucent fill touched only on its interior, kept while looking for ink below. */
+    let translucentFallback: { action: DrawAction; index: number } | null = null
     let bucketPos = bucket ? bucket.length - 1 : -1
     let overflowPos = hitGridOverflow.length - 1
 
@@ -3622,15 +3730,19 @@ export function useDrawing(
         }
       }
 
-      if (hitTestAction(action, p, extraMargin, fillInterior)) {
-        const index = historyIndexMap.get(action)
-        if (index !== undefined && index < history.length && history[index] === action) {
-          return { action, index }
-        }
-      }
+      const index = historyIndexMap.get(action)
+      if (index === undefined || index >= history.length || history[index] !== action) continue
+      if (!hitTestAction(action, p, extraMargin, fillInterior)) continue
+
+      const interiorOnly = fillInterior && isFilledShape(action) && !hitTestAction(action, p, extraMargin, false)
+      if (!interiorOnly) return { action, index }
+      // Ink showing through a translucent fill wins over the fill, the same rule the
+      // object eraser follows. A solid block hides what lies below, so the search stops.
+      if (shapeFillAlpha(action) >= 1) return translucentFallback ?? { action, index }
+      translucentFallback ??= { action, index }
     }
 
-    return null
+    return translucentFallback
   }
 
   function removeAction(index: number) {
@@ -3679,6 +3791,7 @@ export function useDrawing(
     tempCtx = null
     objectEraserBatch = []
     objectEraserRemovedSet = new Set()
+    objectEraserProtectedSet = new Set()
     objectEraserIndexSnapshot = null
     objectEraserLastProcessedPt = 0
   }
@@ -3700,7 +3813,10 @@ export function useDrawing(
     cycleSelectedDashStyle,
     shapeFill,
     setShapeFill,
-    toggleSelectedFill,
+    cycleSelectedFill,
+    shapeBorderless,
+    setShapeBorderless,
+    toggleSelectedBorder,
     setSelectedColor,
     cycleSelectedColor,
     setSelectedLineWidth,

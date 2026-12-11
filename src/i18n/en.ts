@@ -22,7 +22,11 @@ export default {
     strokeDashed: 'Dashed',
     strokeDotted: 'Dotted',
     shapeFilled: 'Solid fill',
+    shapeFillLevel: 'Fill {percent}%',
     shapeOutline: 'Outline',
+    shapeBorderOn: 'Border on',
+    shapeBorderOff: 'No border',
+    shapeBorderNeedsFill: 'Press F to add a fill first',
   },
   toolDesc: {
     select:
@@ -32,8 +36,9 @@ export default {
     laser: 'Temporary ink that fades away; press 8 again to switch crosshair / dot cursor',
     arrow:
       'Arrow pointer line; press 3 again to switch crosshair / dot cursor; drag the midpoint to bend; D cycles dash style',
-    rect: 'Rectangle; press 4 again to switch crosshair / dot cursor; D cycles dash style; F toggles solid fill',
-    ellipse: 'Ellipse; press 5 again to switch crosshair / dot cursor; D cycles dash style; F toggles solid fill',
+    rect: 'Rectangle; press 4 again to switch crosshair / dot cursor; D cycles dash style; F / Shift+F steps fill opacity',
+    ellipse:
+      'Ellipse; press 5 again to switch crosshair / dot cursor; D cycles dash style; F / Shift+F steps fill opacity',
     line: 'Straight line segment; press 6 again to switch crosshair / dot cursor; drag the midpoint to bend; D cycles dash style',
     eraser: 'Stroke or object erase; press 7 again to switch',
     text: 'Double-click to place, scroll to resize',
@@ -333,7 +338,9 @@ export default {
     nextColor: 'Next color',
     toggleDash: 'Stroke style',
     reverseDash: 'Reverse style',
-    toggleFill: 'Solid fill',
+    toggleFill: 'Fill opacity',
+    reverseFill: 'Reverse fill',
+    toggleBorder: 'Border',
     rightClickErase: 'Erase',
     mouseRightClick: 'right-click',
     toggleWhiteboard: 'Whiteboard',
@@ -389,10 +396,14 @@ export default {
         'Clears the selection first when something is selected. With “Keep ink after exit” on, Esc leaves the ink on screen, then tucks the layer away; the toggle-annotation shortcut only switches editing on and off.',
       prevColor: 'With a selection, updates the selected objects instead.',
       nextColor: 'Cycles colors the opposite way.',
-      toggleDash: 'Solid → dashed → dotted for pen, line, arrow, rectangle and ellipse.',
+      toggleDash:
+        'Solid → dashed → dotted for pen, line, arrow, rectangle and ellipse. Works from any tool, so shapes drawn with Ctrl / Shift / Alt + drag pick it up too.',
       reverseDash: 'Cycles the other way round.',
       toggleFill:
-        'Turns solid fill on or off for rectangles and ellipses, e.g. to cover content. With a selection, edits the selected shapes.',
+        'Outline → 25% → 50% → 75% → solid fill for rectangles and ellipses: translucent to highlight an area, solid to cover content. Works from any tool, so shapes drawn with Ctrl / Shift + drag pick it up too. With a selection, edits the selected shapes.',
+      reverseFill: 'Steps the fill the other way round.',
+      toggleBorder:
+        'Shows or hides the border of filled rectangles and ellipses, for a clean highlight block. Works from any tool; with a selection, edits the selected shapes.',
       rightClickErase: 'Hold the right button to erase temporarily; release to go back.',
       toggleWhiteboard: 'Enter or leave the whiteboard; its content is kept separately.',
       exitWhiteboard: 'Esc leaves the whiteboard.',

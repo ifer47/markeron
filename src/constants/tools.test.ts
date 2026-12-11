@@ -7,10 +7,16 @@ import {
   highlighterLineWidth,
   HIGHLIGHTER_WIDTH_SCALE,
   isDashableTool,
+  hasShapeBorder,
+  isFilledShape,
+  nextShapeFill,
   nextStrokeDashStyle,
   normalizeLineWidth,
+  normalizeShapeFill,
   resolveLineWidths,
   shapeDashPattern,
+  shapeFillAlpha,
+  SHAPE_FILL_LEVELS,
   toolLineWidthGroup,
   textSizeForLineWidth,
   TEXT_SIZE_PRESETS,
@@ -151,5 +157,54 @@ describe('line width helpers', () => {
     expect(nextStrokeDashStyle('solid', -1)).toBe('dotted')
     expect(nextStrokeDashStyle('dotted', -1)).toBe('dashed')
     expect(nextStrokeDashStyle('dashed', -1)).toBe('solid')
+  })
+})
+
+describe('shape fill levels', () => {
+  it('has five steps from outline to solid', () => {
+    expect(SHAPE_FILL_LEVELS).toEqual([0, 0.25, 0.5, 0.75, 1])
+  })
+
+  it('steps fill forward through every level and wraps back to outline', () => {
+    const seen = [0]
+    for (let i = 0; i < 5; i++) seen.push(nextShapeFill(seen[seen.length - 1], 1))
+    expect(seen).toEqual([0, 0.25, 0.5, 0.75, 1, 0])
+  })
+
+  it('steps fill backward and wraps from outline to solid', () => {
+    expect(nextShapeFill(0, -1)).toBe(1)
+    expect(nextShapeFill(1, -1)).toBe(0.75)
+    expect(nextShapeFill(0.25, -1)).toBe(0)
+  })
+
+  it('normalizes legacy and off-grid fills', () => {
+    expect(normalizeShapeFill(true)).toBe(1)
+    expect(normalizeShapeFill(undefined)).toBe(0)
+    expect(normalizeShapeFill(false)).toBe(0)
+    expect(normalizeShapeFill(-0.5)).toBe(0)
+    expect(normalizeShapeFill(Number.NaN)).toBe(0)
+    expect(normalizeShapeFill(0.3)).toBe(0.25)
+    expect(normalizeShapeFill(5)).toBe(1)
+    // An off-grid value still steps from its nearest level.
+    expect(nextShapeFill(0.7, 1)).toBe(1)
+  })
+
+  it('only fills rect and ellipse', () => {
+    expect(shapeFillAlpha({ tool: 'rect', fill: 0.5 })).toBe(0.5)
+    expect(shapeFillAlpha({ tool: 'ellipse', fill: 1 })).toBe(1)
+    expect(shapeFillAlpha({ tool: 'rect' })).toBe(0)
+    expect(shapeFillAlpha({ tool: 'line', fill: 1 })).toBe(0)
+    expect(isFilledShape({ tool: 'rect', fill: 0.25 })).toBe(true)
+    expect(isFilledShape({ tool: 'rect' })).toBe(false)
+    expect(isFilledShape({ tool: 'pen', fill: 1 })).toBe(false)
+  })
+
+  it('drops the border only on filled rect / ellipse', () => {
+    expect(hasShapeBorder({ tool: 'rect', fill: 0.25, borderless: true })).toBe(false)
+    expect(hasShapeBorder({ tool: 'ellipse', fill: 1, borderless: true })).toBe(false)
+    expect(hasShapeBorder({ tool: 'rect', fill: 0.25 })).toBe(true)
+    // An unfilled shape keeps its border, or it would be invisible.
+    expect(hasShapeBorder({ tool: 'rect', borderless: true })).toBe(true)
+    expect(hasShapeBorder({ tool: 'line', fill: 1, borderless: true })).toBe(true)
   })
 })

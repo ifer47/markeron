@@ -19,6 +19,9 @@ import {
   hitTestAction,
   actionInkNodes,
   hitTestActionWithFootprint,
+  classifyFootprintHit,
+  resolveObjectEraserSample,
+  type FootprintHitKind,
   inkHalfWidth,
   pointInConvexPolygon,
   distancePointToConvexPolygon,
@@ -769,7 +772,7 @@ describe('hitTestAction', () => {
       const action = makeAction({
         tool: 'rect',
         lineWidth: 3,
-        fill: true,
+        fill: 1,
         points: [
           { x: 0, y: 0 },
           { x: 200, y: 200 },
@@ -786,7 +789,7 @@ describe('hitTestAction', () => {
       const action = makeAction({
         tool: 'rect',
         lineWidth: 2,
-        fill: true,
+        fill: 1,
         rotation: Math.PI / 4,
         points: [
           { x: 0, y: 0 },
@@ -858,7 +861,7 @@ describe('hitTestAction', () => {
       const action = makeAction({
         tool: 'ellipse',
         lineWidth: 3,
-        fill: true,
+        fill: 1,
         points: [
           { x: 0, y: 0 },
           { x: 200, y: 200 },
@@ -1455,7 +1458,7 @@ describe('hitTestActionWithFootprint', () => {
       const rect = makeAction({
         tool: 'rect',
         lineWidth: 4,
-        fill: true,
+        fill: 1,
         points: [
           { x: 0, y: 0 },
           { x: 100, y: 100 },
@@ -1470,7 +1473,7 @@ describe('hitTestActionWithFootprint', () => {
       const rect = makeAction({
         tool: 'rect',
         lineWidth: 2,
-        fill: true,
+        fill: 1,
         rotation: Math.PI / 4,
         points: [
           { x: 50, y: 50 },
@@ -1488,7 +1491,7 @@ describe('hitTestActionWithFootprint', () => {
       const ellipse = makeAction({
         tool: 'ellipse',
         lineWidth: 2,
-        fill: true,
+        fill: 1,
         points: [
           { x: 0, y: 0 },
           { x: 200, y: 100 },
@@ -1501,11 +1504,68 @@ describe('hitTestActionWithFootprint', () => {
       expect(hitTestActionWithFootprint(ellipse, squareProbe(10, 8, 2))).toBe(false)
     })
 
+    it('treats any fill level as erasable interior, and ignores it when asked for the outline only', () => {
+      for (const fill of [0.25, 0.5, 0.75, 1]) {
+        const rect = makeAction({
+          tool: 'rect',
+          lineWidth: 4,
+          fill,
+          points: [
+            { x: 0, y: 0 },
+            { x: 100, y: 100 },
+          ],
+          bbox: { x1: -20, y1: -20, x2: 120, y2: 120 },
+        })
+        expect(hitTestActionWithFootprint(rect, squareProbe(50, 50, 4))).toBe(true)
+        expect(hitTestActionWithFootprint(rect, squareProbe(50, 50, 4), false)).toBe(false)
+        expect(hitTestActionWithFootprint(rect, squareProbe(100, 50, 4), false)).toBe(true)
+      }
+    })
+
+    it('classifies outline, interior-only and missed footprints', () => {
+      const ellipse = makeAction({
+        tool: 'ellipse',
+        lineWidth: 2,
+        fill: 0.5,
+        points: [
+          { x: 0, y: 0 },
+          { x: 200, y: 100 },
+        ],
+        bbox: { x1: -20, y1: -20, x2: 220, y2: 120 },
+      })
+      expect(classifyFootprintHit(ellipse, squareProbe(200, 50, 4))).toBe('ink')
+      expect(classifyFootprintHit(ellipse, squareProbe(100, 50, 4))).toBe('interior')
+      expect(classifyFootprintHit(ellipse, squareProbe(10, 8, 2))).toBe('none')
+
+      const outline = makeAction({ ...ellipse, fill: undefined })
+      expect(classifyFootprintHit(outline, squareProbe(100, 50, 4))).toBe('none')
+    })
+
+    it('treats a borderless block as all interior, including its edge', () => {
+      const block = makeAction({
+        tool: 'rect',
+        lineWidth: 4,
+        fill: 0.25,
+        borderless: true,
+        points: [
+          { x: 0, y: 0 },
+          { x: 100, y: 100 },
+        ],
+        bbox: { x1: -20, y1: -20, x2: 120, y2: 120 },
+      })
+      expect(classifyFootprintHit(block, squareProbe(100, 50, 4))).toBe('interior')
+      expect(classifyFootprintHit(block, squareProbe(50, 50, 4))).toBe('interior')
+      expect(classifyFootprintHit(block, squareProbe(200, 50, 4))).toBe('none')
+      // Outline-only point hits (hover drag) find nothing to grab on a borderless block.
+      expect(hitTestAction(block, { x: 100, y: 50 })).toBe(true)
+      expect(hitTestAction(block, { x: 100, y: 50 }, 0, false)).toBe(false)
+    })
+
     it('ignores the fill flag on tools that cannot be filled', () => {
       const line = makeAction({
         tool: 'line',
         lineWidth: 2,
-        fill: true,
+        fill: 1,
         points: [
           { x: 0, y: 0 },
           { x: 100, y: 100 },
@@ -1607,5 +1667,77 @@ describe('hitTestActionWithFootprint', () => {
       })
       expect(hitTestActionWithFootprint(dot, buildEraserFootprint(50, 50, 26))).toBe(false)
     })
+  })
+})
+
+describe('resolveObjectEraserSample', () => {
+  const box = (fill: number) => makeAction({ tool: 'rect', fill })
+  const ink = () => makeAction({ tool: 'pen' })
+  const hit = (action: DrawAction, kind: FootprintHitKind) => ({ action, kind })
+  const never = () => false
+
+  it('removes a filled shape touched only on its interior', () => {
+    const highlight = box(0.25)
+    expect(resolveObjectEraserSample([hit(highlight, 'interior')], never)).toEqual({
+      remove: [highlight],
+      protect: [],
+    })
+  })
+
+  it('erases ink on top of a fill and protects the fill instead', () => {
+    for (const fill of [0.25, 1]) {
+      const shape = box(fill)
+      const text = ink()
+      const result = resolveObjectEraserSample([hit(text, 'ink'), hit(shape, 'interior')], never)
+      expect(result.remove).toEqual([text])
+      expect(result.protect).toEqual([shape])
+    }
+  })
+
+  it('protects a translucent fill over visible ink, but not a solid block over hidden ink', () => {
+    const below = ink()
+    const translucent = box(0.5)
+    expect(resolveObjectEraserSample([hit(translucent, 'interior'), hit(below, 'ink')], never)).toEqual({
+      remove: [below],
+      protect: [translucent],
+    })
+
+    const solid = box(1)
+    expect(resolveObjectEraserSample([hit(solid, 'interior'), hit(below, 'ink')], never)).toEqual({
+      remove: [solid, below],
+      protect: [],
+    })
+  })
+
+  it('keeps a protected shape while sweeping its empty interior, but its outline still removes it', () => {
+    const highlight = box(0.25)
+    const isProtected = (action: DrawAction) => action === highlight
+    expect(resolveObjectEraserSample([hit(highlight, 'interior')], isProtected)).toEqual({ remove: [], protect: [] })
+    expect(resolveObjectEraserSample([hit(highlight, 'ink')], isProtected).remove).toEqual([highlight])
+  })
+
+  it('leaves ink hidden under a solid block that stays', () => {
+    const text = ink()
+    const block = box(1)
+    const hidden = ink()
+    expect(resolveObjectEraserSample([hit(text, 'ink'), hit(block, 'interior'), hit(hidden, 'ink')], never)).toEqual({
+      remove: [text],
+      protect: [block],
+    })
+    // Later in the same sweep the block is already protected: nothing under it goes.
+    const isProtected = (action: DrawAction) => action === block
+    expect(resolveObjectEraserSample([hit(block, 'interior'), hit(hidden, 'ink')], isProtected)).toEqual({
+      remove: [],
+      protect: [],
+    })
+  })
+
+  it('does not let another fill count as ink', () => {
+    const top = box(0.25)
+    const bottom = box(0.25)
+    expect(resolveObjectEraserSample([hit(top, 'interior'), hit(bottom, 'interior')], never).remove).toEqual([
+      top,
+      bottom,
+    ])
   })
 })

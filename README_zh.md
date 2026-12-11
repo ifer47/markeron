@@ -61,7 +61,7 @@ winget install --id 9N6623X973JV --source msstore
 - **可交互贴图** — 在贴图上滚动滚轮以鼠标位置为中心缩放，<kbd>Ctrl</kbd>/<kbd>⌘</kbd> + 滚轮调透明度，<kbd>L</kbd> 锁定位置，<kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>0</kbd> 重置视图
 - **11 种工具** — 选择、画笔、荧光笔、激光笔、箭头、矩形、椭圆、直线、橡皮擦、文字、序号
 - **线型切换** — 按 <kbd>D</kbd> 循环实线 → 虚线 → 点线（<kbd>Shift</kbd>+<kbd>D</kbd> 反向），适用于画笔、直线、箭头、矩形、椭圆
-- **实色填充** — 按 <kbd>F</kbd> 开关矩形、椭圆的实色填充，可用来遮挡屏幕内容；有选中图形时直接修改选中项
+- **图形填充** — 按 <kbd>F</kbd> 让矩形、椭圆按 仅边框 → 25% → 50% → 75% → 实色 循环切换填充（<kbd>Shift</kbd>+<kbd>F</kbd> 反向）：半透明填充用来高亮区域且不遮挡内容，实色填充可用来遮挡屏幕内容；按 <kbd>B</kbd> 可隐藏或显示有填充图形的边框，得到干净的高亮色块；有选中图形时直接修改选中项
 - **长按拉直** — 钢笔/荧光笔绘制时停住约 0.5 秒锁定为直线，可继续拖动预览（只对接近直线的笔迹生效，轻微弧线会被拉直，波浪、闭环和折角保留手绘形状）；按住 <kbd>Alt</kbd> 可立即画精确直线
 - **毛笔字效果** — 画笔粗细随书写速度变化（快则细、慢则粗），配合起笔的尖入与收笔的长尾，写出来像毛笔字；荧光笔保持等宽，线条和图形不带笔锋，可在「设置 → 常规」关闭
 - **框选批量编辑** — <kbd>V</kbd> 进入选择：框选 / 点选后整组拖动，角点缩放，顶部手柄旋转，<kbd>Delete</kbd> 批量删除
@@ -147,7 +147,8 @@ winget install --id 9N6623X973JV --source msstore
 | 撤销 / 重做 | <kbd>Ctrl</kbd> + <kbd>Z</kbd> / <kbd>Y</kbd> | <kbd>Command</kbd> + <kbd>Z</kbd> / <kbd>Y</kbd> |
 | 调整线宽 | <kbd>Ctrl</kbd> + 滚轮 | <kbd>Command</kbd> + 滚轮（画笔、激光笔与形状共用；荧光笔/橡皮擦/文字各自独立） |
 | 线型（实线 / 虚线 / 点线） | <kbd>D</kbd> / <kbd>Shift</kbd>+<kbd>D</kbd> | <kbd>D</kbd> / <kbd>Shift</kbd>+<kbd>D</kbd>（画笔、直线、箭头、矩形、椭圆） |
-| 实色填充开关 | <kbd>F</kbd> | <kbd>F</kbd>（矩形、椭圆） |
+| 填充（仅边框 / 25% / 50% / 75% / 实色） | <kbd>F</kbd> / <kbd>Shift</kbd>+<kbd>F</kbd> | <kbd>F</kbd> / <kbd>Shift</kbd>+<kbd>F</kbd>（矩形、椭圆） |
+| 边框开关（有填充的图形） | <kbd>B</kbd> | <kbd>B</kbd>（有填充的矩形、椭圆） |
 | 退出标注 | <kbd>Esc</kbd> | <kbd>Esc</kbd> |
 
 <details>
@@ -180,7 +181,8 @@ winget install --id 9N6623X973JV --source msstore
 | :--- | :--- |
 | <kbd>Q</kbd> / <kbd>E</kbd> | 上一个 / 下一个颜色 |
 | <kbd>D</kbd> / <kbd>Shift</kbd>+<kbd>D</kbd> | 循环实线 → 虚线 → 点线（Shift 反向）；适用于画笔、直线、箭头、矩形、椭圆 |
-| <kbd>F</kbd> | 开关实色填充；适用于矩形、椭圆 |
+| <kbd>F</kbd> / <kbd>Shift</kbd>+<kbd>F</kbd> | 循环 仅边框 → 25% → 50% → 75% → 实色 填充（Shift 反向）；适用于矩形、椭圆 |
+| <kbd>B</kbd> | 隐藏 / 显示有填充的矩形、椭圆的边框 |
 | 鼠标右键 | 按住擦除，松开恢复原工具 |
 
 #### 其他

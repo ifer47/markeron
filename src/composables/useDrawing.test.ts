@@ -4,6 +4,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { ref, type Ref } from 'vue'
 import { useDrawing } from './useDrawing'
+import type { Point } from './drawingTypes'
 import { setInkTaperEnabled } from '../constants/sweptStylus'
 
 function createMockCanvas(): HTMLCanvasElement {
@@ -936,6 +937,84 @@ describe('useDrawing', () => {
       drawing.setEraserMode('stroke')
     })
 
+    describe('object eraser on filled shapes', () => {
+      function addBox(fill: number) {
+        drawing.setShapeFill(fill)
+        drawing.currentTool.value = 'rect'
+        drawing.startDraw({ x: 0, y: 0 })
+        drawing.draw({ x: 300, y: 200 })
+        drawing.endDraw()
+        drawing.setShapeFill(0)
+        return drawing.findActionAt({ x: 0, y: 100 })!.action
+      }
+      function addPen(x0: number, y0: number, x1: number, y1: number) {
+        drawing.currentTool.value = 'pen'
+        drawing.startDraw({ x: x0, y: y0 })
+        drawing.draw({ x: x1, y: y1 })
+        drawing.endDraw()
+      }
+      function erase(...points: Point[]) {
+        drawing.currentTool.value = 'eraser'
+        drawing.startDraw(points[0])
+        for (const p of points.slice(1)) drawing.draw(p)
+        drawing.endDraw()
+      }
+      const live = () => drawing.findActionAt({ x: 0, y: 100 })
+
+      beforeEach(() => drawing.setEraserMode('object'))
+      afterEach(() => drawing.setEraserMode('stroke'))
+
+      it('erases ink inside a highlight and keeps the highlight across the gaps of the same sweep', () => {
+        const highlight = addBox(0.25)
+        addPen(60, 60, 60, 140)
+        addPen(240, 60, 240, 140)
+
+        // Start on the first stroke, sweep through empty highlight, end on the second.
+        erase({ x: 60, y: 100 }, { x: 150, y: 100 }, { x: 240, y: 100 })
+
+        expect(live()?.action).toBe(highlight)
+        expect(drawing.findActionAt({ x: 60, y: 100 }, 0, false)).toBeNull()
+        expect(drawing.findActionAt({ x: 240, y: 100 }, 0, false)).toBeNull()
+
+        // One undo brings both strokes back; the highlight never left.
+        drawing.undo()
+        expect(drawing.findActionAt({ x: 60, y: 100 }, 0, false)).not.toBeNull()
+        expect(drawing.findActionAt({ x: 240, y: 100 }, 0, false)).not.toBeNull()
+      })
+
+      it('keeps a solid block when the sweep erases ink written on it', () => {
+        const block = addBox(1)
+        addPen(60, 60, 60, 140)
+        erase({ x: 60, y: 100 }, { x: 150, y: 100 })
+        expect(live()?.action).toBe(block)
+      })
+
+      it('removes a highlight when the sweep starts on its empty interior', () => {
+        addBox(0.5)
+        addPen(240, 60, 240, 140)
+        erase({ x: 150, y: 100 }, { x: 152, y: 100 })
+        expect(live()).toBeNull()
+        expect(drawing.findActionAt({ x: 240, y: 100 }, 0, false)).not.toBeNull()
+      })
+
+      it('still removes a protected highlight when the sweep reaches its outline', () => {
+        addBox(0.25)
+        addPen(60, 60, 60, 140)
+        erase({ x: 60, y: 100 }, { x: 0, y: 100 })
+        expect(live()).toBeNull()
+        expect(drawing.canClear.value).toBe(false)
+      })
+
+      it('forgets the protection when the next sweep starts', () => {
+        addBox(0.25)
+        addPen(60, 60, 60, 140)
+        erase({ x: 60, y: 100 }, { x: 62, y: 100 })
+        expect(live()).not.toBeNull()
+        erase({ x: 150, y: 100 }, { x: 152, y: 100 })
+        expect(live()).toBeNull()
+      })
+    })
+
     describe('object eraser undo z-order', () => {
       const ALL = { x1: -1000, y1: -1000, x2: 1000, y2: 1000 }
 
@@ -1299,6 +1378,51 @@ describe('useDrawing', () => {
 
       drawing.beginDrag(first)
       drawing.endDrag()
+      expect(drawing.findActionAt({ x: 50, y: 0 })!.action).toBe(first)
+    })
+
+    it('undo / redo of a drag puts hit order back in step with z-order', () => {
+      drawing.currentTool.value = 'pen'
+      drawing.startDraw({ x: 0, y: 0 })
+      drawing.draw({ x: 100, y: 0 })
+      drawing.endDraw()
+      const first = drawing.findActionAt({ x: 50, y: 0 })!.action
+
+      drawing.startDraw({ x: 0, y: 0 })
+      drawing.draw({ x: 100, y: 0 })
+      drawing.endDraw()
+      const second = drawing.findActionAt({ x: 50, y: 0 })!.action
+
+      // A real (1px) move, so the drag lands on the undo stack; both strokes still cover x = 50.
+      drawing.beginDrag(first)
+      drawing.updateDragOffset(1, 0)
+      drawing.endDrag()
+      expect(drawing.findActionAt({ x: 50, y: 0 })!.action).toBe(first)
+      // Undo drops `first` back below `second`; hit testing must agree.
+      drawing.undo()
+      expect(drawing.findActionAt({ x: 50, y: 0 })!.action).toBe(second)
+      drawing.redo()
+      expect(drawing.findActionAt({ x: 50, y: 0 })!.action).toBe(first)
+    })
+
+    it('undo of a delete puts the action back at its own depth for hit testing', () => {
+      drawing.currentTool.value = 'pen'
+      drawing.startDraw({ x: 0, y: 0 })
+      drawing.draw({ x: 100, y: 0 })
+      drawing.endDraw()
+      const first = drawing.findActionAt({ x: 50, y: 0 })!.action
+      drawing.startDraw({ x: 0, y: 0 })
+      drawing.draw({ x: 100, y: 0 })
+      drawing.endDraw()
+      const second = drawing.findActionAt({ x: 50, y: 0 })!.action
+
+      // `first` sits at index 0, below `second`.
+      drawing.removeAction(0)
+      expect(drawing.findActionAt({ x: 50, y: 0 })!.action).toBe(second)
+      drawing.undo()
+      expect(drawing.findActionAt({ x: 50, y: 0 })!.action).toBe(second)
+      // Removing `second` reveals the restored `first` underneath.
+      drawing.removeAction(1)
       expect(drawing.findActionAt({ x: 50, y: 0 })!.action).toBe(first)
     })
 
@@ -1889,84 +2013,219 @@ describe('useDrawing', () => {
     }
 
     it('records the session fill on rect / ellipse only, and selects filled shapes from inside', () => {
-      drawing.setShapeFill(true)
+      drawing.setShapeFill(0.25)
 
       const rect = addShape('rect', 10, 10, 110, 110)
-      expect(rect.fill).toBe(true)
+      expect(rect.fill).toBe(0.25)
+      // Translucent shapes are picked from inside just like solid ones.
       expect(drawing.findActionAt({ x: 60, y: 60 })?.action).toBe(rect)
       // Outline-only lookup (drag hover with a drawing tool) leaves the interior drawable.
       expect(drawing.findActionAt({ x: 60, y: 60 }, 0, false)).toBeNull()
       expect(drawing.findActionAt({ x: 10, y: 60 }, 0, false)?.action).toBe(rect)
 
+      drawing.setShapeFill(1)
       const ellipse = addShape('ellipse', 200, 10, 300, 110)
-      expect(ellipse.fill).toBe(true)
+      expect(ellipse.fill).toBe(1)
 
       const line = addShape('line', 0, 200, 100, 200)
       expect(line.fill).toBeUndefined()
 
-      drawing.setShapeFill(false)
+      drawing.setShapeFill(0)
       const outline = addShape('rect', 400, 10, 500, 110)
       expect(outline.fill).toBeUndefined()
       expect(drawing.findActionAt({ x: 450, y: 60 })).toBeNull()
+    })
+
+    it('snaps an off-grid session fill to the nearest level', () => {
+      drawing.setShapeFill(0.6)
+      expect(drawing.shapeFill.value).toBe(0.5)
     })
 
     it('can switch fill mid-gesture on a shape', () => {
       drawing.currentTool.value = 'rect'
       drawing.startDraw({ x: 0, y: 0 })
       drawing.draw({ x: 40, y: 30 })
-      drawing.setShapeFill(true)
+      drawing.setShapeFill(0.75)
       drawing.endDraw()
-      expect(drawing.findActionAt({ x: 0, y: 0 })!.action.fill).toBe(true)
+      const rect = drawing.findActionAt({ x: 0, y: 0 })!.action
+      expect(rect.fill).toBe(0.75)
+    })
+
+    it('clears fill mid-gesture when the session goes back to outline', () => {
+      drawing.setShapeFill(0.5)
+      drawing.currentTool.value = 'rect'
+      drawing.startDraw({ x: 0, y: 0 })
+      drawing.draw({ x: 40, y: 30 })
+      drawing.setShapeFill(0)
+      drawing.endDraw()
+      expect(drawing.findActionAt({ x: 0, y: 0 })!.action.fill).toBeUndefined()
     })
 
     it('returns false without a fillable selection', () => {
-      expect(drawing.toggleSelectedFill()).toBe(false)
+      expect(drawing.cycleSelectedFill(1)).toBe(false)
 
       const line = addShape('line', 0, 200, 100, 200)
       drawing.setSelection([line])
-      expect(drawing.toggleSelectedFill()).toBe(false)
+      expect(drawing.cycleSelectedFill(1)).toBe(false)
       expect(line.fill).toBeUndefined()
-      expect(drawing.shapeFill.value).toBe(false)
+      expect(drawing.shapeFill.value).toBe(0)
     })
 
-    it('toggles the selected shapes, skips other tools, and is undoable', () => {
+    it('steps the selected shapes through every level, skips other tools, and is undoable', () => {
       const rect = addShape('rect', 10, 10, 80, 60)
       const ellipse = addShape('ellipse', 200, 10, 300, 110)
       const line = addShape('line', 0, 200, 100, 200)
       drawing.setSelection([rect, ellipse, line])
 
-      expect(drawing.toggleSelectedFill()).toBe(true)
-      expect(rect.fill).toBe(true)
-      expect(ellipse.fill).toBe(true)
+      expect(drawing.cycleSelectedFill(1)).toBe(true)
+      expect(rect.fill).toBe(0.25)
+      expect(ellipse.fill).toBe(0.25)
       expect(line.fill).toBeUndefined()
-      expect(drawing.shapeFill.value).toBe(true)
+      expect(drawing.shapeFill.value).toBe(0.25)
+
+      drawing.cycleSelectedFill(1)
+      drawing.cycleSelectedFill(1)
+      drawing.cycleSelectedFill(1)
+      expect(rect.fill).toBe(1)
 
       drawing.undo()
-      expect(rect.fill).toBeUndefined()
-      expect(ellipse.fill).toBeUndefined()
+      expect(rect.fill).toBe(0.75)
+      expect(ellipse.fill).toBe(0.75)
       drawing.redo()
-      expect(rect.fill).toBe(true)
-      expect(ellipse.fill).toBe(true)
+      expect(rect.fill).toBe(1)
 
-      drawing.toggleSelectedFill()
+      // Solid wraps back to outline.
+      drawing.cycleSelectedFill(1)
       expect(rect.fill).toBeUndefined()
-      expect(drawing.shapeFill.value).toBe(false)
+      expect(drawing.shapeFill.value).toBe(0)
+    })
+
+    it('steps backward and wraps from outline to solid', () => {
+      const rect = addShape('rect', 10, 10, 80, 60)
+      drawing.setSelection([rect])
+
+      drawing.cycleSelectedFill(-1)
+      expect(rect.fill).toBe(1)
+      drawing.cycleSelectedFill(-1)
+      expect(rect.fill).toBe(0.75)
+
+      drawing.undo()
+      expect(rect.fill).toBe(1)
+      drawing.undo()
+      expect(rect.fill).toBeUndefined()
+    })
+
+    it('refuses a session border change without a fill, and records it on the next filled shape', () => {
+      expect(drawing.setShapeBorderless(true)).toBe(false)
+      expect(drawing.shapeBorderless.value).toBe(false)
+
+      drawing.setShapeFill(0.25)
+      expect(drawing.setShapeBorderless(true)).toBe(true)
+      const rect = addShape('rect', 10, 10, 110, 110)
+      expect(rect.borderless).toBe(true)
+      // Still selectable from inside and from its (invisible) edge.
+      expect(drawing.findActionAt({ x: 60, y: 60 })?.action).toBe(rect)
+      expect(drawing.findActionAt({ x: 10, y: 60 })?.action).toBe(rect)
+
+      const line = addShape('line', 0, 200, 100, 200)
+      expect(line.borderless).toBeUndefined()
+    })
+
+    it('restores the border when the session fill goes back to outline', () => {
+      drawing.setShapeFill(0.5)
+      drawing.setShapeBorderless(true)
+      drawing.setShapeFill(0)
+      expect(drawing.shapeBorderless.value).toBe(false)
+      expect(addShape('rect', 10, 10, 110, 110).borderless).toBeUndefined()
+    })
+
+    it('toggles the border on selected filled shapes, and is undoable', () => {
+      const rect = addShape('rect', 10, 10, 80, 60)
+      const ellipse = addShape('ellipse', 200, 10, 300, 110)
+      rect.fill = 0.25
+      ellipse.fill = 1
+      drawing.setSelection([rect, ellipse])
+
+      expect(drawing.toggleSelectedBorder()).toBe('borderless')
+      expect(rect.borderless).toBe(true)
+      expect(ellipse.borderless).toBe(true)
+      drawing.undo()
+      expect(rect.borderless).toBeUndefined()
+      expect(ellipse.borderless).toBeUndefined()
+      drawing.redo()
+      expect(rect.borderless).toBe(true)
+      expect(drawing.toggleSelectedBorder()).toBe('bordered')
+      expect(rect.borderless).toBeUndefined()
+    })
+
+    it('skips unfilled shapes in the selection and reports when nothing is filled', () => {
+      const outline = addShape('rect', 10, 10, 80, 60)
+      const filled = addShape('ellipse', 200, 10, 300, 110)
+      drawing.setSelection([outline])
+      expect(drawing.toggleSelectedBorder()).toBe('needsFill')
+      expect(outline.borderless).toBeUndefined()
+
+      filled.fill = 0.5
+      drawing.setSelection([outline, filled])
+      expect(drawing.toggleSelectedBorder()).toBe('borderless')
+      expect(outline.borderless).toBeUndefined()
+      expect(filled.borderless).toBe(true)
+
+      const line = addShape('line', 0, 200, 100, 200)
+      drawing.setSelection([line])
+      expect(drawing.toggleSelectedBorder()).toBe('none')
+    })
+
+    it('restores the border when F takes a selected borderless shape back to outline, in one undo step', () => {
+      const rect = addShape('rect', 10, 10, 80, 60)
+      rect.fill = 1
+      rect.borderless = true
+      drawing.setSelection([rect])
+
+      drawing.cycleSelectedFill(1)
+      expect(rect.fill).toBeUndefined()
+      expect(rect.borderless).toBeUndefined()
+      drawing.undo()
+      expect(rect.fill).toBe(1)
+      expect(rect.borderless).toBe(true)
+
+      // Stepping between fill levels keeps the shape borderless.
+      drawing.cycleSelectedFill(-1)
+      expect(rect.fill).toBe(0.75)
+      expect(rect.borderless).toBe(true)
+    })
+
+    it('picks ink showing through a translucent fill, but not ink hidden under a solid block', () => {
+      drawing.currentTool.value = 'line'
+      drawing.startDraw({ x: 20, y: 60 })
+      drawing.draw({ x: 100, y: 60 })
+      drawing.endDraw()
+      const line = drawing.findActionAt({ x: 60, y: 60 })!.action
+
+      drawing.setShapeFill(0.25)
+      const highlight = addShape('rect', 0, 0, 120, 120)
+      expect(drawing.findActionAt({ x: 60, y: 60 })?.action).toBe(line)
+      // Empty interior still grabs the highlight.
+      expect(drawing.findActionAt({ x: 60, y: 100 })?.action).toBe(highlight)
+
+      highlight.fill = 1
+      expect(drawing.findActionAt({ x: 60, y: 60 })?.action).toBe(highlight)
     })
 
     it('makes a mixed selection follow the first shape', () => {
       const rect = addShape('rect', 10, 10, 80, 60)
       const ellipse = addShape('ellipse', 200, 10, 300, 110)
-      ellipse.fill = true
+      ellipse.fill = 0.25
       drawing.setSelection([rect, ellipse])
 
-      drawing.toggleSelectedFill()
-      expect(rect.fill).toBe(true)
-      expect(ellipse.fill).toBe(true)
+      drawing.cycleSelectedFill(1)
+      expect(rect.fill).toBe(0.25)
+      expect(ellipse.fill).toBe(0.25)
 
       // Only the rect changed, so undo restores the mixed state.
       drawing.undo()
       expect(rect.fill).toBeUndefined()
-      expect(ellipse.fill).toBe(true)
+      expect(ellipse.fill).toBe(0.25)
     })
   })
 

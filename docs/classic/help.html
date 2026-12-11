@@ -326,12 +326,12 @@
             <article class="help-tool-card t-scroll-reveal" data-reveal-delay="1">
               <kbd>4</kbd>
               <h3 data-i18n="helpPage.tools.rect">Rectangle</h3>
-              <p data-i18n="helpPage.tools.rectDesc">Rectangle; press F to toggle solid fill</p>
+              <p data-i18n="helpPage.tools.rectDesc">Rectangle; press F / Shift+F to step fill opacity</p>
             </article>
             <article class="help-tool-card t-scroll-reveal" data-reveal-delay="2">
               <kbd>5</kbd>
               <h3 data-i18n="helpPage.tools.ellipse">Ellipse</h3>
-              <p data-i18n="helpPage.tools.ellipseDesc">Ellipse; press F to toggle solid fill</p>
+              <p data-i18n="helpPage.tools.ellipseDesc">Ellipse; press F / Shift+F to step fill opacity</p>
             </article>
             <article class="help-tool-card t-scroll-reveal" data-reveal-delay="0">
               <kbd>6</kbd>
@@ -412,8 +412,14 @@
               </span>
             </div>
             <div class="help-shortcut-row" role="row">
-              <span class="help-shortcut-label" role="cell" data-i18n="helpPage.session.fill">Solid fill</span>
-              <span class="help-shortcut-keys" role="cell"><kbd>F</kbd></span>
+              <span class="help-shortcut-label" role="cell" data-i18n="helpPage.session.fill">Fill</span>
+              <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.session.fillKeys">
+                <kbd>F</kbd> / <kbd>Shift</kbd>+<kbd>F</kbd>
+              </span>
+            </div>
+            <div class="help-shortcut-row" role="row">
+              <span class="help-shortcut-label" role="cell" data-i18n="helpPage.session.border">Border</span>
+              <span class="help-shortcut-keys" role="cell"><kbd>B</kbd></span>
             </div>
             <div class="help-shortcut-row" role="row">
               <span class="help-shortcut-label" role="cell" data-i18n="helpPage.session.copy">Copy screen</span>
@@ -431,7 +437,7 @@
             Cycle solid → dashed → dotted for pen, line, arrow, rectangle, and ellipse; with a selection, edits the selected shapes. Shift+D reverses.
           </p>
           <p class="help-note t-scroll-reveal" data-i18n="helpPage.session.fillHint">
-            Toggle a solid fill on rectangles and ellipses, e.g. to cover content on screen; with a selection, edits the selected shapes.
+            Step rectangles and ellipses through outline → 25% → 50% → 75% → solid fill: translucent to highlight an area without hiding it, solid to cover content on screen; with a selection, edits the selected shapes. Shift+F reverses; B hides or shows the border of a filled shape.
           </p>
         </div>
       </section>
@@ -517,8 +523,14 @@
                     </span>
                   </div>
                   <div class="help-shortcut-row" role="row">
-                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.draw.fill">Solid fill</span>
-                    <span class="help-shortcut-keys" role="cell"><kbd>F</kbd></span>
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.draw.fill">Fill</span>
+                    <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.draw.fillKeys">
+                      <kbd>F</kbd> / <kbd>Shift</kbd>+<kbd>F</kbd>
+                    </span>
+                  </div>
+                  <div class="help-shortcut-row" role="row">
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.draw.border">Border</span>
+                    <span class="help-shortcut-keys" role="cell"><kbd>B</kbd></span>
                   </div>
                   <div class="help-shortcut-row" role="row">
                     <span class="help-shortcut-label" role="cell" data-i18n="helpPage.draw.rightClick">Color picker</span>

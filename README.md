@@ -61,7 +61,7 @@ winget install --id 9N6623X973JV --source msstore
 - **Live pins** — scroll over a pin to zoom around the pointer, <kbd>Ctrl</kbd>/<kbd>Command</kbd> + scroll to change opacity, <kbd>L</kbd> to lock its position, and <kbd>Ctrl</kbd>/<kbd>Command</kbd> + <kbd>0</kbd> to reset the view
 - **11 tools** — select, pen, highlighter, laser, arrow, rectangle, ellipse, line, eraser, text, stamp
 - **Stroke styles** — press <kbd>D</kbd> to cycle solid → dashed → dotted (<kbd>Shift</kbd>+<kbd>D</kbd> reverses) for pen, line, arrow, rectangle, and ellipse
-- **Solid fill** — press <kbd>F</kbd> to toggle a solid fill on rectangles and ellipses, e.g. to cover content on screen; with a selection, edits the selected shapes
+- **Shape fill** — press <kbd>F</kbd> to step rectangles and ellipses through outline → 25% → 50% → 75% → solid (<kbd>Shift</kbd>+<kbd>F</kbd> reverses): translucent fills highlight an area without hiding it, solid fills cover content on screen; press <kbd>B</kbd> to hide or show the border of a filled shape for a clean highlight block; with a selection, edits the selected shapes
 - **Hold to straighten** — while drawing with pen/highlighter, hold still ~0.5s to lock into a straight line and keep dragging to preview (only strokes close to a straight line snap — gentle arcs flatten, while waves, loops and elbows keep their hand-drawn shape); hold <kbd>Alt</kbd> to draw a perfect line immediately
 - **Brush strokes** — pen width follows how fast you write (thin when you race, thick when you dwell), with a short, sharp landing and a long trailing tail, so handwriting looks brushed; toggle it in **Settings → General**
 - **Marquee batch edit** — press <kbd>V</kbd> for Select: box/click select, group drag, corner reshape, top-handle rotate, <kbd>Delete</kbd> to remove
@@ -161,7 +161,8 @@ On **macOS**, use <kbd>Command</kbd> (⌘) in place of <kbd>Ctrl</kbd>, and <kbd
 | Undo / Redo | <kbd>Ctrl</kbd> + <kbd>Z</kbd> / <kbd>Y</kbd> | <kbd>Command</kbd> + <kbd>Z</kbd> / <kbd>Y</kbd> |
 | Stroke width | <kbd>Ctrl</kbd> + Scroll | <kbd>Command</kbd> + Scroll (pen, laser & shapes share; highlighter/eraser/text separate) |
 | Stroke style (solid / dashed / dotted) | <kbd>D</kbd> / <kbd>Shift</kbd>+<kbd>D</kbd> | <kbd>D</kbd> / <kbd>Shift</kbd>+<kbd>D</kbd> (pen, line, arrow, rect, ellipse) |
-| Solid fill on / off | <kbd>F</kbd> | <kbd>F</kbd> (rect, ellipse) |
+| Fill (outline / 25% / 50% / 75% / solid) | <kbd>F</kbd> / <kbd>Shift</kbd>+<kbd>F</kbd> | <kbd>F</kbd> / <kbd>Shift</kbd>+<kbd>F</kbd> (rect, ellipse) |
+| Border on / off (filled shapes) | <kbd>B</kbd> | <kbd>B</kbd> (filled rect, ellipse) |
 | Exit | <kbd>Esc</kbd> | <kbd>Esc</kbd> |
 
 <details>
@@ -194,7 +195,8 @@ On **macOS**, use <kbd>Command</kbd> (⌘) in place of <kbd>Ctrl</kbd>, and <kbd
 | :--- | :--- |
 | <kbd>Q</kbd> / <kbd>E</kbd> | Previous / Next color |
 | <kbd>D</kbd> / <kbd>Shift</kbd>+<kbd>D</kbd> | Cycle solid → dashed → dotted (Shift reverses); pen, line, arrow, rectangle, ellipse |
-| <kbd>F</kbd> | Toggle solid fill; rectangle, ellipse |
+| <kbd>F</kbd> / <kbd>Shift</kbd>+<kbd>F</kbd> | Cycle outline → 25% → 50% → 75% → solid fill (Shift reverses); rectangle, ellipse |
+| <kbd>B</kbd> | Hide / show the border of a filled rectangle or ellipse |
 | Right-click | Hold to erase; release restores the previous tool |
 
 #### Other

@@ -66,10 +66,17 @@ export interface DrawAction {
    */
   dashStyle?: StrokeDashStyle
   /**
-   * Rect / ellipse painted as a solid block in `color` (F), e.g. to cover content.
-   * Omitted or false = outline only.
+   * Rect / ellipse interior fill opacity in `color`, one of `SHAPE_FILL_LEVELS`
+   * (0.25 / 0.5 / 0.75 highlight an area, 1 covers content). Multiplied by
+   * `opacity`. Omitted = outline only.
    */
-  fill?: boolean
+  fill?: number
+  /**
+   * Filled rect / ellipse painted without its outline (B), e.g. a clean highlight block.
+   * Only honored while `fill` is set: an unfilled shape always keeps its border so it
+   * never turns invisible. Omitted = border drawn.
+   */
+  borderless?: boolean
   /**
    * Pen / highlighter stroke locked to a straight line by holding still.
    * A bent locked stroke stores `[start, control, end]` like a curved line.

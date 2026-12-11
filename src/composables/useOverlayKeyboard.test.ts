@@ -56,7 +56,8 @@ function createActions(): KeyboardActions & { calls: Record<string, unknown[][]>
     cycleCrosshairCursorStyle: make('cycleCrosshairCursorStyle') as KeyboardActions['cycleCrosshairCursorStyle'],
     showCrosshairTip: make('showCrosshairTip') as KeyboardActions['showCrosshairTip'],
     cycleShapeDash: make('cycleShapeDash') as KeyboardActions['cycleShapeDash'],
-    toggleShapeFill: make('toggleShapeFill') as KeyboardActions['toggleShapeFill'],
+    cycleShapeFill: make('cycleShapeFill') as KeyboardActions['cycleShapeFill'],
+    toggleShapeBorder: make('toggleShapeBorder') as KeyboardActions['toggleShapeBorder'],
     nudgeSelected: make('nudgeSelected') as KeyboardActions['nudgeSelected'],
     selectAll: make('selectAll') as KeyboardActions['selectAll'],
     undo: make('undo') as KeyboardActions['undo'],
@@ -563,24 +564,45 @@ describe('useOverlayKeyboard', () => {
     })
   })
 
-  describe('shape fill toggle', () => {
-    it('F toggles fill', () => {
+  describe('shape fill cycle', () => {
+    it('F steps fill opacity forward', () => {
       handler(key('f'))
       handler(key('F'))
-      expect(actions.calls.toggleShapeFill).toHaveLength(2)
+      expect(actions.calls.cycleShapeFill).toEqual([[1], [1]])
     })
 
-    it('ignores auto-repeat so holding F does not flicker', () => {
+    it('Shift+F steps fill opacity backward', () => {
+      handler(key('F', { shiftKey: true }))
+      expect(actions.calls.cycleShapeFill).toEqual([[-1]])
+    })
+
+    it('ignores auto-repeat so holding F does not race through the steps', () => {
       handler(key('f', { repeat: true }))
-      expect(actions.calls.toggleShapeFill).toHaveLength(0)
+      handler(key('F', { shiftKey: true, repeat: true }))
+      expect(actions.calls.cycleShapeFill).toHaveLength(0)
     })
 
-    it('ignores modified F chords (Ctrl/Cmd/Alt/Shift+F)', () => {
+    it('ignores Ctrl/Cmd/Alt+F chords', () => {
       handler(key('f', { ctrlKey: true }))
       handler(key('f', { metaKey: true }))
       handler(key('f', { altKey: true }))
-      handler(key('F', { shiftKey: true }))
-      expect(actions.calls.toggleShapeFill).toHaveLength(0)
+      expect(actions.calls.cycleShapeFill).toHaveLength(0)
+    })
+  })
+
+  describe('shape border toggle', () => {
+    it('B toggles the border, also while Shift is held for a temporary ellipse', () => {
+      handler(key('b'))
+      handler(key('B', { shiftKey: true }))
+      expect(actions.calls.toggleShapeBorder).toHaveLength(2)
+    })
+
+    it('ignores auto-repeat and Ctrl/Cmd/Alt+B chords', () => {
+      handler(key('b', { repeat: true }))
+      handler(key('b', { ctrlKey: true }))
+      handler(key('b', { metaKey: true }))
+      handler(key('b', { altKey: true }))
+      expect(actions.calls.toggleShapeBorder).toHaveLength(0)
     })
   })
 

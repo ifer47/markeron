@@ -46,8 +46,7 @@ import {
   widthPresetLabelKey,
   eraserCursorDiameter,
   toStoredLineWidths,
-  isDashableTool,
-  isFillableTool,
+  nextShapeFill,
   nextStrokeDashStyle,
   resolveLineWidths,
   type StrokeDashStyle,
@@ -75,7 +74,7 @@ import {
 } from '../utils/rmbHoldErase'
 import { COLOR_PALETTE } from '../constants/colors'
 import { isMacOS, MAC_HIDDEN_CURSOR, setMacOverlaySystemCursorHidden } from '../utils/platform'
-import { canStartElementDrag as canStartElementDragGate } from '../utils/dragInteraction'
+import { canStartElementDrag as canStartElementDragGate, elementHoverGrabsFill } from '../utils/dragInteraction'
 import { isDragEnabled, resolveDragMode, type DragMode } from '../utils/dragMode'
 import { isToolbarPinned, resolveToolbarVisibility, type ToolbarVisibility } from '../utils/toolbarSettings'
 import { resolveDefaultEntryMode, shouldClearWhiteboardOnEntry, type DefaultEntryMode } from '../utils/entryMode'
@@ -443,7 +442,10 @@ const {
   cycleSelectedDashStyle,
   shapeFill,
   setShapeFill,
-  toggleSelectedFill,
+  cycleSelectedFill,
+  shapeBorderless,
+  setShapeBorderless,
+  toggleSelectedBorder,
   setSelectedColor,
   cycleSelectedColor,
   setSelectedLineWidth,
@@ -1788,9 +1790,13 @@ function onPointerMove(e: PointerEvent) {
             !textBoxPos.value &&
             wantsHoverHitTest()
           ) {
-            // Only the select tool grabs a solid block by its interior; drawing tools in
-            // drag mode keep the outline so strokes can land on top of the block.
-            hoveredActionInfo.value = findActionAt(mousePos.value, 0, currentTool.value === 'select')
+            // Select and Ctrl/Command drag grab a filled block anywhere inside; hover drag
+            // keeps the outline so plain strokes can land on top of the block.
+            hoveredActionInfo.value = findActionAt(
+              mousePos.value,
+              0,
+              elementHoverGrabsFill({ isSelectTool: currentTool.value === 'select', dragMode: dragMode.value }),
+            )
             if (currentTool.value === 'select') {
               const handle =
                 selectedActions.value.length > 1
@@ -2081,7 +2087,8 @@ function cycleShapeDash(direction: 1 | -1 = 1, reason: 'keyboard' = 'keyboard') 
     })
     return
   }
-  if (!isDashableTool(currentTool.value)) return
+  // Any tool may set the session style: a pen user still draws modifier-held
+  // temporary shapes (Ctrl → rect, Shift → ellipse, Alt → line) with it.
   const next = nextStrokeDashStyle(shapeDashStyle.value, direction)
   setShapeDashStyle(next)
   showShapeDashTip()
@@ -2089,23 +2096,62 @@ function cycleShapeDash(direction: 1 | -1 = 1, reason: 'keyboard' = 'keyboard') 
 }
 
 function showShapeFillTip() {
-  showTip(shapeFill.value ? t('tools.shapeFilled') : t('tools.shapeOutline'))
+  const fill = shapeFill.value
+  if (fill <= 0) showTip(t('tools.shapeOutline'))
+  else if (fill >= 1) showTip(t('tools.shapeFilled'))
+  else showTip(t('tools.shapeFillLevel', { percent: String(Math.round(fill * 100)) }))
 }
 
-function toggleShapeFill(reason: 'keyboard' = 'keyboard') {
+function cycleShapeFill(direction: 1 | -1 = 1, reason: 'keyboard' = 'keyboard') {
   // A selection wins over the session fill: F edits the selected shapes instead
   // of only preparing the next one. Skip it while a gesture owns the canvas —
   // right-button erase keeps the selection alive, so a mid-erase F must not edit
   // the hidden shapes.
-  if (!isDrawing.value && toggleSelectedFill()) {
-    showShapeFillTip()
-    logActionEvent('shape fill toggled', { fill: shapeFill.value, reason, target: 'selection' })
+  if (!isDrawing.value) {
+    if (cycleSelectedFill(direction)) {
+      showShapeFillTip()
+      logActionEvent('shape fill cycled', { fill: shapeFill.value, direction, reason, target: 'selection' })
+      return
+    }
+    // A selection without rect / ellipse: do nothing. Changing the next shape's fill
+    // here would read as an edit of the selection.
+    if (selectedActions.value.length > 0) return
+  }
+  // Any tool may set the session fill: Ctrl / Shift + drag draws a temporary
+  // rect / ellipse from every drawing tool.
+  setShapeFill(nextShapeFill(shapeFill.value, direction))
+  showShapeFillTip()
+  logActionEvent('shape fill cycled', { fill: shapeFill.value, direction, reason })
+}
+
+function showShapeBorderTip(borderless: boolean) {
+  showTip(borderless ? t('tools.shapeBorderOff') : t('tools.shapeBorderOn'))
+}
+
+function toggleShapeBorder(reason: 'keyboard' = 'keyboard') {
+  // Same precedence as F: a selection is edited directly, never mid-gesture.
+  if (!isDrawing.value) {
+    const result = toggleSelectedBorder()
+    if (result === 'needsFill') {
+      showTip(t('tools.shapeBorderNeedsFill'))
+      return
+    }
+    if (result !== 'none') {
+      showShapeBorderTip(result === 'borderless')
+      logActionEvent('shape border toggled', { borderless: result === 'borderless', reason, target: 'selection' })
+      return
+    }
+    // Same as F: a selection without rect / ellipse ignores B.
+    if (selectedActions.value.length > 0) return
+  }
+  // Any tool may set the session border, like F. Without a session fill the
+  // border cannot go (the next shape would be invisible), so say how to get one.
+  if (!setShapeBorderless(!shapeBorderless.value)) {
+    showTip(t('tools.shapeBorderNeedsFill'))
     return
   }
-  if (!isFillableTool(currentTool.value)) return
-  setShapeFill(!shapeFill.value)
-  showShapeFillTip()
-  logActionEvent('shape fill toggled', { fill: shapeFill.value, reason })
+  showShapeBorderTip(shapeBorderless.value)
+  logActionEvent('shape border toggled', { borderless: shapeBorderless.value, reason })
 }
 
 function resetStampCounter() {
@@ -2150,7 +2196,8 @@ const handleDrawingKeyDown = createKeyDownHandler(
     cycleCrosshairCursorStyle,
     showCrosshairTip,
     cycleShapeDash,
-    toggleShapeFill,
+    cycleShapeFill,
+    toggleShapeBorder,
     nudgeSelected,
     selectAll: () => {
       selectAllAnnotations('keyboard')

@@ -180,7 +180,7 @@ export interface ZoomKeyContext {
   toolKey?: 'current' | 'other' | null
 }
 
-type ZoomKey = Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey'>
+type ZoomKey = Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey'> & { code?: string }
 
 /**
  * What a key press does while zoom is on.
@@ -211,8 +211,12 @@ export function zoomKeyIntent(e: ZoomKey, ctx: ZoomKeyContext): ZoomKeyIntent {
     return 'block'
   }
   const plain = !e.ctrlKey && !e.metaKey && !e.altKey
-  // W / X would leave the zoomed scene.
-  if (plain && (e.key === 'w' || e.key === 'W' || e.key === 'x' || e.key === 'X')) return 'block'
+  // W / X (and its ` alias, same single-character rule as the drawing shortcuts) would
+  // leave the zoomed scene.
+  const backquote = e.code === 'Backquote' && e.key.length === 1
+  if (plain && (e.key === 'w' || e.key === 'W' || e.key === 'x' || e.key === 'X' || backquote)) {
+    return 'block'
+  }
   return 'pass'
 }
 

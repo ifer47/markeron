@@ -282,7 +282,7 @@ export default {
   },
   help: {
     basicUsage: '快捷键速查',
-    basicDesc: '标注层常驻系统托盘：用全局快捷键唤出，Esc 退出，X 切换穿透。',
+    basicDesc: '标注层常驻系统托盘：用全局快捷键唤出，Esc 退出，X 或 ` 切换穿透。',
     openOnline: '完整帮助',
     globalShortcuts: '全局',
     inSessionShortcuts: '标注中',
@@ -367,7 +367,7 @@ export default {
       pinLock: '锁定后拖动不会移动贴图，缩放和调整大小仍然可用。',
       pinGlow: '隐藏或恢复贴图周围的蓝色光晕；隐藏后窗口会收缩到图片大小，不再有透明边距。',
       pinReset: '恢复到 100%（超出屏幕时自动适应）和不透明状态。',
-      togglePenetrationLocal: '标注中临时切换，退出标注后恢复。',
+      togglePenetrationLocal: '标注中临时切换，退出标注后恢复。也可按 Esc 下方的 ` 键进入，按 Esc 回到绘制。',
       settingsPanel: '在鼠标位置展开工具栏；工具栏固定时无效。',
       copy: '优先复制选中内容；白板中复制白板；都没有时复制整屏。',
       paste: '粘贴到当前标注层，可连续粘贴。',

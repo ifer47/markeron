@@ -380,8 +380,13 @@ export function createKeyDownHandler(ctx: KeyboardContext, actions: KeyboardActi
       return
     }
 
-    // Click-through (penetration) mode toggle — X (pairs with Ctrl+Shift+X); not in whiteboard
-    if ((e.key === 'x' || e.key === 'X') && !modDown(e)) {
+    // Click-through (penetration) mode toggle — X (pairs with Ctrl+Shift+X); not in whiteboard.
+    // The key below Esc (` / ~, matched by physical position) is an alias so entering and
+    // leaving (global Esc) stay under the left hand (issue #112). Only when it types a single
+    // character: a dead key (German ^) would leave its accent pending for the app we hand
+    // focus to, and JIS Hankaku/Zenkaku or IME "Process" presses belong to the input method.
+    const backquote = e.code === 'Backquote' && e.key.length === 1 && !e.altKey
+    if ((e.key === 'x' || e.key === 'X' || backquote) && !modDown(e)) {
       e.preventDefault()
       if (ctx.whiteboardMode.value) return
       logActionEvent('toggle penetration requested', { reason: 'keyboard' })

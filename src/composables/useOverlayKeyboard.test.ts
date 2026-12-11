@@ -476,6 +476,46 @@ describe('useOverlayKeyboard', () => {
       expect(actions.calls.togglePenetrationMode).toHaveLength(0)
     })
 
+    it('the key below Esc (` or ~) also toggles penetration mode', () => {
+      handler(key('`', { code: 'Backquote' }))
+      handler(key('~', { code: 'Backquote', shiftKey: true }))
+      expect(actions.calls.togglePenetrationMode).toHaveLength(2)
+    })
+
+    it('matches the key below Esc by position when it types another character', () => {
+      // French AZERTY puts ² there.
+      handler(key('²', { code: 'Backquote' }))
+      expect(actions.calls.togglePenetrationMode).toHaveLength(1)
+    })
+
+    it('ignores the key below Esc when it is a dead key or an input-method key', () => {
+      // German ^ is a dead key; JIS puts Hankaku/Zenkaku there; an active IME reports Process.
+      for (const k of ['Dead', 'Zenkaku', 'Hankaku', 'Process']) {
+        handler(key(k, { code: 'Backquote' }))
+      }
+      expect(actions.calls.togglePenetrationMode).toHaveLength(0)
+    })
+
+    it('ignores the key below Esc with Ctrl or Alt held', () => {
+      handler(key('`', { code: 'Backquote', ctrlKey: true }))
+      handler(key('`', { code: 'Backquote', altKey: true }))
+      expect(actions.calls.togglePenetrationMode).toHaveLength(0)
+    })
+
+    it('the key below Esc does not toggle penetration mode in whiteboard mode', () => {
+      ctx.whiteboardMode.value = true
+      handler(key('`', { code: 'Backquote' }))
+      expect(actions.calls.togglePenetrationMode).toHaveLength(0)
+    })
+
+    it('the key below Esc does not leave penetration mode (only Esc does)', () => {
+      ctx.active.value = false
+      ctx.penetrationMode.value = true
+      handler(key('`', { code: 'Backquote' }))
+      expect(actions.calls.togglePenetrationMode).toHaveLength(0)
+      expect(actions.calls.exitPenetrationMode).toHaveLength(0)
+    })
+
     it('Escape exits whiteboard mode when active', () => {
       ctx.whiteboardMode.value = true
       handler(key('Escape'))

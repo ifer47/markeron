@@ -288,7 +288,7 @@ export default {
   help: {
     basicUsage: 'Quick reference',
     basicDesc:
-      'The overlay lives in the system tray: open it with the global shortcut, Esc exits, X toggles click-through.',
+      'The overlay lives in the system tray: open it with the global shortcut, Esc exits, X or ` toggles click-through.',
     openOnline: 'Full help',
     globalShortcuts: 'Global',
     inSessionShortcuts: 'In session',
@@ -376,7 +376,8 @@ export default {
       pinGlow:
         'Hides or restores the blue glow around the pin; hiding it also removes the invisible margin around the image.',
       pinReset: 'Returns the pin to 100% (or fit-to-screen) and full opacity.',
-      togglePenetrationLocal: 'Toggles click-through for this annotation session only.',
+      togglePenetrationLocal:
+        'Toggles click-through for this annotation session only. ` (the key below Esc) also enters it, and Esc comes back.',
       settingsPanel: 'Open the toolbar at the pointer; no effect while the toolbar is pinned.',
       copy: 'Copies the selection first, then the whiteboard, otherwise the whole screen.',
       paste: 'Pastes onto the current layer; repeat to paste again.',

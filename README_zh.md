@@ -66,7 +66,7 @@ winget install --id 9N6623X973JV --source msstore
 - **毛笔字效果** — 画笔粗细随书写速度变化（快则细、慢则粗），配合起笔的尖入与收笔的长尾，写出来像毛笔字；荧光笔保持等宽，线条和图形不带笔锋，可在「设置 → 常规」关闭
 - **框选批量编辑** — <kbd>V</kbd> 进入选择：框选 / 点选后整组拖动，角点缩放，顶部手柄旋转，<kbd>Delete</kbd> 批量删除
 - **灵活工具栏** — 按 <kbd>Space</kbd> 呼出，或在设置中**常驻显示**；紧凑面板，点「展开」查看完整选项，面板内可撤销、复制、切换白板；**独立浮动窗口**，含绘制 / 穿透模式切换按钮
-- **穿透模式** — 标注会话中可点击下层应用；工具栏按钮、<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd>（全局）或 <kbd>X</kbd>（绘制中）切换；白板模式下不可用
+- **穿透模式** — 标注会话中可点击下层应用；工具栏按钮、<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd>（全局）或 <kbd>X</kbd> / <kbd>`</kbd>（绘制中）切换；白板模式下不可用
 - **全键盘操控** — 每个操作都有快捷键，无需菜单
 - **保留标注** — 可在「白板与内容」中开启退出后保留；下次进入自动恢复
 - **白板模式** — 可设为默认进入白板，或按 <kbd>W</kbd> 切换；在「白板与内容」中可选**白底 / 黑底**画板颜色
@@ -138,7 +138,7 @@ winget install --id 9N6623X973JV --source msstore
 | :--- | :--- | :--- |
 | 呼出工具栏 | <kbd>Space</kbd> | <kbd>Space</kbd> |
 | 删除选中 | <kbd>Delete</kbd> / <kbd>Backspace</kbd> | <kbd>Delete</kbd> / <kbd>Backspace</kbd> |
-| 穿透模式（绘制中） | <kbd>X</kbd> | <kbd>X</kbd> |
+| 穿透模式（绘制中） | <kbd>X</kbd> / <kbd>`</kbd> | <kbd>X</kbd> / <kbd>`</kbd> |
 | 切换橡皮擦模式（轨迹 / 对象） | 选中橡皮擦后再按 <kbd>7</kbd> | 选中橡皮擦后再按 <kbd>7</kbd> |
 | 工具栏常驻 / 布局 | 设置 → 常规 | 设置 → 常规 |
 | 复制屏幕 / 白板 | <kbd>Ctrl</kbd> + <kbd>C</kbd> | <kbd>Command</kbd> + <kbd>C</kbd> |

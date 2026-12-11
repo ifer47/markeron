@@ -123,7 +123,7 @@
       'helpPage.global.pinWin': pinCombo,
       'helpPage.global.pinMac': pinComboMac,
       'helpPage.global.note':
-        'While drawing, press <kbd>X</kbd> to toggle click-through, or <kbd>Esc</kbd> to exit annotation.',
+        'While drawing, press <kbd>X</kbd> or <kbd>`</kbd> to toggle click-through, or <kbd>Esc</kbd> to exit annotation.',
       'helpPage.toc.capture': 'Screenshot & zoom',
       'helpPage.global.zoom': 'Screen zoom (press again to exit)',
       'helpPage.global.zoomWin': zoomCombo,
@@ -529,7 +529,7 @@
       'helpPage.global.pin': '贴图（剪贴板图片）',
       'helpPage.global.pinWin': pinCombo,
       'helpPage.global.pinMac': pinComboMac,
-      'helpPage.global.note': '绘制中可按 <kbd>X</kbd> 切换穿透，或按 <kbd>Esc</kbd> 退出标注。',
+      'helpPage.global.note': '绘制中可按 <kbd>X</kbd> 或 <kbd>`</kbd> 切换穿透，或按 <kbd>Esc</kbd> 退出标注。',
       'helpPage.toc.capture': '截图与放大',
       'helpPage.global.zoom': '屏幕放大（再按一次退出）',
       'helpPage.global.zoomWin': zoomCombo,

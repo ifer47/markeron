@@ -36,16 +36,15 @@
     <link rel="stylesheet" href="styles.css" />
     <link rel="stylesheet" href="motion.css" />
     <script>
-      (function () {
-        var stored = localStorage.getItem('markeron-lang');
-        var locale =
-          stored || (navigator.language && navigator.language.indexOf('zh') === 0 ? 'zh-CN' : 'en');
-        document.documentElement.lang = locale === 'zh-CN' ? 'zh-CN' : 'en';
-        document.documentElement.dataset.locale = locale;
+      ;(function () {
+        var stored = localStorage.getItem('markeron-lang')
+        var locale = stored || (navigator.language && navigator.language.indexOf('zh') === 0 ? 'zh-CN' : 'en')
+        document.documentElement.lang = locale === 'zh-CN' ? 'zh-CN' : 'en'
+        document.documentElement.dataset.locale = locale
         if (localStorage.getItem('markeron-sponsor-banner-v1') === 'dismissed') {
-          document.documentElement.classList.add('sponsor-banner-dismissed');
+          document.documentElement.classList.add('sponsor-banner-dismissed')
         }
-      })();
+      })()
     </script>
     <script src="analytics.js"></script>
   </head>
@@ -56,10 +55,20 @@
       <div class="content-wrap sponsor-banner__inner">
         <span class="sponsor-banner__badge" data-i18n="sponsorBanner.badge">Sponsors wanted</span>
         <p class="sponsor-banner__text" data-i18n="sponsorBanner.text">
-          Exclusive sponsor wanted: your logo on the website, GitHub README, and in-app credits. Individual tips welcome too.
+          Exclusive sponsor wanted: your logo on the website, GitHub README, and in-app credits. Individual tips welcome
+          too.
         </p>
-        <button type="button" class="sponsor-banner__cta" data-sponsor-open data-i18n="sponsorBanner.cta">Learn more →</button>
-        <button type="button" class="sponsor-banner__close" data-sponsor-banner-close data-i18n-aria="sponsorBanner.close">×</button>
+        <button type="button" class="sponsor-banner__cta" data-sponsor-open data-i18n="sponsorBanner.cta">
+          Learn more →
+        </button>
+        <button
+          type="button"
+          class="sponsor-banner__close"
+          data-sponsor-banner-close
+          data-i18n-aria="sponsorBanner.close"
+        >
+          ×
+        </button>
       </div>
     </div>
 
@@ -90,7 +99,11 @@
             </svg>
           </a>
           <a class="button button-primary button-sm" href="index.html#download">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3" /><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="m7 10 5 5 5-5" /></svg>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 15V3" />
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <path d="m7 10 5 5 5-5" />
+            </svg>
             <span data-i18n="nav.download">Download</span>
           </a>
         </div>
@@ -127,13 +140,19 @@
               <div class="help-shortcut-row" role="row">
                 <span class="help-shortcut-label" role="cell" data-i18n="helpPage.aside.enter">Enter annotation</span>
                 <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.aside.enterKeys">
-                  <span class="kbd-combo"><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>D</kbd></span>
+                  <span class="kbd-combo"
+                    ><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd
+                    ><span class="kbd-plus" aria-hidden="true">+</span><kbd>D</kbd></span
+                  >
                 </span>
               </div>
               <div class="help-shortcut-row" role="row">
                 <span class="help-shortcut-label" role="cell" data-i18n="helpPage.aside.through">Click-through</span>
                 <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.aside.throughKeys">
-                  <span class="kbd-combo"><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>X</kbd></span>
+                  <span class="kbd-combo"
+                    ><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd
+                    ><span class="kbd-plus" aria-hidden="true">+</span><kbd>X</kbd></span
+                  >
                 </span>
               </div>
               <div class="help-shortcut-row" role="row">
@@ -154,9 +173,7 @@
           <div class="help-section-heading t-scroll-reveal" id="quick-start">
             <p class="help-section-eyebrow" data-i18n="helpPage.quick.eyebrow">01</p>
             <h2 id="quick-title" data-i18n="helpPage.quick.title">Quick start</h2>
-            <p class="help-section-lead" data-i18n="helpPage.quick.lead">
-              From tray to first stroke in a few keys.
-            </p>
+            <p class="help-section-lead" data-i18n="helpPage.quick.lead">From tray to first stroke in a few keys.</p>
             <p class="help-video help-video--quick">
               <a
                 class="help-video-link"
@@ -186,10 +203,15 @@
                 <h3 data-i18n="helpPage.quick.step2Title">Enter annotation</h3>
                 <p data-i18n-html="helpPage.quick.step2Body">
                   Press
-                  <span class="kbd-combo"><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>D</kbd></span>
+                  <span class="kbd-combo"
+                    ><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd
+                    ><span class="kbd-plus" aria-hidden="true">+</span><kbd>D</kbd></span
+                  >
                   (macOS:
-                  <span class="kbd-combo"><kbd>⌘</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>⇧</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>D</kbd></span>)
-                  to draw over any app.
+                  <span class="kbd-combo"
+                    ><kbd>⌘</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>⇧</kbd
+                    ><span class="kbd-plus" aria-hidden="true">+</span><kbd>D</kbd></span
+                  >) to draw over any app.
                 </p>
               </div>
             </li>
@@ -199,9 +221,12 @@
                 <h3 data-i18n="helpPage.quick.step3Title">Stay visible, keep working</h3>
                 <p data-i18n-html="helpPage.quick.step3Body">
                   Press
-                  <span class="kbd-combo"><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>X</kbd></span>
-                  for click-through so marks stay while you click below. <kbd>Esc</kbd> exits.
-                  <kbd>Space</kbd> opens the toolbar.
+                  <span class="kbd-combo"
+                    ><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd
+                    ><span class="kbd-plus" aria-hidden="true">+</span><kbd>X</kbd></span
+                  >
+                  for click-through so marks stay while you click below. <kbd>Esc</kbd> exits. <kbd>Space</kbd> opens
+                  the toolbar.
                 </p>
               </div>
             </li>
@@ -227,59 +252,101 @@
             <div class="help-shortcut-row" role="row">
               <span class="help-shortcut-label" role="cell" data-i18n="helpPage.global.toggle">Toggle annotation</span>
               <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.global.toggleWin">
-                <span class="kbd-combo"><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>D</kbd></span>
+                <span class="kbd-combo"
+                  ><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd
+                  ><span class="kbd-plus" aria-hidden="true">+</span><kbd>D</kbd></span
+                >
               </span>
               <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.global.toggleMac">
-                <span class="kbd-combo"><kbd>⌘</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>⇧</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>D</kbd></span>
+                <span class="kbd-combo"
+                  ><kbd>⌘</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>⇧</kbd
+                  ><span class="kbd-plus" aria-hidden="true">+</span><kbd>D</kbd></span
+                >
               </span>
             </div>
             <div class="help-shortcut-row" role="row">
-              <span class="help-shortcut-label" role="cell" data-i18n="helpPage.global.clear">Clear all annotations (undoable)</span>
+              <span class="help-shortcut-label" role="cell" data-i18n="helpPage.global.clear"
+                >Clear all annotations (undoable)</span
+              >
               <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.global.clearWin">
-                <span class="kbd-combo"><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>C</kbd></span>
+                <span class="kbd-combo"
+                  ><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd
+                  ><span class="kbd-plus" aria-hidden="true">+</span><kbd>C</kbd></span
+                >
               </span>
               <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.global.clearMac">
-                <span class="kbd-combo"><kbd>⌘</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>⇧</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>C</kbd></span>
+                <span class="kbd-combo"
+                  ><kbd>⌘</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>⇧</kbd
+                  ><span class="kbd-plus" aria-hidden="true">+</span><kbd>C</kbd></span
+                >
               </span>
             </div>
             <div class="help-shortcut-row" role="row">
-              <span class="help-shortcut-label" role="cell" data-i18n="helpPage.global.through">Toggle click-through</span>
+              <span class="help-shortcut-label" role="cell" data-i18n="helpPage.global.through"
+                >Toggle click-through</span
+              >
               <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.global.throughWin">
-                <span class="kbd-combo"><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>X</kbd></span>
+                <span class="kbd-combo"
+                  ><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd
+                  ><span class="kbd-plus" aria-hidden="true">+</span><kbd>X</kbd></span
+                >
               </span>
               <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.global.throughMac">
-                <span class="kbd-combo"><kbd>⌘</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>⇧</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>X</kbd></span>
+                <span class="kbd-combo"
+                  ><kbd>⌘</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>⇧</kbd
+                  ><span class="kbd-plus" aria-hidden="true">+</span><kbd>X</kbd></span
+                >
               </span>
             </div>
             <div class="help-shortcut-row" role="row">
-              <span class="help-shortcut-label" role="cell" data-i18n="helpPage.global.screenshot">Screenshot region</span>
+              <span class="help-shortcut-label" role="cell" data-i18n="helpPage.global.screenshot"
+                >Screenshot region</span
+              >
               <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.global.screenshotWin">
-                <span class="kbd-combo"><kbd>Alt</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>S</kbd></span>
+                <span class="kbd-combo"
+                  ><kbd>Alt</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>S</kbd></span
+                >
               </span>
               <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.global.screenshotMac">
-                <span class="kbd-combo"><kbd>⌥</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>S</kbd></span>
+                <span class="kbd-combo"
+                  ><kbd>⌥</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>S</kbd></span
+                >
               </span>
             </div>
             <div class="help-shortcut-row" role="row">
               <span class="help-shortcut-label" role="cell" data-i18n="helpPage.global.pin">Pin clipboard image</span>
               <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.global.pinWin">
-                <span class="kbd-combo"><kbd>Alt</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>D</kbd></span>
+                <span class="kbd-combo"
+                  ><kbd>Alt</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>D</kbd></span
+                >
               </span>
               <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.global.pinMac">
-                <span class="kbd-combo"><kbd>⌥</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>D</kbd></span>
+                <span class="kbd-combo"
+                  ><kbd>⌥</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>D</kbd></span
+                >
               </span>
-            </div>            <div class="help-shortcut-row" role="row">
-              <span class="help-shortcut-label" role="cell" data-i18n="helpPage.global.zoom">Screen zoom (press again to exit)</span>
+            </div>
+            <div class="help-shortcut-row" role="row">
+              <span class="help-shortcut-label" role="cell" data-i18n="helpPage.global.zoom"
+                >Screen zoom (press again to exit)</span
+              >
               <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.global.zoomWin">
-                <span class="kbd-combo"><kbd>Alt</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Z</kbd></span>
+                <span class="kbd-combo"
+                  ><kbd>Alt</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd
+                  ><span class="kbd-plus" aria-hidden="true">+</span><kbd>Z</kbd></span
+                >
               </span>
               <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.global.zoomMac">
-                <span class="kbd-combo"><kbd>⌥</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>⇧</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Z</kbd></span>
+                <span class="kbd-combo"
+                  ><kbd>⌥</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>⇧</kbd
+                  ><span class="kbd-plus" aria-hidden="true">+</span><kbd>Z</kbd></span
+                >
               </span>
             </div>
           </div>
           <p class="help-note t-scroll-reveal" data-i18n-html="helpPage.global.note">
-            While drawing, press <kbd>X</kbd> to toggle click-through, or <kbd>Esc</kbd> to exit annotation.
+            While drawing, press <kbd>X</kbd> or <kbd>`</kbd> to toggle click-through, or <kbd>Esc</kbd> to exit
+            annotation.
           </p>
         </div>
       </section>
@@ -301,23 +368,37 @@
                 <h3 data-i18n="helpPage.capture.shotTitle">Screenshot</h3>
                 <div class="help-mini-table" role="table">
                   <div class="help-shortcut-row" role="row">
-                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.shotStart">Freeze the screen and select a region</span>
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.shotStart"
+                      >Freeze the screen and select a region</span
+                    >
                     <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.capture.shotStartKeys">
-                      <span class="kbd-combo"><kbd>Alt</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>S</kbd></span>
+                      <span class="kbd-combo"
+                        ><kbd>Alt</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>S</kbd></span
+                      >
                     </span>
                   </div>
                   <div class="help-shortcut-row" role="row">
-                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.shotActions">Copy or pin the region</span>
-                    <span class="help-shortcut-keys" role="cell" data-i18n="helpPage.capture.shotActionsKeys">Toolbar under the selection</span>
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.shotActions"
+                      >Copy or pin the region</span
+                    >
+                    <span class="help-shortcut-keys" role="cell" data-i18n="helpPage.capture.shotActionsKeys"
+                      >Toolbar under the selection</span
+                    >
                   </div>
                   <div class="help-shortcut-row" role="row">
                     <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.shotCancel">Cancel</span>
-                    <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.capture.shotCancelKeys"><kbd>Esc</kbd></span>
+                    <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.capture.shotCancelKeys"
+                      ><kbd>Esc</kbd></span
+                    >
                   </div>
                   <div class="help-shortcut-row" role="row">
-                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.pinClipboard">Pin the image on the clipboard</span>
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.pinClipboard"
+                      >Pin the image on the clipboard</span
+                    >
                     <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.capture.pinClipboardKeys">
-                      <span class="kbd-combo"><kbd>Alt</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>D</kbd></span>
+                      <span class="kbd-combo"
+                        ><kbd>Alt</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>D</kbd></span
+                      >
                     </span>
                   </div>
                 </div>
@@ -327,34 +408,54 @@
                 <h3 data-i18n="helpPage.capture.pinTitle">Pinned image</h3>
                 <div class="help-mini-table" role="table">
                   <div class="help-shortcut-row" role="row">
-                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.pinZoom">Zoom around the pointer</span>
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.pinZoom"
+                      >Zoom around the pointer</span
+                    >
                     <span class="help-shortcut-keys" role="cell" data-i18n="helpPage.capture.pinZoomKeys">Scroll</span>
                   </div>
                   <div class="help-shortcut-row" role="row">
-                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.pinOpacity">Opacity (10%–100%)</span>
-                    <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.capture.pinOpacityKeys"><kbd>Ctrl</kbd> + scroll</span>
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.pinOpacity"
+                      >Opacity (10%–100%)</span
+                    >
+                    <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.capture.pinOpacityKeys"
+                      ><kbd>Ctrl</kbd> + scroll</span
+                    >
                   </div>
                   <div class="help-shortcut-row" role="row">
-                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.pinLock">Lock / unlock position</span>
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.pinLock"
+                      >Lock / unlock position</span
+                    >
                     <span class="help-shortcut-keys" role="cell"><kbd>L</kbd></span>
                   </div>
                   <div class="help-shortcut-row" role="row">
-                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.pinReset">Reset zoom and opacity</span>
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.pinReset"
+                      >Reset zoom and opacity</span
+                    >
                     <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.capture.pinResetKeys">
-                      <span class="kbd-combo"><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>0</kbd></span>
+                      <span class="kbd-combo"
+                        ><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>0</kbd></span
+                      >
                     </span>
                   </div>
                   <div class="help-shortcut-row" role="row">
-                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.pinCopy">Copy / save image</span>
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.pinCopy"
+                      >Copy / save image</span
+                    >
                     <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.capture.pinCopyKeys">
-                      <span class="kbd-combo"><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>C</kbd></span>
+                      <span class="kbd-combo"
+                        ><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>C</kbd></span
+                      >
                       <span class="help-key-sep" aria-hidden="true">/</span>
-                      <span class="kbd-combo"><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>S</kbd></span>
+                      <span class="kbd-combo"
+                        ><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>S</kbd></span
+                      >
                     </span>
                   </div>
                   <div class="help-shortcut-row" role="row">
                     <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.pinClose">Close</span>
-                    <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.capture.pinCloseKeys"><kbd>Esc</kbd> / double-click</span>
+                    <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.capture.pinCloseKeys"
+                      ><kbd>Esc</kbd> / double-click</span
+                    >
                   </div>
                 </div>
               </div>
@@ -365,37 +466,64 @@
                 <h3 data-i18n="helpPage.capture.zoomTitle">Screen zoom</h3>
                 <div class="help-mini-table" role="table">
                   <div class="help-shortcut-row" role="row">
-                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.zoomToggle">Enter / exit zoom</span>
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.zoomToggle"
+                      >Enter / exit zoom</span
+                    >
                     <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.capture.zoomToggleKeys">
-                      <span class="kbd-combo"><kbd>Alt</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Z</kbd></span>
+                      <span class="kbd-combo"
+                        ><kbd>Alt</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd
+                        ><span class="kbd-plus" aria-hidden="true">+</span><kbd>Z</kbd></span
+                      >
                     </span>
                   </div>
                   <div class="help-shortcut-row" role="row">
-                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.zoomLevel">Zoom in / out (1×–8×)</span>
-                    <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.capture.zoomLevelKeys">Scroll, <kbd>↑</kbd> / <kbd>↓</kbd></span>
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.zoomLevel"
+                      >Zoom in / out (1×–8×)</span
+                    >
+                    <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.capture.zoomLevelKeys"
+                      >Scroll, <kbd>↑</kbd> / <kbd>↓</kbd></span
+                    >
                   </div>
                   <div class="help-shortcut-row" role="row">
                     <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.zoomPan">Pan</span>
-                    <span class="help-shortcut-keys" role="cell" data-i18n="helpPage.capture.zoomPanKeys">Move the pointer</span>
+                    <span class="help-shortcut-keys" role="cell" data-i18n="helpPage.capture.zoomPanKeys"
+                      >Move the pointer</span
+                    >
                   </div>
                   <div class="help-shortcut-row" role="row">
-                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.zoomDraw">Freeze the view and draw on it</span>
-                    <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.capture.zoomDrawKeys">Left-click, or <kbd>1</kbd>–<kbd>8</kbd> <kbd>V</kbd> <kbd>T</kbd> <kbd>N</kbd></span>
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.zoomDraw"
+                      >Freeze the view and draw on it</span
+                    >
+                    <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.capture.zoomDrawKeys"
+                      >Left-click, or <kbd>1</kbd>–<kbd>8</kbd> <kbd>V</kbd> <kbd>T</kbd> <kbd>N</kbd></span
+                    >
                   </div>
                   <div class="help-shortcut-row" role="row">
-                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.zoomResume">Back to panning</span>
-                    <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.capture.zoomResumeKeys"><kbd>Esc</kbd> or scroll</span>
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.zoomResume"
+                      >Back to panning</span
+                    >
+                    <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.capture.zoomResumeKeys"
+                      ><kbd>Esc</kbd> or scroll</span
+                    >
                   </div>
                   <div class="help-shortcut-row" role="row">
-                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.zoomCopy">Copy the zoomed view</span>
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.zoomCopy"
+                      >Copy the zoomed view</span
+                    >
                     <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.capture.zoomCopyKeys">
-                      <span class="kbd-combo"><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>C</kbd></span>
+                      <span class="kbd-combo"
+                        ><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>C</kbd></span
+                      >
                     </span>
                   </div>
                   <div class="help-shortcut-row" role="row">
-                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.zoomShot">Screenshot the zoomed view</span>
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.zoomShot"
+                      >Screenshot the zoomed view</span
+                    >
                     <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.capture.zoomShotKeys">
-                      <span class="kbd-combo"><kbd>Alt</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>S</kbd></span>
+                      <span class="kbd-combo"
+                        ><kbd>Alt</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>S</kbd></span
+                      >
                     </span>
                   </div>
                 </div>
@@ -405,16 +533,28 @@
                 <h3 data-i18n="helpPage.capture.inkTitle">Drawing while zoomed</h3>
                 <div class="help-mini-table" role="table">
                   <div class="help-shortcut-row" role="row">
-                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.inkNew">New drawings</span>
-                    <span class="help-shortcut-keys" role="cell" data-i18n="helpPage.capture.inkNewValue">Merge into the frozen view and move with it</span>
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.inkNew"
+                      >New drawings</span
+                    >
+                    <span class="help-shortcut-keys" role="cell" data-i18n="helpPage.capture.inkNewValue"
+                      >Merge into the frozen view and move with it</span
+                    >
                   </div>
                   <div class="help-shortcut-row" role="row">
-                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.inkEdit">Edit them later</span>
-                    <span class="help-shortcut-keys" role="cell" data-i18n="helpPage.capture.inkEditValue">Not possible</span>
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.inkEdit"
+                      >Edit them later</span
+                    >
+                    <span class="help-shortcut-keys" role="cell" data-i18n="helpPage.capture.inkEditValue"
+                      >Not possible</span
+                    >
                   </div>
                   <div class="help-shortcut-row" role="row">
-                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.inkExit">After leaving zoom</span>
-                    <span class="help-shortcut-keys" role="cell" data-i18n="helpPage.capture.inkExitValue">Earlier marks return; zoomed ones are dropped</span>
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.capture.inkExit"
+                      >After leaving zoom</span
+                    >
+                    <span class="help-shortcut-keys" role="cell" data-i18n="helpPage.capture.inkExitValue"
+                      >Earlier marks return; zoomed ones are dropped</span
+                    >
                   </div>
                 </div>
               </div>
@@ -439,7 +579,8 @@
               <h3 data-i18n="helpPage.tools.select">Select</h3>
               <p data-i18n-html="helpPage.tools.selectDesc">
                 Marquee or click to select; drag to move as a group; double-press <kbd>V</kbd> to select all,
-                double-press again to clear; <kbd>Delete</kbd> / <kbd>Backspace</kbd> removes; <kbd>Esc</kbd> clears selection
+                double-press again to clear; <kbd>Delete</kbd> / <kbd>Backspace</kbd> removes; <kbd>Esc</kbd> clears
+                selection
               </p>
             </article>
             <article class="help-tool-card t-scroll-reveal" data-reveal-delay="1">
@@ -476,8 +617,8 @@
               <kbd>7</kbd>
               <h3 data-i18n="helpPage.tools.eraser">Eraser</h3>
               <p data-i18n-html="helpPage.tools.eraserDesc">
-                Separate width; press <kbd>7</kbd> again while selected to switch stroke / object erase (also in Settings →
-                General)
+                Separate width; press <kbd>7</kbd> again while selected to switch stroke / object erase (also in
+                Settings → General)
               </p>
             </article>
             <article class="help-tool-card t-scroll-reveal" data-reveal-delay="2">
@@ -494,8 +635,10 @@
               <kbd>N</kbd>
               <h3 data-i18n="helpPage.tools.stamp">Stamp</h3>
               <p data-i18n-html="helpPage.tools.stampDesc">
-                Click to place numbered or lettered markers; press <kbd>N</kbd> again to toggle;
-                <kbd>Shift</kbd>+<kbd>N</kbd> resets the counter
+                Click to place numbered or lettered markers; press <kbd>N</kbd> again to toggle; <kbd>Shift</kbd>+<kbd
+                  >N</kbd
+                >
+                resets the counter
               </p>
             </article>
           </div>
@@ -520,17 +663,27 @@
             <div class="help-shortcut-row" role="row">
               <span class="help-shortcut-label" role="cell" data-i18n="helpPage.session.undo">Undo</span>
               <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.session.undoKeys">
-                <span class="kbd-combo"><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Z</kbd></span>
+                <span class="kbd-combo"
+                  ><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Z</kbd></span
+                >
                 <span class="help-key-sep" aria-hidden="true">/</span>
-                <span class="kbd-combo"><kbd>⌘</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Z</kbd></span>
+                <span class="kbd-combo"
+                  ><kbd>⌘</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Z</kbd></span
+                >
               </span>
             </div>
             <div class="help-shortcut-row" role="row">
               <span class="help-shortcut-label" role="cell" data-i18n="helpPage.session.redo">Redo</span>
               <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.session.redoKeys">
-                <span class="kbd-combo"><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Z</kbd></span>
+                <span class="kbd-combo"
+                  ><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd
+                  ><span class="kbd-plus" aria-hidden="true">+</span><kbd>Z</kbd></span
+                >
                 <span class="help-key-sep" aria-hidden="true">/</span>
-                <span class="kbd-combo"><kbd>⌘</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>⇧</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Z</kbd></span>
+                <span class="kbd-combo"
+                  ><kbd>⌘</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>⇧</kbd
+                  ><span class="kbd-plus" aria-hidden="true">+</span><kbd>Z</kbd></span
+                >
               </span>
             </div>
             <div class="help-shortcut-row" role="row">
@@ -552,20 +705,27 @@
             <div class="help-shortcut-row" role="row">
               <span class="help-shortcut-label" role="cell" data-i18n="helpPage.session.copy">Copy screen</span>
               <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.session.copyKeys">
-                <span class="kbd-combo"><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>C</kbd></span>
+                <span class="kbd-combo"
+                  ><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>C</kbd></span
+                >
                 <span class="help-key-sep" aria-hidden="true">/</span>
-                <span class="kbd-combo"><kbd>⌘</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>C</kbd></span>
+                <span class="kbd-combo"
+                  ><kbd>⌘</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>C</kbd></span
+                >
               </span>
             </div>
           </div>
           <p class="help-note t-scroll-reveal" data-i18n="helpPage.session.widthHint">
-            Pen, laser, arrow, rectangle, ellipse, and line share one width; highlighter, eraser, and text each have their own. With a selection, edits the selected shapes.
+            Pen, laser, arrow, rectangle, ellipse, and line share one width; highlighter, eraser, and text each have
+            their own. With a selection, edits the selected shapes.
           </p>
           <p class="help-note t-scroll-reveal" data-i18n="helpPage.session.dashHint">
-            Cycle solid → dashed → dotted for pen, line, arrow, rectangle, and ellipse; with a selection, edits the selected shapes. Shift+D reverses.
+            Cycle solid → dashed → dotted for pen, line, arrow, rectangle, and ellipse; with a selection, edits the
+            selected shapes. Shift+D reverses.
           </p>
           <p class="help-note t-scroll-reveal" data-i18n="helpPage.session.fillHint">
-            Toggle a solid fill on rectangles and ellipses, e.g. to cover content on screen; with a selection, edits the selected shapes.
+            Toggle a solid fill on rectangles and ellipses, e.g. to cover content on screen; with a selection, edits the
+            selected shapes.
           </p>
         </div>
       </section>
@@ -623,7 +783,6 @@
                   </div>
                 </div>
               </div>
-
             </div>
 
             <div class="help-draw-stack help-draw-stack--right">
@@ -631,13 +790,17 @@
                 <h3 data-i18n="helpPage.draw.colorsTitle">Colors &amp; stroke style</h3>
                 <div class="help-mini-table" role="table">
                   <div class="help-shortcut-row" role="row">
-                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.draw.colorsPrevNext">Prev / next color (edits the selection)</span>
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.draw.colorsPrevNext"
+                      >Prev / next color (edits the selection)</span
+                    >
                     <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.draw.colorsKeys">
                       <kbd>Q</kbd> / <kbd>E</kbd>
                     </span>
                   </div>
                   <div class="help-shortcut-row" role="row">
-                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.draw.dashStyle">Stroke style</span>
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.draw.dashStyle"
+                      >Stroke style</span
+                    >
                     <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.draw.dashKeys">
                       <kbd>D</kbd> / <kbd>Shift</kbd>+<kbd>D</kbd>
                     </span>
@@ -647,7 +810,9 @@
                     <span class="help-shortcut-keys" role="cell"><kbd>F</kbd></span>
                   </div>
                   <div class="help-shortcut-row" role="row">
-                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.draw.rightClick">Color picker</span>
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.draw.rightClick"
+                      >Color picker</span
+                    >
                     <span class="help-shortcut-keys" role="cell" data-i18n="helpPage.draw.rightClickKeys">
                       Right-click
                     </span>
@@ -659,31 +824,40 @@
                 <h3 data-i18n="helpPage.draw.boardTitle">Whiteboard</h3>
                 <div class="help-mini-table" role="table">
                   <div class="help-shortcut-row" role="row">
-                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.draw.boardToggle">Enter / exit</span>
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.draw.boardToggle"
+                      >Enter / exit</span
+                    >
                     <span class="help-shortcut-keys" role="cell"><kbd>W</kbd></span>
                   </div>
                   <div class="help-shortcut-row" role="row">
-                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.draw.boardCopy">Copy whiteboard</span>
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.draw.boardCopy"
+                      >Copy whiteboard</span
+                    >
                     <span class="help-shortcut-keys" role="cell" data-i18n-html="helpPage.draw.boardCopyKeys">
-                      <span class="kbd-combo"><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>C</kbd></span>
+                      <span class="kbd-combo"
+                        ><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>C</kbd></span
+                      >
                       <span class="help-key-sep" aria-hidden="true">/</span>
-                      <span class="kbd-combo"><kbd>⌘</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>C</kbd></span>
+                      <span class="kbd-combo"
+                        ><kbd>⌘</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>C</kbd></span
+                      >
                     </span>
                   </div>
                   <div class="help-shortcut-row" role="row">
-                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.draw.boardExit">Exit whiteboard</span>
+                    <span class="help-shortcut-label" role="cell" data-i18n="helpPage.draw.boardExit"
+                      >Exit whiteboard</span
+                    >
                     <span class="help-shortcut-keys" role="cell"><kbd>Esc</kbd></span>
                   </div>
                 </div>
               </div>
-
             </div>
             <article class="help-explain-card t-scroll-reveal" data-reveal-delay="1">
               <h3 data-i18n="helpPage.settings.eraserTitle">Eraser modes</h3>
               <p data-i18n-html="helpPage.settings.eraserBody">
                 Stroke: erase pixels along the drag path (undoable). Object: delete entire shapes or text when you pass
-                over them (undoable). Element dragging is disabled while the eraser is selected, even with hover drag on.
-                Switch in Settings → General, or press <kbd>7</kbd> again while the eraser is selected.
+                over them (undoable). Element dragging is disabled while the eraser is selected, even with hover drag
+                on. Switch in Settings → General, or press <kbd>7</kbd> again while the eraser is selected.
               </p>
             </article>
             <article class="help-explain-card t-scroll-reveal" data-reveal-delay="3">
@@ -714,15 +888,19 @@
               <h3 data-i18n="helpPage.tips.throughTitle">Click-through mode</h3>
               <p data-i18n-html="helpPage.tips.throughBody">
                 Toggle from the toolbar, with
-                <span class="kbd-combo"><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>X</kbd></span>
-                (global), or <kbd>X</kbd> while drawing. Annotations stay visible; clicks, scrolls, and typing reach the app underneath.
+                <span class="kbd-combo"
+                  ><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd
+                  ><span class="kbd-plus" aria-hidden="true">+</span><kbd>X</kbd></span
+                >
+                (global), or <kbd>X</kbd> while drawing. Annotations stay visible; clicks, scrolls, and typing reach the
+                app underneath.
               </p>
             </article>
             <article class="help-tip-card t-scroll-reveal" data-reveal-delay="1">
               <h3 data-i18n="helpPage.tips.selectTitle">Select &amp; batch edit</h3>
               <p data-i18n-html="helpPage.tips.selectBody">
-                Press <kbd>V</kbd> for Select. Marquee or click to select (hold <kbd>Shift</kbd> to add).
-                Double-press <kbd>V</kbd> to select all marks; double-press again to clear. Drag the selection to move;
+                Press <kbd>V</kbd> for Select. Marquee or click to select (hold <kbd>Shift</kbd> to add). Double-press
+                <kbd>V</kbd> to select all marks; double-press again to clear. Drag the selection to move;
                 <kbd>Delete</kbd> / <kbd>Backspace</kbd> to remove; <kbd>Esc</kbd> clears selection.
               </p>
             </article>
@@ -738,21 +916,23 @@
               <p data-i18n-html="helpPage.tips.textBody">
                 Double-click existing text to re-edit; in <kbd>T</kbd> mode, double-click empty area to create text.
                 Confirm with
-                <span class="kbd-combo"><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Enter</kbd></span>
+                <span class="kbd-combo"
+                  ><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Enter</kbd></span
+                >
                 (macOS:
-                <span class="kbd-combo"><kbd>⌘</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Return</kbd></span>)
-                or double right-click.
+                <span class="kbd-combo"
+                  ><kbd>⌘</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Return</kbd></span
+                >) or double right-click.
               </p>
             </article>
             <article class="help-tip-card t-scroll-reveal" data-reveal-delay="0">
               <h3 data-i18n="helpPage.tips.toolbarTitle">Toolbar</h3>
               <p data-i18n="helpPage.tips.toolbarBody">
-                Press Space to open the floating toolbar. Panel actions keep it open; canvas actions collapse it. Pin
-                it to stay visible. Use More for full options; pen / pointer buttons switch drawing and click-through.
+                Press Space to open the floating toolbar. Panel actions keep it open; canvas actions collapse it. Pin it
+                to stay visible. Use More for full options; pen / pointer buttons switch drawing and click-through.
               </p>
             </article>
           </div>
-
         </div>
       </section>
     </main>
@@ -803,10 +983,10 @@
       </div>
       <div class="content-wrap">
         <div class="footer-bottom">
-        <span data-i18n-html="footer.license"
-          ><a href="https://github.com/ifer47/markeron" translate="no">MarkerOn</a> is open source under the MIT
-          License.</span
-        >
+          <span data-i18n-html="footer.license"
+            ><a href="https://github.com/ifer47/markeron" translate="no">MarkerOn</a> is open source under the MIT
+            License.</span
+          >
         </div>
       </div>
     </footer>

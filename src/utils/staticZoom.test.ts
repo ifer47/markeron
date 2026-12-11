@@ -208,6 +208,9 @@ describe('zoomKeyIntent', () => {
     expect(zoomKeyIntent(key('w'), draw)).toBe('block')
     expect(zoomKeyIntent(key('W'), draw)).toBe('block')
     expect(zoomKeyIntent(key('x'), draw)).toBe('block')
+    expect(zoomKeyIntent({ ...key('`'), code: 'Backquote' }, draw)).toBe('block')
+    // A dead key there is not the click-through alias, so it passes like any other key.
+    expect(zoomKeyIntent({ ...key('Dead'), code: 'Backquote' }, draw)).toBe('pass')
     // Space may open the toolbar popup over the magnified view on purpose.
     expect(zoomKeyIntent(key(' '), draw)).toBe('pass')
     // Modifier chords (e.g. Ctrl+X) are not the whiteboard / click-through keys.

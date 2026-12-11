@@ -134,7 +134,7 @@ const helpSections = computed<HelpSectionData[]>(() => {
       rows: [
         {
           label: t('help.togglePenetrationLocal'),
-          keys: 'X',
+          keys: 'X / `',
           tip: t('help.tips.togglePenetrationLocal'),
         },
         { label: t('help.settingsPanel'), keys: 'Space', tip: t('help.tips.settingsPanel') },

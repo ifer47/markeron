@@ -94,6 +94,7 @@ export default {
     textOutlineAuto: 'Auto',
     textOutlineCustom: 'Custom',
     colorSwitch: 'Q ← switch → E',
+    colorReorder: 'drag to reorder',
   },
   overlay: {
     copiedToClipboard: 'Copied to clipboard',

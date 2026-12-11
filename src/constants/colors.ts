@@ -1,4 +1,9 @@
-/** Preset swatches — eight most-used annotation colors. */
+/**
+ * Preset swatches — eight most-used annotation colors, in the default order.
+ * Users can drag the toolbar swatches to reorder them (`general.colorOrder`, see
+ * utils/colorOrder); keep the Rust copy `PRESET_COLORS` in src-tauri/src/config.rs
+ * in sync.
+ */
 export const COLOR_PALETTE: string[] = [
   '#FF3B30',
   '#FF6B35',
@@ -9,6 +14,3 @@ export const COLOR_PALETTE: string[] = [
   '#FFFFFF',
   '#000000',
 ]
-
-/** Expanded toolbar color grid (single row; custom picker is separate in the UI). */
-export const COLOR_ROWS: string[][] = [COLOR_PALETTE]

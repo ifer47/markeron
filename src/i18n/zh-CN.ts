@@ -92,6 +92,7 @@ export default {
     textOutlineAuto: '自动',
     textOutlineCustom: '自定义',
     colorSwitch: 'Q ← 切换 → E',
+    colorReorder: '拖动排序',
   },
   overlay: {
     copiedToClipboard: '已复制到剪贴板',

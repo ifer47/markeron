@@ -53,6 +53,11 @@ export interface AppConfig {
       eraser: number
       text: number
     }
+    /**
+     * Preset swatch order for the toolbar and Q / E cycling (uppercase hex).
+     * Missing or empty = built-in order; see utils/colorOrder.
+     */
+    colorOrder?: string[]
     autoStart?: boolean
     theme?: 'dark' | 'light' | 'system'
   }

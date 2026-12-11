@@ -24,7 +24,8 @@ import {
   WIDTH_PREVIEW_HEIGHTS,
   widthPresetLabelKey,
 } from '../constants/tools'
-import { COLOR_ROWS } from '../constants/colors'
+import { COLOR_PALETTE } from '../constants/colors'
+import { moveColor, nearestSlotIndex } from '../utils/colorOrder'
 import {
   TEXT_OUTLINE_WIDTH_LABEL_KEYS,
   TEXT_OUTLINE_WIDTH_PRESETS,
@@ -79,6 +80,8 @@ const props = defineProps<{
   zoomActive?: boolean
   /** Global zoom accelerator for the tooltip, e.g. `Alt+Shift+Z`. */
   zoomShortcut?: string
+  /** Preset swatches in the user's order; defaults to the built-in palette. */
+  colors?: readonly string[]
   anchorX: number
   anchorY: number
   pointerX: number
@@ -89,6 +92,8 @@ const emit = defineEmits<{
   selectTool: [tool: Tool]
   selectAll: []
   selectColor: [color: string]
+  /** Dragging a swatch reordered the presets; persist this in the config. */
+  reorderColors: [order: string[]]
   updateLineWidth: [width: number]
   updateTextOutline: [textOutline: TextOutlineStyle]
   close: []
@@ -111,8 +116,12 @@ const zoomTitle = computed(() =>
 )
 const selectToolLabel = computed(() => t(`tools.${SELECT_TOOL_DEF.id}`))
 const selectToolTitle = computed(() => withShortcut(selectToolLabel.value, SELECT_TOOL_DEF.key))
-const colors = COLOR_ROWS
-const simpleColors = computed(() => colors[0] ?? [])
+/** Preset swatches in the user's order, or the live preview while dragging. */
+const previewColors = ref<string[] | null>(null)
+const draggingColor = ref<string | null>(null)
+/** Floating swatch that follows the pointer while dragging. */
+const dragGhost = ref<{ color: string; x: number; y: number; size: number } | null>(null)
+const displayColors = computed(() => previewColors.value ?? props.colors ?? COLOR_PALETTE)
 function widthLabel(index: number): string {
   return t(`widths.${widthPresetLabelKey(index)}`)
 }
@@ -156,7 +165,132 @@ function selectAll() {
 }
 
 function selectColor(color: string) {
+  // A drag that reordered the swatches must not also select the swatch under the pointer.
+  if (suppressColorClick) {
+    suppressColorClick = false
+    return
+  }
   emit('selectColor', color)
+}
+
+const COLOR_DRAG_THRESHOLD_PX = 4
+
+interface ColorDragState {
+  pointerId: number
+  startX: number
+  startY: number
+  fromIndex: number
+  base: string[]
+  slotCenters: number[]
+  captureTarget: HTMLElement
+  /** Row box and the grabbed point inside the swatch, so the ghost stays under the finger. */
+  rowRect: DOMRect
+  grabOffsetX: number
+  grabOffsetY: number
+}
+
+let colorDrag: ColorDragState | null = null
+let suppressColorClick = false
+
+/** Center x of each swatch slot in the row that started the drag (fixed slot positions). */
+function colorSlotCenters(row: Element | null): number[] {
+  const slots = row?.querySelectorAll<HTMLElement>('[data-color-slot]') ?? []
+  return Array.from(slots, (el) => {
+    const rect = el.getBoundingClientRect()
+    return rect.left + rect.width / 2
+  })
+}
+
+/**
+ * Drag-to-reorder for the preset swatches (issue #113). Pointer events instead of
+ * HTML5 drag-and-drop: Tauri's file-drop handler swallows native DnD in WebView2.
+ */
+function onColorPointerDown(e: PointerEvent, index: number) {
+  if (e.button !== 0 || colorDrag) return
+  suppressColorClick = false
+  const target = e.currentTarget as HTMLElement
+  const row = target.closest<HTMLElement>('[data-color-row]')
+  const swatchRect = target.getBoundingClientRect()
+  colorDrag = {
+    pointerId: e.pointerId,
+    startX: e.clientX,
+    startY: e.clientY,
+    fromIndex: index,
+    base: [...displayColors.value],
+    slotCenters: colorSlotCenters(row),
+    // Capture on the row, not the swatch: Vue moves swatch nodes while previewing
+    // the new order, and moving a captured element would drop the capture.
+    captureTarget: row ?? target,
+    rowRect: row?.getBoundingClientRect() ?? swatchRect,
+    grabOffsetX: e.clientX - (swatchRect.left + swatchRect.width / 2),
+    grabOffsetY: e.clientY - (swatchRect.top + swatchRect.height / 2),
+  }
+  // No pointer capture yet: Chromium (WebView2) sends the click after a captured
+  // pointerup to the capture target (the row), so a plain press would never reach
+  // the swatch button. Capture starts once the press turns into a drag.
+  window.addEventListener('pointermove', onColorPointerMove)
+  window.addEventListener('pointerup', onColorPointerUp)
+  window.addEventListener('pointercancel', onColorPointerCancel)
+}
+
+function onColorPointerMove(e: PointerEvent) {
+  if (!colorDrag || e.pointerId !== colorDrag.pointerId) return
+  if (!draggingColor.value) {
+    if (Math.hypot(e.clientX - colorDrag.startX, e.clientY - colorDrag.startY) < COLOR_DRAG_THRESHOLD_PX) return
+    draggingColor.value = colorDrag.base[colorDrag.fromIndex] ?? null
+    try {
+      colorDrag.captureTarget.setPointerCapture(colorDrag.pointerId)
+    } catch {
+      // pointer capture is best-effort; the window listeners still track the drag
+    }
+  }
+  e.preventDefault()
+  dragGhost.value = {
+    color: draggingColor.value ?? colorDrag.base[colorDrag.fromIndex] ?? '',
+    x: e.clientX - colorDrag.grabOffsetX - colorDrag.rowRect.left,
+    y: e.clientY - colorDrag.grabOffsetY - colorDrag.rowRect.top,
+    size: expanded.value ? 24 : 22,
+  }
+  const slot = nearestSlotIndex(colorDrag.slotCenters, e.clientX)
+  if (slot !== -1) previewColors.value = moveColor(colorDrag.base, colorDrag.fromIndex, slot)
+}
+
+function onColorPointerUp(e: PointerEvent) {
+  if (!colorDrag || e.pointerId !== colorDrag.pointerId) return
+  const next = previewColors.value
+  const dragged = draggingColor.value !== null
+  stopColorDrag()
+  if (!dragged) return
+  // The click event follows pointerup; clear the guard on the next frame.
+  suppressColorClick = true
+  requestAnimationFrame(() => {
+    suppressColorClick = false
+  })
+  if (e.type !== 'pointerup' || !next) return
+  if (next.every((color, index) => color === props.colors?.[index])) return
+  emit('reorderColors', next)
+}
+
+function onColorPointerCancel(e: PointerEvent) {
+  if (!colorDrag || e.pointerId !== colorDrag.pointerId) return
+  stopColorDrag()
+}
+
+function stopColorDrag() {
+  if (colorDrag && draggingColor.value !== null) {
+    try {
+      colorDrag.captureTarget.releasePointerCapture(colorDrag.pointerId)
+    } catch {
+      // pointer already released
+    }
+  }
+  colorDrag = null
+  previewColors.value = null
+  draggingColor.value = null
+  dragGhost.value = null
+  window.removeEventListener('pointermove', onColorPointerMove)
+  window.removeEventListener('pointerup', onColorPointerUp)
+  window.removeEventListener('pointercancel', onColorPointerCancel)
 }
 
 function updateWidth(width: number) {
@@ -519,6 +653,8 @@ function onPanelPointerLeave() {
 
 function stopDragOnBlur() {
   stopDrag()
+  // A color drag must not leave a ghost behind if the toolbar loses focus.
+  stopColorDrag()
 }
 
 defineExpose({ syncPanelHover, syncStandaloneWindowSize, probePanelHoverAtScreen })
@@ -575,6 +711,7 @@ onUnmounted(() => {
   window.removeEventListener('pointercancel', stopDrag)
   window.removeEventListener('blur', stopDragOnBlur)
   stopDrag()
+  stopColorDrag()
   if (dragRafId !== null) {
     cancelAnimationFrame(dragRafId)
     dragRafId = null
@@ -585,11 +722,12 @@ onUnmounted(() => {
 <template>
   <div
     class="z-100001"
-    :class="
+    :class="[
       standaloneWindow
         ? 'block w-fit h-fit overflow-hidden'
-        : ['fixed top-0 left-0 w-screen h-screen', pinned ? 'pointer-events-none' : '']
-    "
+        : ['fixed top-0 left-0 w-screen h-screen', pinned ? 'pointer-events-none' : ''],
+      draggingColor ? 'color-swatch-dragging' : '',
+    ]"
     @mousedown.self="!pinned && !standaloneWindow && emit('close')"
   >
     <div
@@ -787,60 +925,80 @@ onUnmounted(() => {
 
         <!-- Simple colors -->
         <div v-if="!showFullPanel" class="px-3 py-2 ui-divider-h">
-          <div class="flex items-center justify-between">
-            <button
-              v-for="color in simpleColors"
-              :key="color"
-              class="size-7 p-0 border-none rounded-full bg-transparent cursor-pointer relative flex items-center justify-center transition-transform duration-120"
-              :class="currentColor === color ? 'scale-[1.18]' : 'hover:scale-[1.18]'"
-              :title="t(`colors.${color}`)"
-              @click="selectColor(color)"
-            >
-              <span
-                class="w-5.5 h-5.5 rounded-full color-swatch-ring transition-[border-color] duration-120"
-                :class="{ 'color-swatch-ring--active': currentColor === color }"
-                :style="{ backgroundColor: color }"
-              />
-            </button>
-            <label
-              class="size-7 p-0 border-none rounded-full bg-transparent cursor-pointer relative flex items-center justify-center transition-transform duration-120 hover:scale-[1.18]"
-              :title="t('panel.customColor')"
-              :aria-label="t('panel.customColor')"
-            >
-              <input
-                type="color"
-                class="absolute w-0 h-0 opacity-0 pointer-events-none"
-                :value="currentColor"
-                @input="selectColor(($event.target as HTMLInputElement).value)"
-              />
-              <span
-                class="w-5.5 h-5.5 rounded-full color-picker-ring pointer-events-none flex items-center justify-center shadow-[inset_0_0_2px_rgba(0,0,0,0.5)]"
-                style="
-                  background: conic-gradient(
-                    from 90deg,
-                    #ff0000,
-                    #ff8000,
-                    #ffff00,
-                    #80ff00,
-                    #00ff00,
-                    #00ff80,
-                    #00ffff,
-                    #0080ff,
-                    #0000ff,
-                    #8000ff,
-                    #ff00ff,
-                    #ff0080,
-                    #ff0000
-                  );
-                "
+          <div class="relative" :class="{ 'color-row--dragging': draggingColor }" data-color-row>
+            <TransitionGroup tag="div" name="color-swatch" class="flex items-center justify-between">
+              <button
+                v-for="(color, index) in displayColors"
+                :key="color"
+                class="color-swatch-grab size-7 p-0 border-none rounded-full bg-transparent relative flex items-center justify-center transition-transform duration-120"
+                :class="[
+                  currentColor === color ? 'scale-[1.18]' : draggingColor ? '' : 'hover:scale-[1.18]',
+                  draggingColor === color ? 'color-swatch--origin' : '',
+                ]"
+                :data-color-slot="color"
+                :title="t(`colors.${color}`)"
+                @pointerdown="onColorPointerDown($event, index)"
+                @click="selectColor(color)"
               >
                 <span
-                  class="text-white text-[11px] leading-none font-light"
-                  style="text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6)"
-                  >+</span
+                  class="w-5.5 h-5.5 rounded-full color-swatch-ring transition-[border-color] duration-120"
+                  :class="{ 'color-swatch-ring--active': currentColor === color }"
+                  :style="{ backgroundColor: color }"
+                />
+              </button>
+              <label
+                key="custom-color"
+                class="size-7 p-0 border-none rounded-full bg-transparent cursor-pointer relative flex items-center justify-center transition-transform duration-120 hover:scale-[1.18]"
+                :title="t('panel.customColor')"
+                :aria-label="t('panel.customColor')"
+              >
+                <input
+                  type="color"
+                  class="absolute w-0 h-0 opacity-0 pointer-events-none"
+                  :value="currentColor"
+                  @input="selectColor(($event.target as HTMLInputElement).value)"
+                />
+                <span
+                  class="w-5.5 h-5.5 rounded-full color-picker-ring pointer-events-none flex items-center justify-center shadow-[inset_0_0_2px_rgba(0,0,0,0.5)]"
+                  style="
+                    background: conic-gradient(
+                      from 90deg,
+                      #ff0000,
+                      #ff8000,
+                      #ffff00,
+                      #80ff00,
+                      #00ff00,
+                      #00ff80,
+                      #00ffff,
+                      #0080ff,
+                      #0000ff,
+                      #8000ff,
+                      #ff00ff,
+                      #ff0080,
+                      #ff0000
+                    );
+                  "
                 >
-              </span>
-            </label>
+                  <span
+                    class="text-white text-[11px] leading-none font-light"
+                    style="text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6)"
+                    >+</span
+                  >
+                </span>
+              </label>
+            </TransitionGroup>
+            <span
+              v-if="dragGhost"
+              aria-hidden="true"
+              class="color-swatch-ghost"
+              :style="{
+                left: `${dragGhost.x}px`,
+                top: `${dragGhost.y}px`,
+                width: `${dragGhost.size}px`,
+                height: `${dragGhost.size}px`,
+                backgroundColor: dragGhost.color,
+              }"
+            />
           </div>
         </div>
 
@@ -850,72 +1008,94 @@ onUnmounted(() => {
             <span class="text-[11px] font-semibold overlay-text-section tracking-[0.5px] font-sans">{{
               t('panel.colors')
             }}</span>
-            <span class="text-[10px] overlay-text-hint font-sans">{{ t('panel.colorSwitch') }}</span>
+            <span class="text-[10px] overlay-text-hint font-sans"
+              >{{ t('panel.colorSwitch') }} · {{ t('panel.colorReorder') }}</span
+            >
           </div>
-          <div class="flex items-center justify-between">
-            <button
-              v-for="color in simpleColors"
-              :key="color"
-              class="w-7.5 h-7.5 p-0 border-none rounded-full bg-transparent cursor-pointer relative flex items-center justify-center transition-transform duration-120"
-              :class="currentColor === color ? 'scale-[1.18]' : 'hover:scale-[1.18]'"
-              :title="t(`colors.${color}`)"
-              @click="selectColor(color)"
-            >
-              <span
-                class="w-6 h-6 rounded-full color-swatch-ring transition-[border-color] duration-120"
-                :class="{ 'color-swatch-ring--active': currentColor === color }"
-                :style="{ backgroundColor: color }"
-              />
-              <span
-                v-if="currentColor === color"
-                class="absolute text-[11px] font-bold pointer-events-none"
-                :class="
-                  needsWhiteCheck(color)
-                    ? 'text-white [text-shadow:0_0_2px_rgba(0,0,0,0.5)]'
-                    : 'text-black [text-shadow:0_0_2px_rgba(255,255,255,0.5)]'
-                "
-                >✓</span
-              >
-            </button>
-            <label
-              class="w-7.5 h-7.5 p-0 border-none rounded-full bg-transparent cursor-pointer relative flex items-center justify-center transition-transform duration-120 hover:scale-[1.18]"
-              :title="t('panel.customColor')"
-              :aria-label="t('panel.customColor')"
-            >
-              <input
-                type="color"
-                class="absolute w-0 h-0 opacity-0 pointer-events-none"
-                :value="currentColor"
-                @input="selectColor(($event.target as HTMLInputElement).value)"
-              />
-              <span
-                class="w-6 h-6 rounded-full color-picker-ring pointer-events-none flex items-center justify-center shadow-[inset_0_0_2px_rgba(0,0,0,0.5)]"
-                style="
-                  background: conic-gradient(
-                    from 90deg,
-                    #ff0000,
-                    #ff8000,
-                    #ffff00,
-                    #80ff00,
-                    #00ff00,
-                    #00ff80,
-                    #00ffff,
-                    #0080ff,
-                    #0000ff,
-                    #8000ff,
-                    #ff00ff,
-                    #ff0080,
-                    #ff0000
-                  );
-                "
+          <div class="relative" :class="{ 'color-row--dragging': draggingColor }" data-color-row>
+            <TransitionGroup tag="div" name="color-swatch" class="flex items-center justify-between">
+              <button
+                v-for="(color, index) in displayColors"
+                :key="color"
+                class="color-swatch-grab w-7.5 h-7.5 p-0 border-none rounded-full bg-transparent relative flex items-center justify-center transition-transform duration-120"
+                :class="[
+                  currentColor === color ? 'scale-[1.18]' : draggingColor ? '' : 'hover:scale-[1.18]',
+                  draggingColor === color ? 'color-swatch--origin' : '',
+                ]"
+                :data-color-slot="color"
+                :title="t(`colors.${color}`)"
+                @pointerdown="onColorPointerDown($event, index)"
+                @click="selectColor(color)"
               >
                 <span
-                  class="text-white text-sm leading-none font-light"
-                  style="text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6)"
-                  >+</span
+                  class="w-6 h-6 rounded-full color-swatch-ring transition-[border-color] duration-120"
+                  :class="{ 'color-swatch-ring--active': currentColor === color }"
+                  :style="{ backgroundColor: color }"
+                />
+                <span
+                  v-if="currentColor === color && draggingColor !== color"
+                  class="absolute text-[11px] font-bold pointer-events-none"
+                  :class="
+                    needsWhiteCheck(color)
+                      ? 'text-white [text-shadow:0_0_2px_rgba(0,0,0,0.5)]'
+                      : 'text-black [text-shadow:0_0_2px_rgba(255,255,255,0.5)]'
+                  "
+                  >✓</span
                 >
-              </span>
-            </label>
+              </button>
+              <label
+                key="custom-color"
+                class="w-7.5 h-7.5 p-0 border-none rounded-full bg-transparent cursor-pointer relative flex items-center justify-center transition-transform duration-120 hover:scale-[1.18]"
+                :title="t('panel.customColor')"
+                :aria-label="t('panel.customColor')"
+              >
+                <input
+                  type="color"
+                  class="absolute w-0 h-0 opacity-0 pointer-events-none"
+                  :value="currentColor"
+                  @input="selectColor(($event.target as HTMLInputElement).value)"
+                />
+                <span
+                  class="w-6 h-6 rounded-full color-picker-ring pointer-events-none flex items-center justify-center shadow-[inset_0_0_2px_rgba(0,0,0,0.5)]"
+                  style="
+                    background: conic-gradient(
+                      from 90deg,
+                      #ff0000,
+                      #ff8000,
+                      #ffff00,
+                      #80ff00,
+                      #00ff00,
+                      #00ff80,
+                      #00ffff,
+                      #0080ff,
+                      #0000ff,
+                      #8000ff,
+                      #ff00ff,
+                      #ff0080,
+                      #ff0000
+                    );
+                  "
+                >
+                  <span
+                    class="text-white text-sm leading-none font-light"
+                    style="text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6)"
+                    >+</span
+                  >
+                </span>
+              </label>
+            </TransitionGroup>
+            <span
+              v-if="dragGhost"
+              aria-hidden="true"
+              class="color-swatch-ghost"
+              :style="{
+                left: `${dragGhost.x}px`,
+                top: `${dragGhost.y}px`,
+                width: `${dragGhost.size}px`,
+                height: `${dragGhost.size}px`,
+                backgroundColor: dragGhost.color,
+              }"
+            />
           </div>
         </div>
 
@@ -1113,5 +1293,65 @@ onUnmounted(() => {
   background: var(--ui-accent-bg-active);
   color: var(--ui-tool-text-active);
   box-shadow: inset 0 0 0 1px var(--ui-accent-border);
+}
+
+/* Preset swatches: click selects, drag reorders (issue #113). */
+.color-swatch-grab {
+  cursor: grab;
+  touch-action: none;
+}
+
+/* The remaining swatches slide toward their new slots while one is dragged. */
+.color-row--dragging .color-swatch-move {
+  transition: transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* The slot the swatch will drop into: faint color with a dashed outline. */
+.color-swatch-grab.color-swatch--origin,
+.color-swatch-grab.color-swatch--origin:hover {
+  cursor: grabbing;
+  scale: 1;
+}
+
+.color-swatch-grab.color-swatch--origin .color-swatch-ring {
+  opacity: 0.3;
+}
+
+.color-swatch-grab.color-swatch--origin::after {
+  content: '';
+  position: absolute;
+  inset: 1px;
+  border-radius: 9999px;
+  border: 1.5px dashed var(--ui-text-icon);
+  pointer-events: none;
+}
+
+/* The lifted swatch that follows the pointer. */
+.color-swatch-ghost {
+  position: absolute;
+  z-index: 20;
+  border: 2px solid var(--ui-swatch-ring);
+  border-radius: 9999px;
+  transform: translate(-50%, -50%) scale(1.12);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+  animation: color-swatch-lift 0.12s ease-out;
+}
+
+@keyframes color-swatch-lift {
+  from {
+    opacity: 0.5;
+    transform: translate(-50%, -50%) scale(0.85);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.12);
+  }
+}
+
+/* Keep the grabbing cursor even when the pointer leaves the swatch bounds. */
+.color-swatch-dragging,
+.color-swatch-dragging * {
+  cursor: grabbing !important;
 }
 </style>

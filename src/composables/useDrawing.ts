@@ -121,6 +121,7 @@ import {
   type ToolLineWidths,
 } from '../constants/tools'
 import { COLOR_PALETTE } from '../constants/colors'
+import { stepPaletteColor } from '../utils/colorOrder'
 
 /** Fill state of a rect / ellipse, restored together by F / B undo. */
 type ShapeFillSnapshot = Pick<DrawAction, 'fill' | 'borderless'>
@@ -456,13 +457,11 @@ export function useDrawing(
    * Returns false when nothing is selected, so the caller can fall back to the
    * session color used by the next drawing.
    */
-  function cycleSelectedColor(direction: 1 | -1): boolean {
+  function cycleSelectedColor(direction: 1 | -1, palette: readonly string[] = COLOR_PALETTE): boolean {
     const targets = selectedActions.value.filter((action) => history.indexOf(action) !== -1)
     if (targets.length === 0) return false
 
-    const baseIdx = COLOR_PALETTE.indexOf(targets[0].color)
-    const nextIdx = baseIdx === -1 ? 0 : (baseIdx + direction + COLOR_PALETTE.length) % COLOR_PALETTE.length
-    return setSelectedColor(COLOR_PALETTE[nextIdx])
+    return setSelectedColor(stepPaletteColor(palette, targets[0].color, direction))
   }
 
   /** Text / stamp font size for a width preset (mirrors new-text sizing). */

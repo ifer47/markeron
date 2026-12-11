@@ -193,6 +193,54 @@ impl LineWidthsConfig {
     }
 }
 
+/// Preset swatches in their default order. Mirrors `COLOR_PALETTE` in
+/// `src/constants/colors.ts`; keep both lists in sync.
+const PRESET_COLORS: [&str; 8] = [
+    "#FF3B30", "#FF6B35", "#FFCC02", "#34C759", "#007AFF", "#5856D6", "#FFFFFF", "#000000",
+];
+
+/// Canonical `colorOrder`: a full permutation of [`PRESET_COLORS`], or empty for the
+/// default order. Unknown and duplicate entries are dropped and missing presets are
+/// appended after the saved ones, matching `normalizeColorOrder` in the frontend.
+/// The toolbar writes this when the user drags a swatch.
+fn normalize_color_order(order: Vec<String>) -> Vec<String> {
+    let mut result: Vec<String> = Vec::with_capacity(PRESET_COLORS.len());
+    for entry in order {
+        let color = entry.trim().to_ascii_uppercase();
+        if PRESET_COLORS.contains(&color.as_str()) && !result.contains(&color) {
+            result.push(color);
+        }
+    }
+    if result.is_empty() {
+        return result;
+    }
+    for preset in PRESET_COLORS {
+        if !result.iter().any(|c| c == preset) {
+            result.push(preset.to_string());
+        }
+    }
+    if result.iter().zip(PRESET_COLORS).all(|(c, p)| c == p) {
+        result.clear();
+    }
+    result
+}
+
+/// A malformed `colorOrder` (not an array, non-string items) must not fail the whole
+/// config; keep the string entries and let [`normalize_color_order`] validate them.
+fn de_color_order<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(match value {
+        serde_json::Value::Array(items) => items
+            .into_iter()
+            .filter_map(|item| item.as_str().map(str::to_string))
+            .collect(),
+        _ => Vec::new(),
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum DragMode {
     #[serde(rename = "off")]
@@ -482,6 +530,14 @@ pub struct GeneralConfig {
     pub ink_taper: bool,
     #[serde(default, rename = "lineWidths")]
     pub line_widths: LineWidthsConfig,
+    /// User order of the preset swatches (toolbar and Q / E). Empty = default order.
+    #[serde(
+        default,
+        rename = "colorOrder",
+        deserialize_with = "de_color_order",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub color_order: Vec<String>,
     #[serde(default = "default_auto_start", rename = "autoStart")]
     pub auto_start: bool,
     #[serde(default, rename = "theme", deserialize_with = "de_theme_preference")]
@@ -511,6 +567,7 @@ impl Default for GeneralConfig {
             guide_lines: false,
             ink_taper: default_ink_taper(),
             line_widths: LineWidthsConfig::default(),
+            color_order: Vec::new(),
             auto_start: default_auto_start(),
             theme: ThemePreference::Dark,
         }
@@ -576,6 +633,7 @@ impl GeneralConfig {
         }
         self.cursor_scale = normalize_cursor_scale(f64::from(self.cursor_scale));
         self.line_widths = self.line_widths.normalized();
+        self.color_order = normalize_color_order(std::mem::take(&mut self.color_order));
         self
     }
 }
@@ -1333,6 +1391,64 @@ mod tests {
         assert!(config.general.reverse_arrow_direction);
         let saved = serde_json::to_value(&config).unwrap();
         assert_eq!(saved["general"]["reverseArrowDirection"], true);
+    }
+
+    fn general_from_json(general: &str) -> GeneralConfig {
+        let json = format!(
+            r#"{{
+                "shortcuts": {{
+                    "toggleDrawing": "Ctrl+Shift+D",
+                    "clearDrawing": "Ctrl+Shift+C"
+                }},
+                "general": {general}
+            }}"#
+        );
+        let config: AppConfig = serde_json::from_str(&json).unwrap();
+        config.general.normalized()
+    }
+
+    #[test]
+    fn missing_color_order_means_default_and_is_not_written() {
+        let general = general_from_json("{}");
+        assert!(general.color_order.is_empty());
+        let saved = serde_json::to_value(&general).unwrap();
+        assert!(saved.get("colorOrder").is_none());
+    }
+
+    #[test]
+    fn color_order_round_trips_a_custom_permutation() {
+        let general = general_from_json(
+            r##"{ "colorOrder": ["#FF3B30", "#34C759", "#FF6B35", "#FFCC02", "#007AFF", "#5856D6", "#FFFFFF", "#000000"] }"##,
+        );
+        assert_eq!(general.color_order[..3], ["#FF3B30", "#34C759", "#FF6B35"]);
+        let saved = serde_json::to_value(&general).unwrap();
+        assert_eq!(saved["colorOrder"][1], "#34C759");
+        assert_eq!(saved["colorOrder"].as_array().unwrap().len(), 8);
+    }
+
+    #[test]
+    fn color_order_drops_unknown_entries_and_completes_the_palette() {
+        let general = general_from_json(
+            r##"{ "colorOrder": ["#007aff", "#123456", 7, "#007AFF", " #ff3b30 "] }"##,
+        );
+        assert_eq!(general.color_order.len(), PRESET_COLORS.len());
+        assert_eq!(general.color_order[..3], ["#007AFF", "#FF3B30", "#FF6B35"]);
+    }
+
+    #[test]
+    fn color_order_matching_the_default_is_stored_empty() {
+        let general = general_from_json(&format!(
+            r#"{{ "colorOrder": {} }}"#,
+            serde_json::to_string(&PRESET_COLORS).unwrap()
+        ));
+        assert!(general.color_order.is_empty());
+    }
+
+    #[test]
+    fn malformed_color_order_keeps_other_settings() {
+        let general = general_from_json(r#"{ "colorOrder": "red", "guideLines": true }"#);
+        assert!(general.color_order.is_empty());
+        assert!(general.guide_lines);
     }
 
     #[test]

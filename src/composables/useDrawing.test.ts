@@ -2417,6 +2417,19 @@ describe('useDrawing', () => {
       expect(ink.points).toHaveLength(3)
     })
 
+    it('follows a custom palette order', () => {
+      const rect = addRect(10, 10, 80, 60)
+      rect.color = '#FF3B30'
+      drawing.setSelection([rect])
+      const palette = ['#FF3B30', '#34C759', '#007AFF']
+
+      drawing.cycleSelectedColor(1, palette)
+      expect(rect.color).toBe('#34C759')
+      drawing.cycleSelectedColor(-1, palette)
+      drawing.cycleSelectedColor(-1, palette)
+      expect(rect.color).toBe('#007AFF')
+    })
+
     it('falls back to the first palette color for custom colors', () => {
       const rect = addRect(10, 10, 80, 60)
       rect.color = '#123456'

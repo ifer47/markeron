@@ -30,6 +30,7 @@ import { isCopyShortcut, isPasteShortcut } from '../composables/useOverlayKeyboa
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import type { AppConfig } from '../types/app'
 import { applyTheme, watchSystemTheme, type ThemePreference } from '../composables/useAppTheme'
+import { resolveColorPalette, normalizeColorOrder, isDefaultColorOrder } from '../utils/colorOrder'
 
 const currentTool = ref<Tool>('pen')
 const currentColor = ref('#FFCC02')
@@ -42,6 +43,7 @@ const canRedo = ref(false)
 const canClear = ref(false)
 const clearShortcut = ref('')
 const zoomShortcut = ref('')
+const colorPalette = ref<string[]>(resolveColorPalette())
 const zoomActive = ref(false)
 const toolbarVisibility = ref<ToolbarVisibility>('space')
 const toolbarPinned = computed(() => isToolbarPinned(toolbarVisibility.value))
@@ -83,6 +85,34 @@ async function onToolbarClose() {
   await emit(TOOLBAR_DRAGGING_EVENT, false)
   await invoke('set_toolbar_popup', { visible: false, x: null, y: null })
   await emit(TOOLBAR_WINDOW_CLOSED_EVENT)
+}
+
+/**
+ * Persist a drag-reordered palette (issue #113). The built-in order is stored as
+ * "no override" so a future palette change still reaches users who never reordered.
+ */
+async function onReorderColors(order: string[]) {
+  const next = normalizeColorOrder(order)
+  if (next.every((color, index) => color === colorPalette.value[index])) return
+  const previous = colorPalette.value
+  colorPalette.value = next
+  const saved = isDefaultColorOrder(next) ? [] : next
+  try {
+    const cfg = await invoke<AppConfig>('get_config')
+    if (!cfg.general)
+      cfg.general = {
+        dragMode: 'off',
+        preserveDrawings: false,
+        whiteboardPreserveDrawings: true,
+        angleSnapStep: 15,
+      }
+    cfg.general.colorOrder = saved
+    await invoke('save_general', { general: cfg.general })
+  } catch (error) {
+    // Keep the toolbar and the Q / E order in sync when the write fails.
+    if (colorPalette.value === next) colorPalette.value = previous
+    console.error('Failed to save color order:', error)
+  }
 }
 
 function onToolbarPointerDown() {
@@ -160,6 +190,7 @@ onMounted(async () => {
     toolbarVisibility.value = resolveToolbarVisibility(cfg.general)
     clearShortcut.value = cfg.shortcuts.clearDrawing
     zoomShortcut.value = cfg.shortcuts.zoom ?? ''
+    colorPalette.value = resolveColorPalette(cfg.general)
     currentTheme = resolveThemePref(cfg.general)
     await applyTheme(currentTheme)
     stopThemeWatch = watchSystemTheme(() => currentTheme)
@@ -205,6 +236,7 @@ onMounted(async () => {
       toolbarVisibility.value = resolveToolbarVisibility(event.payload.general)
       clearShortcut.value = event.payload.shortcuts.clearDrawing
       zoomShortcut.value = event.payload.shortcuts.zoom ?? ''
+      colorPalette.value = resolveColorPalette(event.payload.general)
       currentTheme = resolveThemePref(event.payload.general)
       void applyTheme(currentTheme)
     }),
@@ -268,6 +300,7 @@ onUnmounted(() => {
       :clear-shortcut="clearShortcut"
       :zoom-active="zoomActive"
       :zoom-shortcut="zoomShortcut"
+      :colors="colorPalette"
       :anchor-x="pointerX"
       :anchor-y="pointerY"
       :pointer-x="pointerX"
@@ -275,6 +308,7 @@ onUnmounted(() => {
       @select-tool="emitToolbarAction({ type: 'selectTool', tool: $event })"
       @select-all="emitToolbarAction({ type: 'selectAll' })"
       @select-color="emitToolbarAction({ type: 'selectColor', color: $event })"
+      @reorder-colors="onReorderColors"
       @update-line-width="emitToolbarAction({ type: 'updateLineWidth', width: $event })"
       @update-text-outline="emitToolbarAction({ type: 'updateTextOutline', textOutline: $event })"
       @undo="emitToolbarAction({ type: 'undo' })"

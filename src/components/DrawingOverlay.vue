@@ -73,6 +73,7 @@ import {
   type RmbEraseGesture,
 } from '../utils/rmbHoldErase'
 import { COLOR_PALETTE } from '../constants/colors'
+import { resolveColorPalette, stepPaletteColor } from '../utils/colorOrder'
 import { isMacOS, MAC_HIDDEN_CURSOR, setMacOverlaySystemCursorHidden } from '../utils/platform'
 import { canStartElementDrag as canStartElementDragGate, elementHoverGrabsFill } from '../utils/dragInteraction'
 import { isDragEnabled, resolveDragMode, type DragMode } from '../utils/dragMode'
@@ -276,18 +277,21 @@ function handleTextBoxContextMenu(e: MouseEvent): boolean {
   return true
 }
 
-const quickColorList = COLOR_PALETTE
+/** Preset swatches in the user's order (drag in the toolbar); drives Q / E. */
+const colorPalette = ref<string[]>([...COLOR_PALETTE])
+
+function applyColorOrderFromConfig(general?: AppConfig['general']) {
+  colorPalette.value = resolveColorPalette(general)
+}
 
 function cycleColor(direction: number) {
   // A selection wins over the session color: Q / E recolors the selected shapes.
-  if (cycleSelectedColor(direction < 0 ? -1 : 1)) {
+  if (cycleSelectedColor(direction < 0 ? -1 : 1, colorPalette.value)) {
     showColorTip(currentColor.value)
     logActionEvent('color cycled', { reason: 'keyboard', direction, target: 'selection' })
     return
   }
-  const idx = quickColorList.indexOf(currentColor.value)
-  const newIdx = idx === -1 ? 0 : (idx + direction + quickColorList.length) % quickColorList.length
-  currentColor.value = quickColorList[newIdx]
+  currentColor.value = stepPaletteColor(colorPalette.value, currentColor.value, direction)
   showColorTip(currentColor.value)
 }
 
@@ -2743,6 +2747,7 @@ onMounted(async () => {
     applyPenCursorStyleFromConfig(cfg.general)
     applyCrosshairCursorStyleFromConfig(cfg.general)
     applyCursorScaleFromConfig(cfg.general)
+    applyColorOrderFromConfig(cfg.general)
     applyAutoRevertToPenFromConfig(cfg.general)
     applyInkTaperFromConfig(cfg.general)
     applyLineWidthsFromConfig(cfg.general)
@@ -2770,6 +2775,7 @@ onMounted(async () => {
       applyPenCursorStyleFromConfig(event.payload.general)
       applyCrosshairCursorStyleFromConfig(event.payload.general)
       applyCursorScaleFromConfig(event.payload.general)
+      applyColorOrderFromConfig(event.payload.general)
       applyAutoRevertToPenFromConfig(event.payload.general)
       applyInkTaperFromConfig(event.payload.general)
       // lineWidths: overlay is the sole writer; skip echo from our own save_general

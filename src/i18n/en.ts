@@ -30,7 +30,7 @@ export default {
   },
   toolDesc: {
     select:
-      'Click or rectangle-marquee to select; press V again for free-form lasso selection; drag to move; drag endpoints/corners to reshape, or the top handle to rotate (Shift: aspect / angle snap; Alt: scale from center); Ctrl/⌘+A selects all; Delete removes selection',
+      'Click or rectangle-marquee to select; press V again for free-form lasso selection; drag to move; drag endpoints/corners to reshape, or the top handle to rotate (Shift: aspect / angle snap; Alt: scale from center); double-press V to select all (again to clear) or Ctrl/⌘+A to select all; Delete removes selection',
     pen: 'Freehand strokes; press 1 again to switch pen icon / dot cursor; D cycles solid / dashed / dotted',
     highlighter: 'Semi-transparent highlight',
     laser: 'Temporary ink that fades away; press 8 again to switch crosshair / dot cursor',

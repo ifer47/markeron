@@ -7,11 +7,13 @@ import DrawingOverlay from './DrawingOverlay.vue'
 import { localCaptureFrame } from '../composables/captureLocalFrame'
 import type { AppConfig } from '../types/app'
 import type { Tool } from '../composables/drawingTypes'
+import { SELECT_ALL_DOUBLE_MS } from '../utils/selectAllDoublePress'
 import {
   OVERLAY_STATE_EVENT,
   OVERLAY_STATE_REQUEST_EVENT,
   PIN_HOVER_EVENT,
   TOOLBAR_ACTION_EVENT,
+  TOOLBAR_POINTER_UP_EVENT,
   type OverlayStateSync,
 } from '../composables/overlayBridge'
 
@@ -531,6 +533,8 @@ describe('free-form lasso selection', () => {
     expect(native.state?.currentTool).toBe('select')
     expect(native.state?.selectionMode).toBe('rect')
 
+    // Spaced V presses cycle the mode; only a quick double-press selects all.
+    await vi.advanceTimersByTimeAsync(SELECT_ALL_DOUBLE_MS)
     await pressKey({ key: 'v' })
     expect(native.state?.selectionMode).toBe('lasso')
 
@@ -559,16 +563,66 @@ describe('free-form lasso selection', () => {
     await mountOverlay()
     await sendEvent('overlay-mode-changed', 'drawing')
     await pressKey({ key: 'v' })
+    await vi.advanceTimersByTimeAsync(SELECT_ALL_DOUBLE_MS)
     await pressKey({ key: 'v' })
     expect(native.state?.selectionMode).toBe('lasso')
     // The mode-toggle tip already names the newly active shape.
     expect(host.querySelector('.overlay-toast')?.textContent).toContain('Free selection (lasso)')
 
     await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'selectTool', tool: 'pen' })
+    await vi.advanceTimersByTimeAsync(SELECT_ALL_DOUBLE_MS)
     await pressKey({ key: 'v' })
     expect(native.state?.currentTool).toBe('select')
     expect(native.state?.selectionMode).toBe('lasso')
     expect(host.querySelector('.overlay-toast')?.textContent).toContain('Free selection (lasso)')
+  })
+
+  it('double-pressing V selects every annotation without changing the selection mode', async () => {
+    native.config.general.selectionMode = 'lasso'
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await drawStroke()
+    expect(native.state?.canClear).toBe(true)
+
+    // First press enters Select (lasso), the quick second press selects all.
+    await pressKey({ key: 'v' })
+    expect(native.state?.currentTool).toBe('select')
+    expect(native.state?.selectionMode).toBe('lasso')
+    await pressKey({ key: 'v' })
+    expect(native.state?.selectionMode).toBe('lasso')
+    expect(host.querySelector('.overlay-toast')?.textContent).toContain('Selected all 1 object')
+  })
+
+  it('a second V double-press clears the selection and keeps the mode', async () => {
+    native.config.general.selectionMode = 'lasso'
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await drawStroke()
+
+    await pressKey({ key: 'v' })
+    await pressKey({ key: 'v' })
+    expect(host.querySelector('.overlay-toast')?.textContent).toContain('Selected all 1 object')
+
+    // The next pair toggles the all-selected state off; the mode still ends up unchanged.
+    await pressKey({ key: 'v' })
+    await pressKey({ key: 'v' })
+    expect(native.state?.selectionMode).toBe('lasso')
+    expect(host.querySelector('.overlay-toast')?.textContent).toContain('Selection cleared')
+  })
+
+  it('a toolbar click between two V presses is not a double-press', async () => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+
+    await pressKey({ key: 'v' })
+    expect(native.state?.currentTool).toBe('select')
+    // No settle here: both V presses stay inside the double-press window.
+    await emit(TOOLBAR_POINTER_UP_EVENT)
+    await pressKey({ key: 'v' })
+
+    expect(native.state?.selectionMode).toBe('lasso')
+    expect(host.querySelector('.overlay-toast')?.textContent).toContain('Free selection (lasso)')
+    expect(host.querySelector('.overlay-toast')?.textContent).not.toContain('Selected all')
   })
 })
 

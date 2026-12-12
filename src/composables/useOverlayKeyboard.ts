@@ -3,6 +3,7 @@ import type { Tool } from './drawingTypes'
 import { isMacOS } from '../utils/platform'
 import { usesCrosshairCursor } from '../utils/crosshairCursor'
 import { logActionEvent } from '../utils/diagnosticEvents'
+import { EMPTY_SELECT_ALL_PRESS, noteSelectAllPress, type SelectAllPressState } from '../utils/selectAllDoublePress'
 
 const TOOL_KEYS: Tool[] = ['pen', 'highlighter', 'arrow', 'rect', 'ellipse', 'line', 'eraser', 'laser']
 
@@ -15,6 +16,15 @@ let pointerGestureActive = false
  * The same guard gates Mod+V so a stray paste cannot follow pen-up either.
  */
 let modifierPhysicallyDown = false
+
+/** Plain V double-press → select all, or clear when everything is already selected. */
+let selectAllPress: SelectAllPressState = { ...EMPTY_SELECT_ALL_PRESS }
+
+/**
+ * The most recent plain V press already flipped rectangle ↔ lasso. A quick second
+ * press completes a double-press, so that flip is undone before selecting all.
+ */
+let selectionModeCycled = false
 
 export interface KeyboardContext {
   active: Ref<boolean>
@@ -65,8 +75,10 @@ export interface KeyboardActions {
   nudgeSelected?: (dx: number, dy: number) => boolean
   /** Select every annotation (Ctrl/⌘+A). */
   selectAll?: () => void
-  /** Press V again while select is active: rectangle ↔ free-form lasso. */
-  cycleSelectionMode?: () => void
+  /** Double-press V: select all, or clear when every annotation is already selected. */
+  toggleSelectAll?: () => void
+  /** Press V again while select is active: rectangle ↔ free-form lasso. Returns false when a live gesture blocks it. */
+  cycleSelectionMode?: () => boolean
   undo: () => void
   redo: () => void
   removeSelected?: () => void
@@ -132,12 +144,21 @@ export function trackCopyModifierKeyUp(e: KeyboardEvent): void {
 export function resetCopyModifierState(): void {
   modifierPhysicallyDown = false
   pointerGestureActive = false
+  resetSelectAllPress()
+}
+
+/** Clear the V double-press timer and the pending mode-flip revert. */
+export function resetSelectAllPress(): void {
+  selectAllPress = { ...EMPTY_SELECT_ALL_PRESS }
+  selectionModeCycled = false
 }
 
 /** Pointer down: modifier keys are reserved for draw/drag until pointer up. */
 export function invalidateCopyModifierForPointerInteraction(): void {
   modifierPhysicallyDown = false
   pointerGestureActive = true
+  // A pointer gesture between two V presses means the user is not double-pressing.
+  resetSelectAllPress()
 }
 
 /** Pointer up: gesture ends; copy modifier must be freshly pressed (no timer). */
@@ -191,6 +212,17 @@ export function createKeyDownHandler(ctx: KeyboardContext, actions: KeyboardActi
     }
 
     trackCopyModifierKeyDown(e)
+
+    // Only a plain V press can arm the double-press select-all timer. Any other
+    // key, modifier chord, auto-repeat, or active stroke disarms it.
+    const plainSelectAllKey =
+      (e.key === 'v' || e.key === 'V') &&
+      !modDown(e) &&
+      !e.repeat &&
+      !ctx.isDrawing.value &&
+      !ctx.showQuickColors.value &&
+      !ctx.textBoxPos.value
+    if (!plainSelectAllKey) resetSelectAllPress()
 
     // Prevent Alt key from triggering system menu focus
     if (e.key === 'Alt') {
@@ -288,14 +320,29 @@ export function createKeyDownHandler(ctx: KeyboardContext, actions: KeyboardActi
       return
     }
 
-    // Select tool — re-press V cycles rectangle box-select ↔ free-form lasso.
+    // Select tool — V again cycles rectangle box-select ↔ free-form lasso, while a
+    // quick double-press toggles select-all. Spaced presses cycle immediately; a
+    // double-press flips the mode back so the toggle leaves the mode untouched.
     if ((e.key === 'v' || e.key === 'V') && !modDown(e)) {
       e.preventDefault()
       if (ctx.isDrawing.value || e.repeat) return
-      if (ctx.currentTool.value === 'select') {
-        actions.cycleSelectionMode?.()
+      const press = noteSelectAllPress(selectAllPress, performance.now())
+      selectAllPress = press.next
+      if (press.isDouble) {
+        if (selectionModeCycled) {
+          selectionModeCycled = false
+          actions.cycleSelectionMode?.()
+        }
+        // Double-press toggles: a second double-press clears the all-selected state.
+        const toggle = actions.toggleSelectAll ?? actions.selectAll
+        toggle?.()
         return
       }
+      if (ctx.currentTool.value === 'select') {
+        selectionModeCycled = actions.cycleSelectionMode?.() ?? false
+        return
+      }
+      selectionModeCycled = false
       logActionEvent('tool selected', { reason: 'keyboard', tool: 'select' })
       ctx.currentTool.value = 'select'
       if (actions.showSelectionTip) actions.showSelectionTip()

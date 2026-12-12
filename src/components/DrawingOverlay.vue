@@ -17,6 +17,7 @@ import {
   createKeyDownHandler,
   trackCopyModifierKeyUp,
   resetCopyModifierState,
+  resetSelectAllPress,
   invalidateCopyModifierForPointerInteraction,
   markPointerInteractionEnded,
 } from '../composables/useOverlayKeyboard'
@@ -481,6 +482,7 @@ const {
   setSelectionHover,
   pushSelectionUndo,
   selectAll,
+  toggleSelectAll,
   toggleInSelection,
   isActionSelected,
   findSelectedActionAt,
@@ -2310,8 +2312,11 @@ const handleDrawingKeyDown = createKeyDownHandler(
     selectAll: () => {
       selectAllAnnotations('keyboard')
     },
+    toggleSelectAll: () => {
+      toggleSelectAllAnnotations('keyboard')
+    },
     cycleSelectionMode: () => {
-      cycleSelectionModeAndTip('keyboard')
+      return cycleSelectionModeAndTip('keyboard')
     },
     undo,
     redo,
@@ -3041,6 +3046,7 @@ onMounted(async () => {
           staleViewportKey = viewportLayoutKey()
         }
         abortActivePointerInteraction()
+        resetSelectAllPress()
         flushPersistLineWidths()
         whiteboardMode.value = false
         void syncWhiteboardMode(false)
@@ -3165,6 +3171,8 @@ onMounted(async () => {
 
   unlisteners.push(
     await listen(TOOLBAR_POINTER_UP_EVENT, () => {
+      // A toolbar click between two V presses is not a double-press.
+      resetSelectAllPress()
       if (isDrawing.value || isDragging || isMarqueeSelecting || capturedPointerId !== null) {
         finishActivePointerInteraction()
       }
@@ -3255,6 +3263,33 @@ function selectAllAnnotations(reason: 'keyboard' | 'toolbar'): number {
   return count
 }
 
+/**
+ * Double-press V: select every annotation, or clear the selection when every
+ * annotation is already selected. Ctrl/⌘+A keeps the plain select-all behaviour.
+ */
+function toggleSelectAllAnnotations(reason: 'keyboard'): number {
+  // A live stroke, marquee, drag, or reshape owns the selection until pointer-up.
+  if (isDrawing.value || isMarqueeSelecting || isDragging) return 0
+  const selectionBefore = [...selectedActions.value]
+  const result = toggleSelectAll()
+  pushSelectionUndo(selectionBefore)
+  if (result.cleared) {
+    clearSelectionHover()
+    logActionEvent('selection cleared', { reason, shortcut: 'v v' })
+    showTip(t('overlay.selectionCleared'))
+    return 0
+  }
+  if (result.count > 0 && currentTool.value !== 'select') currentTool.value = 'select'
+  if (result.count === 0) {
+    logActionEvent('selection all', { reason, count: 0 })
+    showTip(t('overlay.nothingToSelect'))
+    return 0
+  }
+  logActionEvent('selection all', { reason, count: result.count })
+  showTip(t('overlay.selectedAll', { count: String(result.count) }))
+  return result.count
+}
+
 /** Label for the active Select shape, reused by the entry tip and the V toggle tip. */
 function selectionModeLabel(): string {
   return t(selectionMode.value === 'lasso' ? 'overlay.selectionModeLasso' : 'overlay.selectionModeRect')
@@ -3265,13 +3300,14 @@ function showSelectionModeTip() {
 }
 
 /** Re-press V / re-click Select: switch rectangle box-select ↔ free-form lasso. */
-function cycleSelectionModeAndTip(reason: 'keyboard' | 'toolbar'): void {
+function cycleSelectionModeAndTip(reason: 'keyboard' | 'toolbar'): boolean {
   // A live gesture keeps the shape it started with.
-  if (isDrawing.value || isMarqueeSelecting || isDragging) return
+  if (isDrawing.value || isMarqueeSelecting || isDragging) return false
   const mode = cycleSelectionMode()
   logActionEvent('selection mode cycled', { reason, mode })
   showTip(selectionModeLabel())
   schedulePersistSelectionMode(mode)
+  return true
 }
 
 async function persistSelectionMode(mode: SelectionMode, generation: number) {

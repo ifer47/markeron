@@ -11,6 +11,7 @@ import {
   type KeyboardActions,
 } from './useOverlayKeyboard'
 import type { Tool } from './drawingTypes'
+import { SELECT_ALL_DOUBLE_MS } from '../utils/selectAllDoublePress'
 
 function createContext(overrides: Partial<KeyboardContext> = {}): KeyboardContext {
   return {
@@ -34,10 +35,11 @@ function createContext(overrides: Partial<KeyboardContext> = {}): KeyboardContex
 
 function createActions(): KeyboardActions & { calls: Record<string, unknown[][]> } {
   const calls: Record<string, unknown[][]> = {}
-  const make = (name: string) => {
+  const make = (name: string, result?: unknown) => {
     calls[name] = []
     return (...args: unknown[]) => {
       calls[name].push(args)
+      return result
     }
   }
 
@@ -60,7 +62,8 @@ function createActions(): KeyboardActions & { calls: Record<string, unknown[][]>
     toggleShapeBorder: make('toggleShapeBorder') as KeyboardActions['toggleShapeBorder'],
     nudgeSelected: make('nudgeSelected') as KeyboardActions['nudgeSelected'],
     selectAll: make('selectAll') as KeyboardActions['selectAll'],
-    cycleSelectionMode: make('cycleSelectionMode') as KeyboardActions['cycleSelectionMode'],
+    toggleSelectAll: make('toggleSelectAll') as KeyboardActions['toggleSelectAll'],
+    cycleSelectionMode: make('cycleSelectionMode', true) as KeyboardActions['cycleSelectionMode'],
     undo: make('undo') as KeyboardActions['undo'],
     redo: make('redo') as KeyboardActions['redo'],
     removeSelected: make('removeSelected') as KeyboardActions['removeSelected'],
@@ -268,23 +271,91 @@ describe('useOverlayKeyboard', () => {
       expect(actions.calls.showToolTip).toHaveLength(0)
     })
 
-    it('pressing V again cycles the selection mode instead of selecting all', () => {
+    it('spaced V presses cycle the selection mode instead of selecting all', () => {
+      const now = vi
+        .spyOn(performance, 'now')
+        .mockReturnValueOnce(1000)
+        .mockReturnValueOnce(1000 + SELECT_ALL_DOUBLE_MS + 1)
       handler(key('v'))
       expect(ctx.currentTool.value).toBe('select')
-      expect(actions.calls.selectAll).toHaveLength(0)
-      expect(actions.calls.cycleSelectionMode).toHaveLength(0)
-
       handler(key('v'))
+      now.mockRestore()
+
       expect(actions.calls.cycleSelectionMode).toHaveLength(1)
-      expect(actions.calls.selectAll).toHaveLength(0)
+      expect(actions.calls.toggleSelectAll).toHaveLength(0)
       expect(ctx.currentTool.value).toBe('select')
       expect(actions.calls.showSelectionTip).toHaveLength(1)
     })
 
-    it('auto-repeated V does not cycle the selection mode', () => {
+    it('double-press V selects all and keeps the selection mode', () => {
+      ctx.currentTool.value = 'select'
+      handler(key('v'))
+      // The first press of the pair still flips the mode for immediate feedback…
+      expect(actions.calls.cycleSelectionMode).toHaveLength(1)
+      handler(key('v'))
+      // …and the completed double-press flips it back before selecting everything.
+      expect(actions.calls.cycleSelectionMode).toHaveLength(2)
+      expect(actions.calls.toggleSelectAll).toHaveLength(1)
+      expect(actions.calls.selectAll).toHaveLength(0)
+    })
+
+    it('another key between two V presses disarms the double press', () => {
+      handler(key('v'))
+      handler(key('2'))
+      handler(key('v'))
+      expect(actions.calls.toggleSelectAll).toHaveLength(0)
+      expect(ctx.currentTool.value).toBe('select')
+    })
+
+    it('does not revert a selection-mode flip that a live gesture blocked', () => {
+      ctx.currentTool.value = 'select'
+      const cycle = vi.fn(() => false)
+      actions.cycleSelectionMode = cycle
+      handler(key('v'))
+      handler(key('v'))
+      expect(cycle).toHaveBeenCalledTimes(1)
+      expect(actions.calls.toggleSelectAll).toHaveLength(1)
+    })
+
+    it('double-press V from another tool selects the tool and then all annotations', () => {
+      handler(key('v'))
+      expect(ctx.currentTool.value).toBe('select')
+      expect(actions.calls.cycleSelectionMode).toHaveLength(0)
+      handler(key('v'))
+      expect(actions.calls.toggleSelectAll).toHaveLength(1)
+      expect(actions.calls.cycleSelectionMode).toHaveLength(0)
+    })
+
+    it('falls back to plain select-all when the toggle action is not wired', () => {
+      ctx.currentTool.value = 'select'
+      delete actions.toggleSelectAll
+      handler(key('v'))
+      handler(key('v'))
+      expect(actions.calls.selectAll).toHaveLength(1)
+    })
+
+    it('auto-repeated V does not cycle the selection mode or select all', () => {
       ctx.currentTool.value = 'select'
       handler(key('v', { repeat: true }))
       expect(actions.calls.cycleSelectionMode).toHaveLength(0)
+      expect(actions.calls.toggleSelectAll).toHaveLength(0)
+    })
+
+    it('pointer interaction disarms the V double-press timer', () => {
+      handler(key('v'))
+      invalidateCopyModifierForPointerInteraction()
+      handler(key('v'))
+      expect(actions.calls.toggleSelectAll).toHaveLength(0)
+
+      handler(key('v'))
+      expect(actions.calls.toggleSelectAll).toHaveLength(1)
+    })
+
+    it('resetCopyModifierState also clears the V double-press timer', () => {
+      handler(key('v'))
+      resetCopyModifierState()
+      handler(key('v'))
+      expect(actions.calls.toggleSelectAll).toHaveLength(0)
     })
 
     it('Ctrl+A selects all annotations', () => {

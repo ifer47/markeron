@@ -13,8 +13,10 @@ import {
   X,
   Feather,
   ZoomIn,
+  LassoSelect,
 } from '@lucide/vue'
 import type { Tool } from '../composables/useDrawing'
+import type { SelectionMode } from '../composables/drawingTypes'
 import { isMacOS } from '../utils/platform'
 import { useI18n } from '../i18n'
 import {
@@ -66,6 +68,8 @@ const props = defineProps<{
   pinned: boolean
   standaloneWindow?: boolean
   currentTool: Tool
+  /** Select tool shape; drives the lasso icon on the Select button. */
+  selectionMode?: SelectionMode
   currentColor: string
   lineWidth: number
   textOutline: TextOutlineStyle
@@ -90,7 +94,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   selectTool: [tool: Tool]
-  selectAll: []
   selectColor: [color: string]
   /** Dragging a swatch reordered the presets; persist this in the config. */
   reorderColors: [order: string[]]
@@ -115,7 +118,13 @@ const zoomTitle = computed(() =>
   withShortcut(props.zoomActive ? t('toolbar.exitZoom') : t('toolbar.zoom'), props.zoomShortcut || undefined),
 )
 const selectToolLabel = computed(() => t(`tools.${SELECT_TOOL_DEF.id}`))
-const selectToolTitle = computed(() => withShortcut(selectToolLabel.value, SELECT_TOOL_DEF.key))
+const selectToolIcon = computed(() =>
+  props.currentTool === 'select' && props.selectionMode === 'lasso' ? LassoSelect : SELECT_TOOL_DEF.icon,
+)
+const selectToolTitle = computed(() => {
+  const mode = props.selectionMode === 'lasso' ? t('toolbar.selectLasso') : t('toolbar.selectRect')
+  return withShortcut(`${selectToolLabel.value} · ${mode}`, SELECT_TOOL_DEF.key)
+})
 /** Preset swatches in the user's order, or the live preview while dragging. */
 const previewColors = ref<string[] | null>(null)
 const draggingColor = ref<string | null>(null)
@@ -154,14 +163,8 @@ function needsWhiteCheck(color: string): boolean {
   return resolveAutoTextOutlineColor(color) === '#FFFFFF'
 }
 
-function selectTool(tool: Tool, event?: MouseEvent) {
-  // The second click of a double-click is handled by `selectAll`.
-  if (tool === 'select' && (event?.detail ?? 0) > 1) return
+function selectTool(tool: Tool) {
   emit('selectTool', tool)
-}
-
-function selectAll() {
-  emit('selectAll')
 }
 
 function selectColor(color: string) {
@@ -796,10 +799,9 @@ onUnmounted(() => {
               :title="selectToolTitle"
               :aria-label="selectToolTitle"
               :aria-pressed="currentTool === 'select'"
-              @click="selectTool('select', $event)"
-              @dblclick="selectAll"
+              @click="selectTool('select')"
             >
-              <component :is="SELECT_TOOL_DEF.icon" :size="15" />
+              <component :is="selectToolIcon" :size="15" />
             </button>
             <button
               type="button"

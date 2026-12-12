@@ -14,6 +14,9 @@ export type Tool =
 /** Solid → dashed → dotted (D / Shift+D). Omitted on actions means solid. */
 export type StrokeDashStyle = 'solid' | 'dashed' | 'dotted'
 
+/** Select tool shape: rectangular marquee or free-form (lasso) outline. */
+export type SelectionMode = 'rect' | 'lasso'
+
 export interface Point {
   x: number
   y: number

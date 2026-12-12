@@ -24,6 +24,8 @@ import {
   type FootprintHitKind,
   inkHalfWidth,
   pointInConvexPolygon,
+  pointInPolygon,
+  actionIntersectsPolygon,
   distancePointToConvexPolygon,
   distanceSegmentToConvexPolygon,
   convexPolygonsOverlap,
@@ -1739,5 +1741,103 @@ describe('resolveObjectEraserSample', () => {
       top,
       bottom,
     ])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Lasso selection
+// ---------------------------------------------------------------------------
+describe('pointInPolygon', () => {
+  const square = [
+    { x: 0, y: 0 },
+    { x: 10, y: 0 },
+    { x: 10, y: 10 },
+    { x: 0, y: 10 },
+  ]
+
+  it('accepts points inside either winding', () => {
+    expect(pointInPolygon({ x: 5, y: 5 }, square)).toBe(true)
+    expect(pointInPolygon({ x: 5, y: 5 }, [...square].reverse())).toBe(true)
+  })
+
+  it('rejects points outside and needs at least three vertices', () => {
+    expect(pointInPolygon({ x: 15, y: 5 }, square)).toBe(false)
+    expect(pointInPolygon({ x: 5, y: 5 }, square.slice(0, 2))).toBe(false)
+  })
+
+  it('handles a concave outline', () => {
+    const concave = [
+      { x: 0, y: 0 },
+      { x: 10, y: 0 },
+      { x: 10, y: 3 },
+      { x: 3, y: 3 },
+      { x: 3, y: 10 },
+      { x: 0, y: 10 },
+    ]
+    expect(pointInPolygon({ x: 1, y: 1 }, concave)).toBe(true)
+    expect(pointInPolygon({ x: 8, y: 8 }, concave)).toBe(false)
+  })
+})
+
+describe('actionIntersectsPolygon', () => {
+  const square = [
+    { x: 0, y: 0 },
+    { x: 20, y: 0 },
+    { x: 20, y: 20 },
+    { x: 0, y: 20 },
+  ]
+
+  it('selects a stroke enclosed by the lasso', () => {
+    const action = makeAction({
+      points: [
+        { x: 6, y: 6 },
+        { x: 14, y: 14 },
+      ],
+    })
+    expect(actionIntersectsPolygon(action, square)).toBe(true)
+  })
+
+  it('selects a stroke that crosses the lasso boundary', () => {
+    const action = makeAction({
+      points: [
+        { x: -20, y: 10 },
+        { x: 40, y: 10 },
+      ],
+    })
+    expect(actionIntersectsPolygon(action, square)).toBe(true)
+  })
+
+  it('ignores a stroke completely outside the lasso', () => {
+    const action = makeAction({
+      points: [
+        { x: 100, y: 100 },
+        { x: 120, y: 120 },
+      ],
+    })
+    expect(actionIntersectsPolygon(action, square)).toBe(false)
+  })
+
+  it('uses the supplied text bounds so wide text counts as covered', () => {
+    const action = makeAction({ tool: 'text', text: 'wide', fontSize: 20, points: [{ x: 5, y: 10 }] })
+    const textBounds = { x1: 2, y1: 2, x2: 18, y2: 18 }
+    expect(actionIntersectsPolygon(action, square, textBounds)).toBe(true)
+  })
+
+  it('does not select a hollow shape whose empty middle the lasso only encloses', () => {
+    const rect = makeAction({
+      tool: 'rect',
+      points: [
+        { x: 0, y: 0 },
+        { x: 100, y: 100 },
+      ],
+      rectHit: { x0: 0, y0: 0, x1: 100, y1: 100 },
+    })
+    const inner = [
+      { x: 20, y: 20 },
+      { x: 80, y: 20 },
+      { x: 80, y: 80 },
+      { x: 20, y: 80 },
+    ]
+    expect(actionIntersectsPolygon(rect, inner, { x1: -20, y1: -20, x2: 120, y2: 120 })).toBe(false)
   })
 })

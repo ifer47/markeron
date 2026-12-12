@@ -3,7 +3,6 @@ import type { Tool } from './drawingTypes'
 import { isMacOS } from '../utils/platform'
 import { usesCrosshairCursor } from '../utils/crosshairCursor'
 import { logActionEvent } from '../utils/diagnosticEvents'
-import { EMPTY_SELECT_ALL_PRESS, noteSelectAllPress, type SelectAllPressState } from '../utils/selectAllDoublePress'
 
 const TOOL_KEYS: Tool[] = ['pen', 'highlighter', 'arrow', 'rect', 'ellipse', 'line', 'eraser', 'laser']
 
@@ -16,9 +15,6 @@ let pointerGestureActive = false
  * The same guard gates Mod+V so a stray paste cannot follow pen-up either.
  */
 let modifierPhysicallyDown = false
-
-/** Plain V double-press → select every annotation. */
-let selectAllPress: SelectAllPressState = { ...EMPTY_SELECT_ALL_PRESS }
 
 export interface KeyboardContext {
   active: Ref<boolean>
@@ -59,14 +55,18 @@ export interface KeyboardActions {
   showCrosshairTip?: () => void
   /** Cycle solid → dashed → dotted (D) or reverse (Shift+D). */
   cycleShapeDash?: (direction: 1 | -1) => void
+  /** Tip for the Select tool including the remembered rectangle / lasso mode. */
+  showSelectionTip?: () => void
   /** Step fill opacity for rect / ellipse: +1 = F, -1 = Shift+F. */
   cycleShapeFill?: (direction: 1 | -1) => void
   /** Toggle the border of filled rect / ellipse (B). */
   toggleShapeBorder?: () => void
   /** Arrow-key nudge of the current selection (Shift = 10px). */
   nudgeSelected?: (dx: number, dy: number) => boolean
-  /** Double-press V: select all, or clear when everything is selected. */
+  /** Select every annotation (Ctrl/⌘+A). */
   selectAll?: () => void
+  /** Press V again while select is active: rectangle ↔ free-form lasso. */
+  cycleSelectionMode?: () => void
   undo: () => void
   redo: () => void
   removeSelected?: () => void
@@ -111,6 +111,12 @@ export function isPasteShortcut(e: KeyboardEvent): boolean {
   return e.key === 'v' || e.key === 'V'
 }
 
+/** Mod+A without Shift/Alt — selects every annotation on the canvas. */
+export function isSelectAllShortcut(e: KeyboardEvent): boolean {
+  if (!modDown(e) || e.shiftKey || e.altKey) return false
+  return e.key === 'a' || e.key === 'A'
+}
+
 export function trackCopyModifierKeyDown(e: KeyboardEvent): void {
   if ((e.key === 'Control' || e.key === 'Meta') && !pointerGestureActive) {
     modifierPhysicallyDown = true
@@ -126,20 +132,12 @@ export function trackCopyModifierKeyUp(e: KeyboardEvent): void {
 export function resetCopyModifierState(): void {
   modifierPhysicallyDown = false
   pointerGestureActive = false
-  selectAllPress = { ...EMPTY_SELECT_ALL_PRESS }
-}
-
-/** For tests: clear the V double-press timer. */
-export function resetSelectAllPress(): void {
-  selectAllPress = { ...EMPTY_SELECT_ALL_PRESS }
 }
 
 /** Pointer down: modifier keys are reserved for draw/drag until pointer up. */
 export function invalidateCopyModifierForPointerInteraction(): void {
   modifierPhysicallyDown = false
   pointerGestureActive = true
-  // A pointer gesture between two V presses means the user is not double-pressing.
-  selectAllPress = { ...EMPTY_SELECT_ALL_PRESS }
 }
 
 /** Pointer up: gesture ends; copy modifier must be freshly pressed (no timer). */
@@ -193,17 +191,6 @@ export function createKeyDownHandler(ctx: KeyboardContext, actions: KeyboardActi
     }
 
     trackCopyModifierKeyDown(e)
-
-    // Only a plain V press can arm the double-press select-all timer. Any other
-    // key, modifier chord, auto-repeat, or active stroke disarms it.
-    const plainSelectAllKey =
-      (e.key === 'v' || e.key === 'V') &&
-      !modDown(e) &&
-      !e.repeat &&
-      !ctx.isDrawing.value &&
-      !ctx.showQuickColors.value &&
-      !ctx.textBoxPos.value
-    if (!plainSelectAllKey) selectAllPress = { ...EMPTY_SELECT_ALL_PRESS }
 
     // Prevent Alt key from triggering system menu focus
     if (e.key === 'Alt') {
@@ -301,19 +288,18 @@ export function createKeyDownHandler(ctx: KeyboardContext, actions: KeyboardActi
       return
     }
 
-    // Select tool — press V again quickly to select every annotation.
+    // Select tool — re-press V cycles rectangle box-select ↔ free-form lasso.
     if ((e.key === 'v' || e.key === 'V') && !modDown(e)) {
       e.preventDefault()
       if (ctx.isDrawing.value || e.repeat) return
-      const press = noteSelectAllPress(selectAllPress, performance.now())
-      selectAllPress = press.next
-      if (press.isDouble) {
-        actions.selectAll?.()
+      if (ctx.currentTool.value === 'select') {
+        actions.cycleSelectionMode?.()
         return
       }
       logActionEvent('tool selected', { reason: 'keyboard', tool: 'select' })
       ctx.currentTool.value = 'select'
-      actions.showToolTip('select')
+      if (actions.showSelectionTip) actions.showSelectionTip()
+      else actions.showToolTip('select')
       return
     }
 
@@ -421,6 +407,14 @@ export function createKeyDownHandler(ctx: KeyboardContext, actions: KeyboardActi
       e.preventDefault()
       logActionEvent('paste requested', { reason: 'keyboard' })
       actions.paste?.()
+      return
+    }
+
+    // Select all: Mod+A on the canvas (text boxes keep the native chord).
+    if (isSelectAllShortcut(e) && !ctx.isDrawing.value && !pointerGestureActive && modifierPhysicallyDown) {
+      e.preventDefault()
+      logActionEvent('selection all requested', { reason: 'keyboard', shortcut: 'mod+a' })
+      actions.selectAll?.()
       return
     }
 

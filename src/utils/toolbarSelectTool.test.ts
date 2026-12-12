@@ -101,16 +101,14 @@ describe('resolveToolbarSelectTool', () => {
     })
   })
 
-  it('selects select tool with default tip', () => {
+  it('selects select tool, then cycles rect ↔ lasso on re-click', () => {
     expect(resolveToolbarSelectTool({ isDrawing: false, currentTool: 'pen', nextTool: 'select' })).toEqual({
       type: 'select',
       tool: 'select',
       tip: 'default',
     })
     expect(resolveToolbarSelectTool({ isDrawing: false, currentTool: 'select', nextTool: 'select' })).toEqual({
-      type: 'select',
-      tool: 'select',
-      tip: 'default',
+      type: 'cycleSelectionMode',
     })
   })
 })

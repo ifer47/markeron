@@ -7,6 +7,7 @@ export type ToolbarSelectToolEffect =
   | { type: 'cyclePenCursor' }
   | { type: 'cycleEraserMode' }
   | { type: 'cycleCrosshairCursor' }
+  | { type: 'cycleSelectionMode' }
   | { type: 'select'; tool: Tool; tip: 'pen' | 'eraser' | 'crosshair' | 'stamp' | 'default' }
 
 /**
@@ -30,6 +31,11 @@ export function resolveToolbarSelectTool(opts: {
   }
   if (nextTool === 'eraser') {
     return currentTool === 'eraser' ? { type: 'cycleEraserMode' } : { type: 'select', tool: 'eraser', tip: 'eraser' }
+  }
+  if (nextTool === 'select') {
+    return currentTool === 'select'
+      ? { type: 'cycleSelectionMode' }
+      : { type: 'select', tool: 'select', tip: 'default' }
   }
   if (usesCrosshairCursor(nextTool)) {
     return currentTool === nextTool

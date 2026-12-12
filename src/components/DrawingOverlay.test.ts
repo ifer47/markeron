@@ -160,6 +160,7 @@ beforeEach(async () => {
   native.config.general.autoRevertToPen = false
   native.config.general.guideLines = false
   native.config.general.toolbarVisibility = 'space'
+  native.config.general.selectionMode = 'rect'
   // Keep the overlay, drawing composable and event bridge real; replace only
   // native IPC and browser APIs unavailable in jsdom.
   mockWindows('overlay')
@@ -507,6 +508,67 @@ describe('overlay tool selection across sessions', () => {
     await sendEvent('overlay-mode-changed', 'hidden')
     await sendEvent('overlay-mode-changed', 'drawing')
     expect(native.state?.currentTool).toBe('highlighter')
+  })
+})
+
+describe('free-form lasso selection', () => {
+  async function pressKey(init: KeyboardEventInit) {
+    window.dispatchEvent(new KeyboardEvent('keydown', init))
+    await settle()
+  }
+
+  it('re-pressing V swaps the select tool to lasso and lassoing deletes only touched ink', async () => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+
+    // One editable stroke on the canvas.
+    await pointerDown({ clientX: 100, clientY: 100 })
+    await pointerMove({ clientX: 150, clientY: 150 })
+    await pointerUp({ clientX: 150, clientY: 150 })
+    expect(native.state?.canClear).toBe(true)
+
+    await pressKey({ key: 'v' })
+    expect(native.state?.currentTool).toBe('select')
+    expect(native.state?.selectionMode).toBe('rect')
+
+    await pressKey({ key: 'v' })
+    expect(native.state?.selectionMode).toBe('lasso')
+
+    // Trace a closed lasso around the stroke, starting on empty canvas.
+    await pointerDown({ clientX: 60, clientY: 60 })
+    await pointerMove({ clientX: 200, clientY: 60 })
+    await pointerMove({ clientX: 200, clientY: 200 })
+    await pointerMove({ clientX: 60, clientY: 200 })
+    await pointerUp({ clientX: 60, clientY: 60 })
+    await pressKey({ key: 'Delete' })
+
+    expect(native.state?.canClear).toBe(false)
+  })
+
+  it('starts from the persisted lasso mode', async () => {
+    native.config.general.selectionMode = 'lasso'
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await pressKey({ key: 'v' })
+    expect(native.state?.currentTool).toBe('select')
+    expect(native.state?.selectionMode).toBe('lasso')
+    expect(host.querySelector('.overlay-toast')?.textContent).toContain('Free selection (lasso)')
+  })
+
+  it('remembers the lasso mode after leaving and re-entering the select tool', async () => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await pressKey({ key: 'v' })
+    await pressKey({ key: 'v' })
+    expect(native.state?.selectionMode).toBe('lasso')
+    // The mode-toggle tip already names the newly active shape.
+    expect(host.querySelector('.overlay-toast')?.textContent).toContain('Free selection (lasso)')
+
+    await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'selectTool', tool: 'pen' })
+    await pressKey({ key: 'v' })
+    expect(native.state?.currentTool).toBe('select')
+    expect(native.state?.selectionMode).toBe('lasso')
+    expect(host.querySelector('.overlay-toast')?.textContent).toContain('Free selection (lasso)')
   })
 })
 
@@ -1020,9 +1082,9 @@ describe('static zoom (issue #92)', () => {
     await settle()
     inputCanvas().dispatchEvent(pointerEvent('pointerup', { clientX: 340, clientY: 340 }))
     await settle()
-    // Double-press V selects everything (the presses must stay inside the double-press window).
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'v' }))
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'v' }))
+    // Ctrl+A selects everything on the frozen view.
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Control' }))
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true }))
     await settle()
 
     await key({ key: 'Escape' })

@@ -7,16 +7,16 @@ import {
   useDrawing,
   type Tool,
   type DrawAction,
+  type Point,
   type DrawingSceneSnapshot,
   type InputPointLike,
 } from '../composables/useDrawing'
-import type { TextOutlineStyle } from '../composables/drawingTypes'
+import type { SelectionMode, TextOutlineStyle } from '../composables/drawingTypes'
 import { useTooltip } from '../composables/useTooltip'
 import {
   createKeyDownHandler,
   trackCopyModifierKeyUp,
   resetCopyModifierState,
-  resetSelectAllPress,
   invalidateCopyModifierForPointerInteraction,
   markPointerInteractionEnded,
 } from '../composables/useOverlayKeyboard'
@@ -94,6 +94,7 @@ import {
   resolveCssToLogicalRatio,
 } from '../utils/toolbarWindow'
 import { nextEraserMode, resolveEraserMode, type EraserMode } from '../utils/eraserMode'
+import { resolveSelectionMode } from '../utils/selectionMode'
 import { resolveLaserMode } from '../utils/laserMode'
 import { nextPenCursorStyle, resolvePenCursorStyle, type PenCursorStyle } from '../utils/penCursor'
 import {
@@ -465,21 +466,27 @@ const {
   addStampAction,
   findActionAt,
   findActionsInRect,
+  findActionsInLasso,
   removeAction,
   removeSelected,
   copySelection,
   pasteClipboard,
   hasCopiedActions,
   selectedActions,
+  selectionMode,
+  setSelectionMode,
+  cycleSelectionMode,
   clearSelection,
   setSelection,
   setSelectionHover,
   pushSelectionUndo,
-  toggleSelectAll,
+  selectAll,
   toggleInSelection,
   isActionSelected,
   findSelectedActionAt,
   setMarqueeRect,
+  setLassoPath,
+  setLassoHits,
   undo,
   redo,
   canUndo,
@@ -675,6 +682,16 @@ function applyPenCursorStyleFromConfig(general?: AppConfig['general']) {
 function applyCrosshairCursorStyleFromConfig(general?: AppConfig['general']) {
   crosshairCursorStyle.value = resolveCrosshairCursorStyle(general)
 }
+
+let selectionModeSaveTimer: ReturnType<typeof setTimeout> | null = null
+let selectionModePendingSave = false
+let selectionModeSaveGeneration = 0
+
+function applySelectionModeFromConfig(general?: AppConfig['general']) {
+  // A local toggle is waiting to be written; ignore an older config echo meanwhile.
+  if (selectionModePendingSave) return
+  setSelectionMode(resolveSelectionMode(general))
+}
 function applyCursorScaleFromConfig(general?: AppConfig['general']) {
   cursorScale.value = resolveCursorScale(general)
 }
@@ -820,6 +837,11 @@ let hoverRafId: number | null = null
 let isDragging = false
 let isMarqueeSelecting = false
 let marqueeAdditive = false
+/** This marquee gesture is a free-form lasso instead of a corner-to-corner rectangle. */
+let marqueeLasso = false
+let lassoPoints: Point[] = []
+/** Throttle the live hit preview to one exact scan per animation frame. */
+let lassoHitRafId: number | null = null
 /** Selection before a plain blank-area marquee, so a no-move click can be undone. */
 let selectionBeforeMarquee: DrawAction[] = []
 let marqueeStartX = 0
@@ -857,10 +879,35 @@ watch(currentTool, (tool, prev) => {
   }
 })
 
+function cancelLassoHitPreview() {
+  if (lassoHitRafId !== null) {
+    cancelAnimationFrame(lassoHitRafId)
+    lassoHitRafId = null
+  }
+}
+
+/**
+ * Preview hits on the next animation frame with the same exact scan used on release,
+ * so what the user sees highlighted is always what they will get on pointer-up.
+ */
+function scheduleLassoHitPreview() {
+  if (lassoHitRafId !== null) return
+  lassoHitRafId = requestAnimationFrame(() => {
+    lassoHitRafId = null
+    if (!marqueeLasso || !isMarqueeSelecting) return
+    setLassoHits(lassoPoints.length >= 3 ? findActionsInLasso(lassoPoints) : [])
+  })
+}
+
 function cancelMarqueeSelection() {
   if (isMarqueeSelecting) isMarqueeSelecting = false
+  cancelLassoHitPreview()
+  marqueeLasso = false
+  lassoPoints = []
   selectionBeforeMarquee = []
   setMarqueeRect(null)
+  setLassoPath(null)
+  setLassoHits([])
 }
 
 function clearSelectionHover() {
@@ -1332,6 +1379,42 @@ function wantsHoverHitTest(): boolean {
   return isDragEnabled(dragMode.value) || currentTool.value === 'select'
 }
 
+function beginMarqueeSelection(clientX: number, clientY: number, additive: boolean) {
+  selectionBeforeMarquee = [...selectedActions.value]
+  isMarqueeSelecting = true
+  marqueeAdditive = additive
+  marqueeLasso = selectionMode.value === 'lasso'
+  marqueeStartX = clientX
+  marqueeStartY = clientY
+  cancelLassoHitPreview()
+  if (marqueeLasso) {
+    lassoPoints = [{ x: clientX, y: clientY }]
+    setMarqueeRect(null)
+    setLassoPath(lassoPoints)
+    setLassoHits([])
+  } else {
+    lassoPoints = []
+    setLassoPath(null)
+    setLassoHits([])
+    setMarqueeRect({ x1: clientX, y1: clientY, x2: clientX, y2: clientY })
+  }
+}
+
+/** Append a lasso sample, thinning samples closer than 2px to keep the outline smooth. */
+function appendLassoPoint(clientX: number, clientY: number) {
+  if (!marqueeLasso || !isMarqueeSelecting) return
+  const last = lassoPoints[lassoPoints.length - 1]
+  if (last) {
+    const dx = clientX - last.x
+    const dy = clientY - last.y
+    if (dx * dx + dy * dy < 4) return
+  }
+  lassoPoints.push({ x: clientX, y: clientY })
+  setLassoPath(lassoPoints)
+  // Exact scan once per frame: same hit test as release, so no stale or missing frames.
+  scheduleLassoHitPreview()
+}
+
 function finishMarqueeSelection(clientX: number, clientY: number) {
   const rect = {
     x1: marqueeStartX,
@@ -1341,12 +1424,38 @@ function finishMarqueeSelection(clientX: number, clientY: number) {
   }
   const dx = clientX - marqueeStartX
   const dy = clientY - marqueeStartY
-  const moved = dx * dx + dy * dy > CONTEXT_MENU_DRAG_THRESHOLD_PX * CONTEXT_MENU_DRAG_THRESHOLD_PX
+  let moved = dx * dx + dy * dy > CONTEXT_MENU_DRAG_THRESHOLD_PX * CONTEXT_MENU_DRAG_THRESHOLD_PX
   const selectionBefore = selectionBeforeMarquee
   selectionBeforeMarquee = []
 
+  if (marqueeLasso) {
+    appendLassoPoint(clientX, clientY)
+    // A lasso that comes back over itself can have both endpoints at the start; measure
+    // its spread instead of its start→end distance.
+    if (!moved && lassoPoints.length > 0) {
+      let minX = lassoPoints[0].x
+      let minY = lassoPoints[0].y
+      let maxX = minX
+      let maxY = minY
+      for (const point of lassoPoints) {
+        if (point.x < minX) minX = point.x
+        if (point.y < minY) minY = point.y
+        if (point.x > maxX) maxX = point.x
+        if (point.y > maxY) maxY = point.y
+      }
+      moved = maxX - minX > CONTEXT_MENU_DRAG_THRESHOLD_PX || maxY - minY > CONTEXT_MENU_DRAG_THRESHOLD_PX
+    }
+  }
+
+  const points = lassoPoints
+  const useLasso = marqueeLasso
+  cancelLassoHitPreview()
   isMarqueeSelecting = false
+  marqueeLasso = false
+  lassoPoints = []
   setMarqueeRect(null)
+  setLassoPath(null)
+  setLassoHits([])
 
   if (!moved) {
     if (!marqueeAdditive) {
@@ -1357,7 +1466,7 @@ function finishMarqueeSelection(clientX: number, clientY: number) {
     return
   }
 
-  const hits = findActionsInRect(rect)
+  const hits = useLasso ? findActionsInLasso(points) : findActionsInRect(rect)
   if (marqueeAdditive) {
     const merged = [...selectedActions.value]
     for (const action of hits) {
@@ -1629,14 +1738,9 @@ async function onPointerDown(e: PointerEvent) {
         pushSelectionUndo(selectionBefore)
         return
       }
-      // Shift + empty: additive marquee
+      // Shift + empty: additive marquee (rectangle or lasso)
       setSelectionHover(null)
-      selectionBeforeMarquee = [...selectedActions.value]
-      isMarqueeSelecting = true
-      marqueeAdditive = true
-      marqueeStartX = e.clientX
-      marqueeStartY = e.clientY
-      setMarqueeRect({ x1: e.clientX, y1: e.clientY, x2: e.clientX, y2: e.clientY })
+      beginMarqueeSelection(e.clientX, e.clientY, true)
       return
     }
 
@@ -1674,13 +1778,8 @@ async function onPointerDown(e: PointerEvent) {
       return
     }
 
-    isMarqueeSelecting = true
-    marqueeAdditive = false
-    marqueeStartX = e.clientX
-    marqueeStartY = e.clientY
-    selectionBeforeMarquee = [...selectedActions.value]
+    beginMarqueeSelection(e.clientX, e.clientY, false)
     setSelection([])
-    setMarqueeRect({ x1: e.clientX, y1: e.clientY, x2: e.clientX, y2: e.clientY })
     return
   }
 
@@ -1770,12 +1869,16 @@ function onPointerMove(e: PointerEvent) {
   }
 
   if (isMarqueeSelecting) {
-    setMarqueeRect({
-      x1: marqueeStartX,
-      y1: marqueeStartY,
-      x2: e.clientX,
-      y2: e.clientY,
-    })
+    if (marqueeLasso) {
+      appendLassoPoint(e.clientX, e.clientY)
+    } else {
+      setMarqueeRect({
+        x1: marqueeStartX,
+        y1: marqueeStartY,
+        x2: e.clientX,
+        y2: e.clientY,
+      })
+    }
     return
   }
 
@@ -2190,6 +2293,7 @@ const handleDrawingKeyDown = createKeyDownHandler(
   {
     cycleColor,
     showToolTip,
+    showSelectionTip: showSelectionModeTip,
     showStampTip,
     cycleStampKind,
     resetStampCounter,
@@ -2205,6 +2309,9 @@ const handleDrawingKeyDown = createKeyDownHandler(
     nudgeSelected,
     selectAll: () => {
       selectAllAnnotations('keyboard')
+    },
+    cycleSelectionMode: () => {
+      cycleSelectionModeAndTip('keyboard')
     },
     undo,
     redo,
@@ -2444,6 +2551,7 @@ function syncOverlayStateToToolbar() {
     canRedo: canRedo.value,
     canClear: canClear.value,
     zoomActive: zoomActive.value,
+    selectionMode: selectionMode.value,
   })
 }
 
@@ -2458,6 +2566,9 @@ function logToolbarAction(action: ToolbarAction) {
   switch (action.type) {
     case 'selectTool':
       logActionEvent('tool selected', { reason, tool: action.tool })
+      break
+    case 'selectAll':
+      logActionEvent('selection all requested', { reason })
       break
     case 'selectColor':
       logActionEvent('color selected', { reason, color: action.color })
@@ -2532,9 +2643,13 @@ async function handleToolbarAction(action: ToolbarAction) {
         case 'cycleCrosshairCursor':
           await cycleCrosshairCursorStyle('toolbar')
           break
+        case 'cycleSelectionMode':
+          cycleSelectionModeAndTip('toolbar')
+          break
         case 'select':
           currentTool.value = effect.tool
-          if (effect.tip === 'stamp') showStampTip()
+          if (effect.tool === 'select') showSelectionModeTip()
+          else if (effect.tip === 'stamp') showStampTip()
           else if (effect.tip === 'pen') showPenTip()
           else if (effect.tip === 'eraser') showEraserTip()
           else if (effect.tip === 'crosshair') showCrosshairTip()
@@ -2616,6 +2731,7 @@ watch(
     canClear,
     sessionActive,
     zoomActive,
+    selectionMode,
   ],
   () => syncOverlayStateToToolbar(),
 )
@@ -2746,6 +2862,7 @@ onMounted(async () => {
     applyLaserModeFromConfig(cfg.general)
     applyPenCursorStyleFromConfig(cfg.general)
     applyCrosshairCursorStyleFromConfig(cfg.general)
+    applySelectionModeFromConfig(cfg.general)
     applyCursorScaleFromConfig(cfg.general)
     applyColorOrderFromConfig(cfg.general)
     applyAutoRevertToPenFromConfig(cfg.general)
@@ -2774,6 +2891,7 @@ onMounted(async () => {
       applyLaserModeFromConfig(event.payload.general)
       applyPenCursorStyleFromConfig(event.payload.general)
       applyCrosshairCursorStyleFromConfig(event.payload.general)
+      applySelectionModeFromConfig(event.payload.general)
       applyCursorScaleFromConfig(event.payload.general)
       applyColorOrderFromConfig(event.payload.general)
       applyAutoRevertToPenFromConfig(event.payload.general)
@@ -2923,7 +3041,6 @@ onMounted(async () => {
           staleViewportKey = viewportLayoutKey()
         }
         abortActivePointerInteraction()
-        resetSelectAllPress()
         flushPersistLineWidths()
         whiteboardMode.value = false
         void syncWhiteboardMode(false)
@@ -3048,8 +3165,6 @@ onMounted(async () => {
 
   unlisteners.push(
     await listen(TOOLBAR_POINTER_UP_EVENT, () => {
-      // A toolbar click between two V presses is not a double-press.
-      resetSelectAllPress()
       if (isDrawing.value || isDragging || isMarqueeSelecting || capturedPointerId !== null) {
         finishActivePointerInteraction()
       }
@@ -3065,6 +3180,8 @@ onMounted(async () => {
 
 onUnmounted(() => {
   resetRmbEraseGesture()
+  cancelLassoHitPreview()
+  flushPersistSelectionMode()
   stopPenRawUpdates()
   window.removeEventListener('pointermove', onGlobalPointerMove)
   window.removeEventListener('pointerup', onGlobalPointerUp)
@@ -3118,21 +3235,16 @@ function copyFromToolbar() {
   }
 }
 
-/** Toggle select-all (double-press V / double-click the Select tool). */
+/** Select every annotation (Ctrl/⌘+A). */
 function selectAllAnnotations(reason: 'keyboard' | 'toolbar'): number {
   // A live stroke, marquee, drag, or reshape owns the selection until pointer-up.
   if (isDrawing.value || isMarqueeSelecting || isDragging) return 0
-  // Double-press toggles: a second double-press clears the all-selected state.
+  // A selection only makes sense with the Select tool; Ctrl+A with something selected
+  // switches to it so the frames can be dragged, rotated, or deleted straight away.
   const selectionBefore = [...selectedActions.value]
-  const result = toggleSelectAll()
+  const count = selectAll()
+  if (count > 0 && currentTool.value !== 'select') currentTool.value = 'select'
   pushSelectionUndo(selectionBefore)
-  if (result.cleared) {
-    clearSelectionHover()
-    logActionEvent('selection cleared', { reason, shortcut: 'v v' })
-    showTip(t('overlay.selectionCleared'))
-    return 0
-  }
-  const count = result.count
   if (count === 0) {
     logActionEvent('selection all', { reason, count: 0 })
     showTip(t('overlay.nothingToSelect'))
@@ -3141,6 +3253,59 @@ function selectAllAnnotations(reason: 'keyboard' | 'toolbar'): number {
   logActionEvent('selection all', { reason, count })
   showTip(t('overlay.selectedAll', { count: String(count) }))
   return count
+}
+
+/** Label for the active Select shape, reused by the entry tip and the V toggle tip. */
+function selectionModeLabel(): string {
+  return t(selectionMode.value === 'lasso' ? 'overlay.selectionModeLasso' : 'overlay.selectionModeRect')
+}
+
+function showSelectionModeTip() {
+  showTip(selectionModeLabel())
+}
+
+/** Re-press V / re-click Select: switch rectangle box-select ↔ free-form lasso. */
+function cycleSelectionModeAndTip(reason: 'keyboard' | 'toolbar'): void {
+  // A live gesture keeps the shape it started with.
+  if (isDrawing.value || isMarqueeSelecting || isDragging) return
+  const mode = cycleSelectionMode()
+  logActionEvent('selection mode cycled', { reason, mode })
+  showTip(selectionModeLabel())
+  schedulePersistSelectionMode(mode)
+}
+
+async function persistSelectionMode(mode: SelectionMode, generation: number) {
+  try {
+    const cfg = await invoke<AppConfig>('get_config')
+    // A newer V press superseded this save while we were reading the config.
+    if (generation !== selectionModeSaveGeneration) return
+    if (!cfg.general) return
+    cfg.general.selectionMode = mode
+    await invoke('save_general', { general: cfg.general })
+  } catch (error) {
+    console.error('Failed to save selection mode:', error)
+    logActionEvent('selection mode save failed', { mode, error: String(error) }, 'error')
+  } finally {
+    if (generation === selectionModeSaveGeneration) selectionModePendingSave = false
+  }
+}
+
+/** Debounce rapid V presses so only the final rectangle/lasso choice hits the config. */
+function schedulePersistSelectionMode(mode: SelectionMode) {
+  selectionModePendingSave = true
+  const generation = ++selectionModeSaveGeneration
+  if (selectionModeSaveTimer !== null) clearTimeout(selectionModeSaveTimer)
+  selectionModeSaveTimer = setTimeout(() => {
+    selectionModeSaveTimer = null
+    void persistSelectionMode(mode, generation)
+  }, 250)
+}
+
+function flushPersistSelectionMode() {
+  if (selectionModeSaveTimer === null) return
+  clearTimeout(selectionModeSaveTimer)
+  selectionModeSaveTimer = null
+  void persistSelectionMode(selectionMode.value, selectionModeSaveGeneration)
 }
 
 /**

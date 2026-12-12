@@ -1230,6 +1230,60 @@ describe('useDrawing', () => {
       expect(drawing.findActionsInRect({ x1: 200, y1: 200, x2: 250, y2: 250 })).toEqual([])
     })
 
+    it('setMarqueeRect previews hits while dragging and clears them on release', () => {
+      addRect(10, 10, 50, 50)
+      addRect(100, 100, 150, 150)
+      const a = drawing.findActionAt({ x: 10, y: 10 })!.action
+
+      drawing.setMarqueeRect({ x1: 0, y1: 0, x2: 60, y2: 60 })
+      expect(drawing.marqueeHits.value).toEqual([a])
+
+      // A click-sized rectangle must not flash frames for whatever is under it.
+      drawing.setMarqueeRect({ x1: 10, y1: 10, x2: 12, y2: 12 })
+      expect(drawing.marqueeHits.value).toEqual([])
+
+      drawing.setMarqueeRect(null)
+      expect(drawing.marqueeHits.value).toEqual([])
+    })
+
+    it('findActionsInLasso selects only inside or crossed actions', () => {
+      addRect(10, 10, 50, 50)
+      addRect(100, 100, 150, 150)
+      const a = drawing.findActionAt({ x: 10, y: 10 })!.action
+      const b = drawing.findActionAt({ x: 100, y: 100 })!.action
+
+      const aroundFirst = [
+        { x: 0, y: 0 },
+        { x: 60, y: 0 },
+        { x: 60, y: 60 },
+        { x: 0, y: 60 },
+      ]
+      expect(drawing.findActionsInLasso(aroundFirst)).toEqual([a])
+      expect(drawing.findActionsInLasso(aroundFirst).includes(b)).toBe(false)
+
+      // A concave lasso that leaves the second rectangle outside still selects the first.
+      const concave = [
+        { x: 0, y: 0 },
+        { x: 200, y: 0 },
+        { x: 200, y: 20 },
+        { x: 60, y: 20 },
+        { x: 60, y: 60 },
+        { x: 0, y: 60 },
+      ]
+      expect(drawing.findActionsInLasso(concave)).toEqual([a])
+    })
+
+    it('toggles the selection mode and resets it when select is re-entered', () => {
+      expect(drawing.selectionMode.value).toBe('rect')
+      expect(drawing.cycleSelectionMode()).toBe('lasso')
+      expect(drawing.selectionMode.value).toBe('lasso')
+      expect(drawing.cycleSelectionMode()).toBe('rect')
+
+      drawing.setSelectionMode('lasso')
+      drawing.setSelectionMode('rect')
+      expect(drawing.selectionMode.value).toBe('rect')
+    })
+
     it('toggleInSelection and setSelection manage the selection set', () => {
       addRect(10, 10, 40, 40)
       addRect(80, 80, 120, 120)

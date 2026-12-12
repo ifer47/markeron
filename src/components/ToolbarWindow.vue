@@ -26,13 +26,14 @@ import {
 } from '../utils/toolbarWindow'
 import { isMacOS } from '../utils/platform'
 import { DEFAULT_LINE_WIDTH } from '../constants/tools'
-import { isCopyShortcut, isPasteShortcut } from '../composables/useOverlayKeyboard'
+import { isCopyShortcut, isPasteShortcut, isSelectAllShortcut } from '../composables/useOverlayKeyboard'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import type { AppConfig } from '../types/app'
 import { applyTheme, watchSystemTheme, type ThemePreference } from '../composables/useAppTheme'
 import { resolveColorPalette, normalizeColorOrder, isDefaultColorOrder } from '../utils/colorOrder'
 
 const currentTool = ref<Tool>('pen')
+const selectionMode = ref<'rect' | 'lasso'>('rect')
 const currentColor = ref('#FFCC02')
 const lineWidth = ref(DEFAULT_LINE_WIDTH)
 const textOutline = ref<TextOutlineStyle>(createDefaultTextOutline())
@@ -63,6 +64,7 @@ function resolveThemePref(general?: AppConfig['general']): ThemePreference {
 
 function applyOverlayState(state: OverlayStateSync) {
   currentTool.value = state.currentTool
+  selectionMode.value = state.selectionMode ?? 'rect'
   currentColor.value = state.currentColor
   lineWidth.value = state.lineWidth
   textOutline.value = normalizeTextOutline(state.textOutline)
@@ -173,6 +175,12 @@ function onToolbarKeyDown(e: KeyboardEvent) {
   if (isPasteShortcut(e)) {
     e.preventDefault()
     emitToolbarAction({ type: 'paste' })
+    return
+  }
+
+  if (isSelectAllShortcut(e)) {
+    e.preventDefault()
+    emitToolbarAction({ type: 'selectAll' })
     return
   }
 
@@ -289,6 +297,7 @@ onUnmounted(() => {
       standalone-window
       :pinned="toolbarPinned"
       :current-tool="currentTool"
+      :selection-mode="selectionMode"
       :current-color="currentColor"
       :line-width="lineWidth"
       :text-outline="textOutline"
@@ -306,7 +315,6 @@ onUnmounted(() => {
       :pointer-x="pointerX"
       :pointer-y="pointerY"
       @select-tool="emitToolbarAction({ type: 'selectTool', tool: $event })"
-      @select-all="emitToolbarAction({ type: 'selectAll' })"
       @select-color="emitToolbarAction({ type: 'selectColor', color: $event })"
       @reorder-colors="onReorderColors"
       @update-line-width="emitToolbarAction({ type: 'updateLineWidth', width: $event })"

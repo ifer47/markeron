@@ -30,7 +30,7 @@ export default {
   },
   toolDesc: {
     select:
-      'Marquee or click to select; drag to move; drag endpoints/corners to reshape, or the top handle to rotate (Shift: aspect / angle snap; Alt: scale from center); double-press V to select all, double-press again to clear; Delete removes selection',
+      'Click or rectangle-marquee to select; press V again for free-form lasso selection; drag to move; drag endpoints/corners to reshape, or the top handle to rotate (Shift: aspect / angle snap; Alt: scale from center); Ctrl/⌘+A selects all; Delete removes selection',
     pen: 'Freehand strokes; press 1 again to switch pen icon / dot cursor; D cycles solid / dashed / dotted',
     highlighter: 'Semi-transparent highlight',
     laser: 'Temporary ink that fades away; press 8 again to switch crosshair / dot cursor',
@@ -103,6 +103,8 @@ export default {
     pastedSelection: 'Pasted {count} object(s)',
     selectedAll: 'Selected all {count} object(s)',
     selectionCleared: 'Selection cleared',
+    selectionModeRect: 'Rectangle selection',
+    selectionModeLasso: 'Free selection (lasso)',
     nothingToSelect: 'Nothing to select',
     whiteboardMode: 'Whiteboard mode enabled',
     whiteboardExit: 'Exited whiteboard mode',
@@ -275,6 +277,8 @@ export default {
   },
   toolbar: {
     shortcutTooltip: '{label} ({shortcut})',
+    selectRect: 'Rectangle',
+    selectLasso: 'Lasso',
     undo: 'Undo',
     redo: 'Redo',
     clear: 'Clear all',
@@ -327,6 +331,7 @@ export default {
     settingsPanel: 'Toolbar',
     copy: 'Copy',
     paste: 'Paste',
+    selectAll: 'Select all',
     undo: 'Undo',
     redo: 'Redo',
     strokeWidth: 'Stroke width',
@@ -360,7 +365,7 @@ export default {
     editText: 'Edit text',
     confirmText: 'Confirm text',
     dragHint: 'Drag to move objects',
-    selectHint: 'V marquee or click',
+    selectHint: 'V: rectangle / lasso',
     editTextHint: 'Double-click text',
     confirmTextHint: 'Ctrl+Enter or double right-click',
     tips: {
@@ -414,7 +419,8 @@ export default {
         'Hold the pen or highlighter still for ~0.5s to straighten; only near-straight strokes snap — gentle arcs flatten, while waves, loops and elbows keep their hand-drawn shape; drag the midpoint to bend.',
       dragElement: 'Off / hover / hold modifier is set in General; disabled with the eraser.',
       selectBatch:
-        'Shift adds to the selection; drag corners to scale, the top handle to rotate — also for a multi-selection; drag anywhere inside the group box to move it; Shift snaps ratio or angle, Alt scales from center.',
+        'Press V again to switch between rectangle box-select and free-form lasso (the last choice is remembered). Shift adds to the selection; drag corners to scale, the top handle to rotate — also for a multi-selection; drag anywhere inside the group box to move it; Shift snaps ratio or angle, Alt scales from center.',
+      selectAll: 'Selects every annotation on the current canvas.',
       editText: 'In T mode, double-click empty space to add text.',
       confirmText: 'Double right-click works too.',
     },

@@ -6,6 +6,7 @@ import {
   computeTextBbox,
   computeStampBbox,
   bboxesIntersect,
+  actionIntersectsPolygon,
   cloneActionWithOffset,
   getShapeRotation,
   offsetAttachedErasers,
@@ -68,7 +69,7 @@ import {
 import { collapseStrokeToLine, STROKE_LINE_LOCK_HOLD_MS, strokeLineLockStillDistSq } from '../utils/strokeLineLock'
 import { buildEraserFootprint, type EraserFootprint } from '../utils/eraserFootprint'
 
-export type { Tool, Point, DrawAction } from './drawingTypes'
+export type { Tool, Point, DrawAction, SelectionMode } from './drawingTypes'
 export type { InputPointLike } from './drawingTypes'
 
 /** CSS px a pasted copy is offset by, per consecutive paste. */
@@ -99,7 +100,7 @@ function normalizeSelectionRect(r: SelectionRect): SelectionRect {
   }
 }
 
-import type { Tool, Point, DrawAction, InputPointLike, TextOutlineStyle } from './drawingTypes'
+import type { Tool, Point, DrawAction, InputPointLike, TextOutlineStyle, SelectionMode } from './drawingTypes'
 import {
   createDefaultLineWidths,
   eraserGlyphSize,
@@ -130,6 +131,22 @@ const HIT_GRID_SIZE = 192
 const HIT_GRID_MAX_CELLS = 64
 /** Max distance between two object-eraser footprint samples along the pointer path (CSS px). */
 const OBJECT_ERASER_MAX_STEP_PX = 4
+
+/** Free-form preview glow: extra room around the action bounds for the blurred halo. */
+const LASSO_GLOW_PAD = 18
+/** Cap a single glow bitmap so a full-screen stroke cannot allocate an enormous canvas. */
+const LASSO_GLOW_MAX_DIM = 4096
+const LASSO_GLOW_MAX_PIXELS = 8_000_000
+/** Total bitmap budget for the current lasso; beyond this, hits fall back to a soft frame. */
+const LASSO_GLOW_CACHE_PIXELS = 16_000_000
+
+interface LassoGlow {
+  canvas: HTMLCanvasElement
+  x: number
+  y: number
+  w: number
+  h: number
+}
 
 // Adaptive point sampling in device-pixel space so density stays consistent across
 // DPR and large CSS viewports (see computeMinDistSq).
@@ -962,6 +979,17 @@ export function useDrawing(
   /** Member of a multi-selection under the pointer — gets a light one-off frame. */
   let hoveredSelectionAction: DrawAction | null = null
   const marqueeRect = shallowRef<SelectionRect | null>(null)
+  /** Actions the live rectangle marquee would select; previewed during the drag. */
+  const marqueeHits = shallowRef<DrawAction[]>([])
+  /** Select tool shape: rectangular marquee (default) or free-form lasso. */
+  const selectionMode = ref<SelectionMode>('rect')
+  /** Live lasso outline (CSS px); null outside a lasso gesture. */
+  const lassoPath = shallowRef<Point[] | null>(null)
+  /** Actions the live lasso would select; shown with a solid frame until release. */
+  const lassoHits = shallowRef<DrawAction[]>([])
+  /** Ink-hugging blue glow bitmaps for the current lasso, built once per hit action. */
+  const lassoGlowCache = new Map<DrawAction, LassoGlow>()
+  let lassoGlowPixels = 0
 
   let cacheCanvas: HTMLCanvasElement | null = null
   let cacheCtx: CanvasRenderingContext2D | null = null
@@ -1444,7 +1472,10 @@ export function useDrawing(
   function drawSelectionOverlay(ctx: CanvasRenderingContext2D) {
     const selected = selectedActions.value
     const marquee = marqueeRect.value
-    if (selected.length === 0 && !marquee) return
+    const rectHits = marqueeHits.value
+    const lasso = lassoPath.value
+    const liveHits = lassoHits.value
+    if (selected.length === 0 && !marquee && !lasso && liveHits.length === 0) return
 
     const dx = draggingSet.size > 0 && !reshapingAction ? dragOffsetX : 0
     const dy = draggingSet.size > 0 && !reshapingAction ? dragOffsetY : 0
@@ -1512,9 +1543,65 @@ export function useDrawing(
       const h = r.y2 - r.y1
       ctx.setLineDash([4, 3])
       ctx.fillStyle = 'rgba(0, 122, 255, 0.12)'
-      ctx.strokeStyle = 'rgba(0, 122, 255, 0.85)'
       ctx.fillRect(r.x1, r.y1, w, h)
+
+      // Rectangle marquee preview: the same light frame the pointer reveals on a selected
+      // member after release, so strokes highlight as the box passes over them.
+      // Selected members in an additive gesture already have a frame.
+      if (rectHits.length > 0) {
+        const previewHits = rectHits.filter((action) => !selected.includes(action))
+        if (previewHits.length > 0) {
+          ctx.save()
+          ctx.setLineDash([4, 3])
+          ctx.lineWidth = 1
+          ctx.strokeStyle = 'rgba(0, 122, 255, 0.55)'
+          for (const action of previewHits) strokeActionSelectionFrame(ctx, action, 0, 0)
+          ctx.restore()
+        }
+      }
+
+      ctx.setLineDash([4, 3])
+      ctx.strokeStyle = 'rgba(0, 122, 255, 0.85)'
       ctx.strokeRect(r.x1, r.y1, w, h)
+    }
+
+    if (liveHits.length > 0) {
+      // Ink-hugging preview: a blue halo around each hit action's visible ink. Falls back
+      // to a soft solid frame for very large strokes when the bitmap budget is exhausted.
+      const previewHits = liveHits.filter((action) => !selected.includes(action))
+      if (previewHits.length > 0) {
+        ctx.save()
+        const fallback: DrawAction[] = []
+        for (const action of previewHits) {
+          const glow = getLassoHitGlow(action)
+          if (glow) ctx.drawImage(glow.canvas, glow.x, glow.y, glow.w, glow.h)
+          else fallback.push(action)
+        }
+        if (fallback.length > 0) {
+          ctx.setLineDash([])
+          ctx.lineWidth = 4
+          ctx.strokeStyle = 'rgba(0, 122, 255, 0.14)'
+          for (const action of fallback) strokeActionSelectionFrame(ctx, action, 0, 0)
+          ctx.lineWidth = 1
+          ctx.strokeStyle = 'rgba(0, 122, 255, 0.5)'
+          for (const action of fallback) strokeActionSelectionFrame(ctx, action, 0, 0)
+        }
+        ctx.restore()
+      }
+    }
+
+    if (lasso && lasso.length > 1) {
+      // Open, dotted trail like a pen loop: never close or fill the area while dragging,
+      // so the gesture ends cleanly at the pointer instead of snapping a chord back home.
+      ctx.beginPath()
+      ctx.moveTo(lasso[0].x, lasso[0].y)
+      for (let i = 1; i < lasso.length; i++) ctx.lineTo(lasso[i].x, lasso[i].y)
+      ctx.setLineDash([0.01, 9])
+      ctx.lineCap = 'round'
+      ctx.lineJoin = 'round'
+      ctx.lineWidth = 3.5
+      ctx.strokeStyle = 'rgba(0, 122, 255, 0.9)'
+      ctx.stroke()
     }
 
     ctx.restore()
@@ -1539,9 +1626,13 @@ export function useDrawing(
 
   function clearSelection() {
     hoveredSelectionAction = null
-    if (selectedActions.value.length === 0 && marqueeRect.value == null) return
+    if (selectedActions.value.length === 0 && marqueeRect.value == null && lassoPath.value == null) return
     selectedActions.value = []
     marqueeRect.value = null
+    marqueeHits.value = []
+    lassoPath.value = null
+    lassoHits.value = []
+    clearLassoGlowCache()
     previewDirty = true
     scheduleRender()
   }
@@ -1584,12 +1675,16 @@ export function useDrawing(
   }
 
   /**
-   * Select every annotation on the canvas (double-press V / double-click Select).
+   * Select every annotation on the canvas (Ctrl/⌘+A).
    * Returns how many actions are selected — 0 means there is nothing to select.
    */
   function selectAll(): number {
     if (isDrawing.value) return 0
     marqueeRect.value = null
+    marqueeHits.value = []
+    lassoPath.value = null
+    lassoHits.value = []
+    clearLassoGlowCache()
     // History already holds unique action refs; Set only guards against accidental duplicates.
     const all = [...new Set(history)]
     selectedActions.value = all
@@ -1608,7 +1703,7 @@ export function useDrawing(
 
   /**
    * Toggle select-all: select every annotation, or clear the selection when
-   * everything is already selected (double-press V / double-click Select).
+   * everything is already selected (kept for programmatic/test callers).
    */
   function toggleSelectAll(): { count: number; cleared: boolean } {
     if (isDrawing.value) return { count: selectedActions.value.length, cleared: false }
@@ -1652,8 +1747,136 @@ export function useDrawing(
 
   function setMarqueeRect(rect: SelectionRect | null) {
     marqueeRect.value = rect
+    if (rect) {
+      const r = normalizeSelectionRect(rect)
+      // Match the overlay's 5px click-vs-drag threshold so a plain click never flashes
+      // preview frames for whatever happens to sit under the press point.
+      const dragged = Math.hypot(r.x2 - r.x1, r.y2 - r.y1) > 5
+      marqueeHits.value = dragged ? findActionsInRect(r) : []
+    } else {
+      marqueeHits.value = []
+    }
     previewDirty = true
     scheduleRender()
+  }
+
+  function setLassoPath(points: Point[] | null) {
+    if (!points) clearLassoGlowCache()
+    lassoPath.value = points ? points.map((p) => ({ x: p.x, y: p.y })) : null
+    previewDirty = true
+    scheduleRender()
+  }
+
+  /** Preview which actions the in-progress lasso would select. */
+  function setLassoHits(actions: DrawAction[]) {
+    if (lassoHits.value.length === 0 && actions.length === 0) return
+    lassoHits.value = actions
+    previewDirty = true
+    scheduleRender()
+  }
+
+  function clearLassoGlowCache() {
+    if (lassoGlowCache.size === 0) return
+    lassoGlowCache.clear()
+    lassoGlowPixels = 0
+  }
+
+  /**
+   * Solid mask of the action's visible ink, erased parts included, painted white at
+   * full opacity. Text, stamps and translucent highlighter all reduce to their
+   * silhouette, so the halo hugs the real shape instead of a bounding box.
+   */
+  function lassoGlowMask(action: DrawAction, bbox: NonNullable<DrawAction['bbox']>): DrawAction {
+    const filled = (action.fill ?? 0) > 0
+    return {
+      ...action,
+      color: '#FFFFFF',
+      opacity: 1,
+      // A translucent fill must still make an opaque silhouette for the mask.
+      ...(filled ? { fill: 1 } : {}),
+      bbox,
+    }
+  }
+
+  /** Build (or reuse) the blue halo bitmap for one lasso hit. */
+  function getLassoHitGlow(action: DrawAction): LassoGlow | null {
+    const cached = lassoGlowCache.get(action)
+    if (cached) return cached
+
+    const bbox = resolveActionBbox(action)
+    if (!bbox) return null
+    const w = bbox.x2 - bbox.x1
+    const h = bbox.y2 - bbox.y1
+    if (!(w > 0) || !(h > 0)) return null
+
+    const cssW = w + LASSO_GLOW_PAD * 2
+    const cssH = h + LASSO_GLOW_PAD * 2
+    const dpr = getEffectiveDpr()
+    const scale = Math.min(
+      dpr,
+      LASSO_GLOW_MAX_DIM / cssW,
+      LASSO_GLOW_MAX_DIM / cssH,
+      Math.sqrt(LASSO_GLOW_MAX_PIXELS / (cssW * cssH)),
+    )
+    // Very large actions would produce a blurry, clipped halo; the soft-frame fallback
+    // is cleaner than allocating a tiny bitmap stretched over a huge box.
+    if (!Number.isFinite(scale) || scale < 0.15) return null
+    const pw = Math.max(1, Math.ceil(cssW * scale))
+    const ph = Math.max(1, Math.ceil(cssH * scale))
+    if (lassoGlowPixels + pw * ph > LASSO_GLOW_CACHE_PIXELS) return null
+
+    const mask = document.createElement('canvas')
+    mask.width = pw
+    mask.height = ph
+    const maskCtx = mask.getContext('2d')
+    if (!maskCtx) return null
+    maskCtx.setTransform(scale, 0, 0, scale, 0, 0)
+    maskCtx.translate(-(bbox.x1 - LASSO_GLOW_PAD), -(bbox.y1 - LASSO_GLOW_PAD))
+    drawActionOn(maskCtx, lassoGlowMask(action, bbox))
+
+    const glow = document.createElement('canvas')
+    glow.width = pw
+    glow.height = ph
+    const glowCtx = glow.getContext('2d')
+    if (!glowCtx) return null
+    glowCtx.save()
+    // Crisp inner line + wider soft bloom, then cut the ink core back out so the
+    // original stroke keeps its own color and only the surrounding halo is added.
+    glowCtx.shadowColor = 'rgba(0, 122, 255, 1)'
+    glowCtx.shadowBlur = Math.max(1, 4.5 * scale)
+    glowCtx.drawImage(mask, 0, 0)
+    glowCtx.shadowColor = 'rgba(0, 122, 255, 0.72)'
+    glowCtx.shadowBlur = Math.max(2, 14 * scale)
+    glowCtx.drawImage(mask, 0, 0)
+    glowCtx.shadowColor = 'transparent'
+    glowCtx.shadowBlur = 0
+    glowCtx.globalCompositeOperation = 'destination-out'
+    glowCtx.drawImage(mask, 0, 0)
+    glowCtx.restore()
+
+    const entry: LassoGlow = {
+      canvas: glow,
+      x: bbox.x1 - LASSO_GLOW_PAD,
+      y: bbox.y1 - LASSO_GLOW_PAD,
+      w: cssW,
+      h: cssH,
+    }
+    lassoGlowCache.set(action, entry)
+    lassoGlowPixels += pw * ph
+    return entry
+  }
+
+  /** Current select shape; mirrored to the toolbar so the button can show the lasso icon. */
+  function setSelectionMode(mode: SelectionMode) {
+    if (selectionMode.value === mode) return
+    selectionMode.value = mode
+  }
+
+  /** Toggle rect ↔ lasso and return the new mode (V / toolbar re-click). */
+  function cycleSelectionMode(): SelectionMode {
+    const next: SelectionMode = selectionMode.value === 'rect' ? 'lasso' : 'rect'
+    selectionMode.value = next
+    return next
   }
 
   function findActionsInRect(rect: SelectionRect): DrawAction[] {
@@ -1663,6 +1886,21 @@ export function useDrawing(
       const bbox = resolveActionBbox(action)
       if (!bbox) continue
       if (bboxesIntersect(bbox, r)) hits.push(action)
+    }
+    return hits
+  }
+
+  /**
+   * Actions touched by a free-form lasso outline. A point is enough: the lasso may
+   * enclose a stroke, cross it, or trace only part of the canvas.
+   */
+  function findActionsInLasso(points: readonly Point[]): DrawAction[] {
+    if (points.length < 3) return []
+    const hits: DrawAction[] = []
+    for (const action of history) {
+      const bbox = resolveActionBbox(action)
+      if (!bbox) continue
+      if (actionIntersectsPolygon(action, points, bbox)) hits.push(action)
     }
     return hits
   }
@@ -1691,6 +1929,10 @@ export function useDrawing(
     if (removed.length === 0) {
       selectedActions.value = []
       marqueeRect.value = null
+      marqueeHits.value = []
+      lassoPath.value = null
+      lassoHits.value = []
+      clearLassoGlowCache()
       previewDirty = true
       flushRender()
       return
@@ -1705,6 +1947,10 @@ export function useDrawing(
     historyIndexDirty = true
     selectedActions.value = []
     marqueeRect.value = null
+    marqueeHits.value = []
+    lassoPath.value = null
+    lassoHits.value = []
+    clearLassoGlowCache()
     undoStack.push({ type: 'removeBatch', removed: [...removed] })
     redoStack.length = 0
     invalidateCache()
@@ -3455,6 +3701,10 @@ export function useDrawing(
       hitGridDirty = false
       selectedActions.value = []
       marqueeRect.value = null
+      marqueeHits.value = []
+      lassoPath.value = null
+      lassoHits.value = []
+      clearLassoGlowCache()
     }
 
     selectEntryActions(entry, 'redo')
@@ -3492,6 +3742,10 @@ export function useDrawing(
     hoveredSelectionAction = null
     selectedActions.value = []
     marqueeRect.value = null
+    marqueeHits.value = []
+    lassoPath.value = null
+    lassoHits.value = []
+    clearLassoGlowCache()
 
     undoStack.push(entry)
 
@@ -3656,6 +3910,10 @@ export function useDrawing(
     selectedActions.value = []
     hoveredSelectionAction = null
     marqueeRect.value = null
+    marqueeHits.value = []
+    lassoPath.value = null
+    lassoHits.value = []
+    clearLassoGlowCache()
     draggingActions = []
     draggingSet = new Set()
     clearGroupReshapeState()
@@ -3761,6 +4019,7 @@ export function useDrawing(
 
   function destroy() {
     resetLineLockState()
+    clearLassoGlowCache()
     if (rafId !== null) {
       cancelAnimationFrame(rafId)
       rafId = null
@@ -3851,6 +4110,12 @@ export function useDrawing(
     hasCopiedActions,
     selectedActions,
     marqueeRect,
+    marqueeHits,
+    lassoPath,
+    lassoHits,
+    selectionMode,
+    setSelectionMode,
+    cycleSelectionMode,
     clearSelection,
     setSelection,
     setSelectionHover,
@@ -3862,6 +4127,9 @@ export function useDrawing(
     isActionSelected,
     findSelectedActionAt,
     setMarqueeRect,
+    setLassoPath,
+    setLassoHits,
+    findActionsInLasso,
     addTextAction,
     addStampAction,
     undo,

@@ -34,6 +34,8 @@ export interface AppConfig {
     laserMode?: LaserMode
     penCursorStyle?: PenCursorStyle
     crosshairCursorStyle?: CrosshairCursorStyle
+    /** Select tool shape remembered across sessions: rectangle marquee or free-form lasso. */
+    selectionMode?: SelectionMode
     /** Custom drawing cursor size in percent (100 / 125 / 150 / 200). Default 100. */
     cursorScale?: number
     /** After one arrow/rect/ellipse/line stroke, switch back to pen. Default off. */
@@ -75,6 +77,7 @@ export type EraserMode = 'stroke' | 'object'
 export type LaserMode = 'trail' | 'writing'
 export type PenCursorStyle = 'pen' | 'dot'
 export type CrosshairCursorStyle = 'crosshair' | 'dot'
+export type SelectionMode = 'rect' | 'lasso'
 
 export type ShortcutIssueKind = 'invalid' | 'duplicate' | 'unavailable'
 

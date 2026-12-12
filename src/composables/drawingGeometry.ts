@@ -264,6 +264,89 @@ export function bboxesIntersect(a: NonNullable<DrawAction['bbox']>, b: NonNullab
   return a.x1 <= b.x2 && a.x2 >= b.x1 && a.y1 <= b.y2 && a.y2 >= b.y1
 }
 
+/** Ray-cast point-in-polygon for an arbitrary (possibly concave) closed outline. */
+export function pointInPolygon(p: Point, polygon: readonly Point[]): boolean {
+  if (polygon.length < 3) return false
+  let inside = false
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const a = polygon[i]
+    const b = polygon[j]
+    if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) {
+      inside = !inside
+    }
+  }
+  return inside
+}
+
+/**
+ * True when the painted action overlaps a closed lasso polygon: its ink crosses the
+ * outline, any of its sample points lies inside, or its whole bounding box is covered.
+ *
+ * Bounds may be supplied for tools whose cached `bbox` is stale (text is recomputed by
+ * the drawing layer), and the edge scan samples the lasso at ~8 px so a fast drag whose
+ * pointer events are far apart still catches a stroke it visibly crosses.
+ */
+export function actionIntersectsPolygon(
+  action: DrawAction,
+  polygon: readonly Point[],
+  bounds?: DrawAction['bbox'],
+): boolean {
+  if (polygon.length < 3 || action.points.length === 0) return false
+
+  const bbox = bounds ?? action.bbox ?? computeBbox(action, Math.max(20, (action.lineWidth || 2) / 2 + 10))
+  if (!bbox) return false
+
+  let minX = polygon[0].x
+  let minY = polygon[0].y
+  let maxX = minX
+  let maxY = minY
+  for (let i = 1; i < polygon.length; i++) {
+    const p = polygon[i]
+    if (p.x < minX) minX = p.x
+    if (p.y < minY) minY = p.y
+    if (p.x > maxX) maxX = p.x
+    if (p.y > maxY) maxY = p.y
+  }
+  if (bbox.x2 < minX || bbox.x1 > maxX || bbox.y2 < minY || bbox.y1 > maxY) return false
+
+  // The action's own samples inside the lasso (stroke endpoints, shape corners, text anchor).
+  for (const point of action.points) {
+    if (pointInPolygon(point, polygon)) return true
+  }
+
+  // A whole action covered by the outline, including empty space between sparse points.
+  // A 3×3 probe (corners, edge midpoints, center) keeps a concave lasso from claiming a
+  // box whose middle it only grazes.
+  const cx = (bbox.x1 + bbox.x2) / 2
+  const cy = (bbox.y1 + bbox.y2) / 2
+  if (
+    pointInPolygon({ x: bbox.x1, y: bbox.y1 }, polygon) &&
+    pointInPolygon({ x: cx, y: bbox.y1 }, polygon) &&
+    pointInPolygon({ x: bbox.x2, y: bbox.y1 }, polygon) &&
+    pointInPolygon({ x: bbox.x1, y: cy }, polygon) &&
+    pointInPolygon({ x: cx, y: cy }, polygon) &&
+    pointInPolygon({ x: bbox.x2, y: cy }, polygon) &&
+    pointInPolygon({ x: bbox.x1, y: bbox.y2 }, polygon) &&
+    pointInPolygon({ x: cx, y: bbox.y2 }, polygon) &&
+    pointInPolygon({ x: bbox.x2, y: bbox.y2 }, polygon)
+  ) {
+    return true
+  }
+
+  // Ink that crosses the lasso boundary without a sample point landing inside it.
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const a = polygon[j]
+    const b = polygon[i]
+    if (hitTestAction(action, a, 1, true)) return true
+    const steps = Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 8)
+    for (let k = 1; k < steps; k++) {
+      const t = k / steps
+      if (hitTestAction(action, { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }, 1, true)) return true
+    }
+  }
+  return false
+}
+
 export function cloneActionWithOffset(action: DrawAction, dx: number, dy: number): DrawAction {
   return {
     ...action,

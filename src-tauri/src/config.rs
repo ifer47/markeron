@@ -298,6 +298,15 @@ pub enum CrosshairCursorStyle {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum SelectionMode {
+    #[serde(rename = "rect")]
+    #[default]
+    Rect,
+    #[serde(rename = "lasso")]
+    Lasso,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum DefaultEntryMode {
     #[serde(rename = "screen")]
     #[default]
@@ -437,6 +446,10 @@ lenient_enum_deserializer!(de_crosshair_cursor_style, CrosshairCursorStyle, {
     "crosshair" => CrosshairCursorStyle::Crosshair,
     "dot" => CrosshairCursorStyle::Dot,
 });
+lenient_enum_deserializer!(de_selection_mode, SelectionMode, {
+    "rect" => SelectionMode::Rect,
+    "lasso" => SelectionMode::Lasso,
+});
 lenient_enum_deserializer!(de_theme_preference, ThemePreference, {
     "dark" => ThemePreference::Dark,
     "light" => ThemePreference::Light,
@@ -509,6 +522,13 @@ pub struct GeneralConfig {
         deserialize_with = "de_crosshair_cursor_style"
     )]
     pub crosshair_cursor_style: CrosshairCursorStyle,
+    /// Select tool shape remembered across sessions.
+    #[serde(
+        default,
+        rename = "selectionMode",
+        deserialize_with = "de_selection_mode"
+    )]
+    pub selection_mode: SelectionMode,
     /// Custom drawing cursor size in percent (100 / 125 / 150 / 200).
     #[serde(
         default = "default_cursor_scale",
@@ -561,6 +581,7 @@ impl Default for GeneralConfig {
             laser_mode: LaserMode::Trail,
             pen_cursor_style: PenCursorStyle::Pen,
             crosshair_cursor_style: CrosshairCursorStyle::Crosshair,
+            selection_mode: SelectionMode::Rect,
             cursor_scale: default_cursor_scale(),
             auto_revert_to_pen: default_auto_revert_to_pen(),
             reverse_arrow_direction: false,
@@ -630,6 +651,12 @@ impl GeneralConfig {
             CrosshairCursorStyle::Crosshair | CrosshairCursorStyle::Dot
         ) {
             self.crosshair_cursor_style = CrosshairCursorStyle::Crosshair;
+        }
+        if !matches!(
+            self.selection_mode,
+            SelectionMode::Rect | SelectionMode::Lasso
+        ) {
+            self.selection_mode = SelectionMode::Rect;
         }
         self.cursor_scale = normalize_cursor_scale(f64::from(self.cursor_scale));
         self.line_widths = self.line_widths.normalized();
@@ -1636,6 +1663,44 @@ mod tests {
             general.crosshair_cursor_style,
             CrosshairCursorStyle::Crosshair
         );
+    }
+
+    #[test]
+    fn config_deserializes_selection_mode() {
+        let json = r#"{
+            "shortcuts": {
+                "toggleDrawing": "Ctrl+Shift+D",
+                "clearDrawing": "Ctrl+Shift+C"
+            },
+            "general": {
+                "selectionMode": "lasso"
+            }
+        }"#;
+        let config: AppConfig = serde_json::from_str(json).unwrap();
+        assert_eq!(config.general.selection_mode, SelectionMode::Lasso);
+    }
+
+    #[test]
+    fn general_config_defaults_selection_mode_to_rect() {
+        let general = GeneralConfig::default();
+        assert_eq!(general.selection_mode, SelectionMode::Rect);
+        let json = serde_json::to_value(&general).unwrap();
+        assert_eq!(json["selectionMode"], "rect");
+    }
+
+    #[test]
+    fn unknown_selection_mode_falls_back_to_rect() {
+        let json = r#"{
+            "shortcuts": {
+                "toggleDrawing": "Ctrl+Shift+D",
+                "clearDrawing": "Ctrl+Shift+C"
+            },
+            "general": {
+                "selectionMode": "bogus"
+            }
+        }"#;
+        let config: AppConfig = serde_json::from_str(json).unwrap();
+        assert_eq!(config.general.selection_mode, SelectionMode::Rect);
     }
 
     #[test]

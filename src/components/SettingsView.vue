@@ -140,6 +140,7 @@ const helpSections = computed<HelpSectionData[]>(() => {
         { label: t('help.settingsPanel'), keys: 'Space', tip: t('help.tips.settingsPanel') },
         { label: t('help.copy'), keys: `${mod}+C`, tip: t('help.tips.copy') },
         { label: t('help.paste'), keys: `${mod}+V`, tip: t('help.tips.paste') },
+        { label: t('help.selectAll'), keys: `${mod}+A`, tip: t('help.tips.selectAll') },
         { label: t('help.undo'), keys: `${mod}+Z` },
         { label: t('help.redo'), keys: `${mod}+${shift}+Z` },
         { label: t('help.strokeWidth'), keys: `${mod}+${t('help.scrollWheel')}`, tip: t('help.tips.strokeWidth') },

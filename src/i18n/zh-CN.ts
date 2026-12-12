@@ -30,7 +30,7 @@ export default {
   },
   toolDesc: {
     select:
-      '框选或点选后可批量拖动；拖动角点缩放、顶部圆点旋转（Shift 等比/角度吸附，Alt 从中心缩放）；双击 V 全选，再次双击取消全选；Delete 删除选中',
+      '点选或框选后可批量拖动；再按 V 切换自由选择（套索）；拖动角点缩放、顶部圆点旋转（Shift 等比/角度吸附，Alt 从中心缩放）；Ctrl/⌘+A 全选；Delete 删除选中',
     pen: '自由绘画；再按 1 切换钢笔图标 / 圆点光标；D 循环实线 / 虚线 / 点线',
     highlighter: '半透明高亮',
     laser: '临时笔迹，逐渐淡出；再按 8 切换十字准星 / 圆点光标',
@@ -101,6 +101,8 @@ export default {
     pastedSelection: '已粘贴 {count} 个对象',
     selectedAll: '已全选 {count} 个对象',
     selectionCleared: '已取消全选',
+    selectionModeRect: '框选',
+    selectionModeLasso: '自由选择（套索）',
     nothingToSelect: '没有可选择的标注',
     whiteboardMode: '已进入白板模式',
     whiteboardExit: '已退出白板模式',
@@ -269,6 +271,8 @@ export default {
   },
   toolbar: {
     shortcutTooltip: '{label}（{shortcut}）',
+    selectRect: '框选',
+    selectLasso: '自由选择',
     undo: '撤销',
     redo: '重做',
     clear: '清空',
@@ -320,6 +324,7 @@ export default {
     settingsPanel: '工具栏',
     copy: '复制',
     paste: '粘贴',
+    selectAll: '全选',
     undo: '撤销',
     redo: '重做',
     strokeWidth: '线宽',
@@ -353,7 +358,7 @@ export default {
     editText: '编辑文字',
     confirmText: '确认文字',
     dragHint: '拖住图形移动',
-    selectHint: 'V 框选或点选',
+    selectHint: 'V 框选 / 自由选择',
     editTextHint: '双击文字',
     confirmTextHint: 'Ctrl+Enter 或双击右键',
     tips: {
@@ -403,7 +408,8 @@ export default {
         '画笔、荧光笔按住停顿约 0.5 秒变直线；只对接近直线的笔迹生效，轻微弧线会被拉直，波浪、闭环和折角保留手绘形状；选中后拖中点可弯曲。',
       dragElement: '关闭 / 悬停 / 按住修饰键在「常规」中设置；橡皮擦下禁用。',
       selectBatch:
-        'Shift 加选；拖角点缩放，拖顶部圆点旋转；多选时框内任意位置都可拖动整组，同样可整体缩放、旋转；Shift 等比或角度吸附，Alt 从中心缩放。',
+        '再按 V 在框选和自由选择（套索）之间切换（会记住上次的选择）；Shift 加选；拖角点缩放，拖顶部圆点旋转；多选时框内任意位置都可拖动整组，同样可整体缩放、旋转；Shift 等比或角度吸附，Alt 从中心缩放。',
+      selectAll: '选中当前画布上的所有标注。',
       editText: 'T 模式下双击空白处新建。',
       confirmText: '也可双击右键确认。',
     },

@@ -1,4 +1,4 @@
-import type { TextOutlineStyle, Tool } from './drawingTypes'
+import type { SelectionMode, TextOutlineStyle, Tool } from './drawingTypes'
 
 export const OVERLAY_STATE_EVENT = 'overlay-state-sync'
 export const TOOLBAR_ACTION_EVENT = 'toolbar-action'
@@ -35,6 +35,8 @@ export interface OverlayStateSync {
   canClear: boolean
   /** Static zoom is on (toolbar shows the zoom button as active). Optional for old payloads. */
   zoomActive?: boolean
+  /** Select tool shape so the toolbar can show a lasso icon. Optional for old payloads. */
+  selectionMode?: SelectionMode
 }
 
 export type ToolbarAction =

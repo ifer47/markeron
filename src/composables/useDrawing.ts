@@ -69,7 +69,7 @@ import {
 import { collapseStrokeToLine, STROKE_LINE_LOCK_HOLD_MS, strokeLineLockStillDistSq } from '../utils/strokeLineLock'
 import { buildEraserFootprint, type EraserFootprint } from '../utils/eraserFootprint'
 
-export type { Tool, Point, DrawAction, SelectionMode } from './drawingTypes'
+export type { Tool, Point, DrawAction, SelectionMode, ShapeFillMode } from './drawingTypes'
 export type { InputPointLike } from './drawingTypes'
 
 /** CSS px a pasted copy is offset by, per consecutive paste. */
@@ -77,6 +77,23 @@ const PASTE_CASCADE_OFFSET_PX = 12
 
 /** Consecutive nudges within this window merge into one undo entry. */
 const NUDGE_COALESCE_MS = 600
+
+/** Keyboard moves settle before a mosaic block re-reads the screen, so held arrows sample once. */
+const NUDGE_RESAMPLE_MS = 400
+
+/**
+ * Dragging a mosaic shape samples the screen so the preview shows the real tiles instead of
+ * a flat block. The preview is a hint, and the drop re-reads the final box exactly.
+ *
+ * The first moments of a drag matter most — that is when a stale or tiny sample would be
+ * stretched into something that reads as a flat fill — so reads run about twice as fast for
+ * the opening ramp and relax once the shape is covering enough of the screen to look right.
+ */
+const MOSAIC_PREVIEW_START_INTERVAL_MS = 45
+const MOSAIC_PREVIEW_SETTLE_INTERVAL_MS = 90
+const MOSAIC_PREVIEW_RAMP_MS = 400
+/** Below this size a preview read is not worth the window toggles it costs. */
+const MOSAIC_PREVIEW_MIN_SIZE_PX = 6
 
 export type SelectionRect = { x1: number; y1: number; x2: number; y2: number }
 
@@ -100,7 +117,15 @@ function normalizeSelectionRect(r: SelectionRect): SelectionRect {
   }
 }
 
-import type { Tool, Point, DrawAction, InputPointLike, TextOutlineStyle, SelectionMode } from './drawingTypes'
+import type {
+  Tool,
+  Point,
+  DrawAction,
+  InputPointLike,
+  TextOutlineStyle,
+  SelectionMode,
+  ShapeFillMode,
+} from './drawingTypes'
 import {
   createDefaultLineWidths,
   eraserGlyphSize,
@@ -123,9 +148,23 @@ import {
 } from '../constants/tools'
 import { COLOR_PALETTE } from '../constants/colors'
 import { stepPaletteColor } from '../utils/colorOrder'
+import { shapeSampleRect, type MosaicRect } from '../utils/mosaic'
 
-/** Fill state of a rect / ellipse, restored together by F / B undo. */
-type ShapeFillSnapshot = Pick<DrawAction, 'fill' | 'borderless'>
+/** Fill state of a rect / ellipse, restored together by F / B / M undo. */
+type ShapeFillSnapshot = Pick<DrawAction, 'fill' | 'borderless' | 'fillMode' | 'mosaic'>
+
+/** `preview` reads happen mid-gesture and must not hide the overlay; `commit` may. */
+export type MosaicSampleMode = 'preview' | 'commit'
+
+/** Optional services the drawing engine cannot own itself (it stays IPC-free). */
+export interface DrawingOptions {
+  /**
+   * Desktop pixels under a region of the overlay, in CSS px; drives the mosaic fill (M).
+   * Returns null when the read is refused (whiteboard, a screenshot in flight, protected
+   * content) and the shape keeps its flat color.
+   */
+  sampleDesktop?: (rect: MosaicRect, mode: MosaicSampleMode) => Promise<HTMLCanvasElement | null>
+}
 
 const HIT_GRID_SIZE = 192
 const HIT_GRID_MAX_CELLS = 64
@@ -168,6 +207,7 @@ function getMinDistSq(): number {
 export function useDrawing(
   historyCanvasRef: Ref<HTMLCanvasElement | null>,
   previewCanvasRef: Ref<HTMLCanvasElement | null>,
+  options: DrawingOptions = {},
 ) {
   const currentTool = ref<Tool>('pen')
   const currentColor = ref('#FF0000')
@@ -188,6 +228,8 @@ export function useDrawing(
   const shapeFill = ref(0)
   /** Session borderless for filled rect / ellipse (B). Always false while `shapeFill` is 0. */
   const shapeBorderless = ref(false)
+  /** Session fill rendering (M): flat color, or mosaic tiles of the desktop under the shape. */
+  const shapeFillMode = ref<ShapeFillMode>('color')
 
   /** Live ink buffer needs rebake (declared early for mid-gesture width sync). */
   let inkPreviewDirty = true
@@ -320,14 +362,55 @@ export function useDrawing(
    */
   function setShapeFill(fill: number) {
     const next = normalizeShapeFill(fill)
+    const wasOutline = shapeFill.value === 0
     shapeFill.value = next
-    if (next === 0) shapeBorderless.value = false
+    // F is the color-fill control: it always leaves mosaic mode.
+    shapeFillMode.value = 'color'
+    if (next === 0) {
+      shapeBorderless.value = false
+    } else if (wasOutline) {
+      // A filled block defaults to no border; B brings the border back.
+      shapeBorderless.value = true
+    }
     const action = currentAction.value
     if (isDrawing.value && action && isFillableTool(action.tool)) {
       action.fill = next > 0 ? next : undefined
+      // F turns the current gesture back into a color fill even if M was pressed mid-drag.
+      action.fillMode = undefined
+      action.mosaic = undefined
       if (next === 0) action.borderless = undefined
+      else if (wasOutline) action.borderless = true
       previewDirty = true
       scheduleRender()
+    }
+  }
+
+  /**
+   * Re-sample after a burst of keyboard nudges settles; capturing on every key press would
+   * queue a screen read per pixel stepped.
+   */
+  function scheduleMosaicResample(actions: DrawAction[]) {
+    if (!actions.some((action) => action.fillMode === 'mosaic')) return
+    if (nudgeResampleTimer != null) clearTimeout(nudgeResampleTimer)
+    nudgeResampleTimer = setTimeout(() => {
+      nudgeResampleTimer = null
+      resampleMosaicAfterMove(actions.filter((action) => history.indexOf(action) !== -1))
+    }, NUDGE_RESAMPLE_MS)
+  }
+
+  /**
+   * Re-sample a mosaic shape whose box moved, so the block never shows the pixels it used
+   * to cover. The undo entry keeps the old patch, which only affects the visual, not data.
+   */
+  function resampleMosaicAfterMove(actions: DrawAction[]) {
+    for (const action of actions) {
+      if (action.fillMode !== 'mosaic') continue
+      void attachMosaicPatch(action).then((ok) => {
+        if (!ok || history.indexOf(action) === -1) return
+        invalidateCache()
+        previewDirty = true
+        flushRender()
+      })
     }
   }
 
@@ -349,12 +432,172 @@ export function useDrawing(
   }
 
   function fillSnapshot(action: DrawAction): ShapeFillSnapshot {
-    return { fill: action.fill, borderless: action.borderless }
+    return {
+      fill: action.fill,
+      borderless: action.borderless,
+      fillMode: action.fillMode,
+      mosaic: action.mosaic,
+    }
   }
 
   function applyFillSnapshot(action: DrawAction, snapshot: ShapeFillSnapshot) {
     action.fill = snapshot.fill
     action.borderless = snapshot.borderless
+    action.fillMode = snapshot.fillMode
+    action.mosaic = snapshot.mosaic
+  }
+
+  /**
+   * Set the fill rendering used by the next rect / ellipse (M); also applies to the shape
+   * being drawn. A mask must be opaque: whatever fill level F left behind is raised to
+   * 100%, since a translucent mosaic would let the content show through.
+   */
+  function setShapeFillMode(mode: ShapeFillMode) {
+    const wasOutline = shapeFill.value === 0
+    shapeFillMode.value = mode
+    if (mode === 'mosaic') {
+      // A mask must be opaque: a translucent fill would let the content show through.
+      if (shapeFill.value < 1) shapeFill.value = 1
+      // A mask started from outline-only also defaults to no border; B brings it back.
+      if (wasOutline) shapeBorderless.value = true
+    }
+    const action = currentAction.value
+    if (isDrawing.value && action && isFillableTool(action.tool)) {
+      action.fillMode = mode === 'mosaic' ? 'mosaic' : undefined
+      if (mode === 'mosaic') {
+        action.fill = 1
+        if (wasOutline) action.borderless = true
+      }
+      previewDirty = true
+      scheduleRender()
+    }
+  }
+
+  /**
+   * Desktop reads run one at a time: the backend rejects a second read while the first is
+   * still moving windows around, so dropping a group of mosaic shapes must queue up.
+   */
+  let mosaicSampleQueue: Promise<unknown> = Promise.resolve()
+
+  function sampleDesktopQueued(rect: MosaicRect, mode: MosaicSampleMode): Promise<HTMLCanvasElement | null> {
+    const sample = options.sampleDesktop
+    if (!sample) return Promise.resolve(null)
+    const run = () => sample(rect, mode)
+    const next = mosaicSampleQueue.then(run, run)
+    mosaicSampleQueue = next.then(
+      () => undefined,
+      () => undefined,
+    )
+    return next
+  }
+
+  /**
+   * Sample the desktop under `action` and cache it as its mosaic patch.
+   * Returns false when the engine has no sampler or the read was refused.
+   */
+  async function attachMosaicPatch(
+    action: DrawAction,
+    rect: MosaicRect | null = shapeSampleRect(action),
+    mode: MosaicSampleMode = 'commit',
+  ): Promise<boolean> {
+    if (!rect) return false
+    // A thrown sample is the same as a refused one: the block keeps what it has.
+    const source = await sampleDesktopQueued(rect, mode).catch(() => null)
+    if (!source) return false
+    action.mosaic = { source, rect, ...(mode === 'preview' ? { preview: true as const } : {}) }
+    return true
+  }
+
+  /**
+   * While a mosaic shape is being dragged, keep its preview patch close to the pointer so
+   * the live preview shows the tiles the drop will produce. Throttled and never more than
+   * one read in flight; the committed shape re-reads its exact box in `endDraw`.
+   */
+  function sampleMosaicPreview() {
+    const action = currentAction.value
+    if (!isDrawing.value || !action || action.fillMode !== 'mosaic') return
+    if (mosaicPreviewInFlight) return
+    const now = performance.now()
+    const interval =
+      now - mosaicGestureStartedAt < MOSAIC_PREVIEW_RAMP_MS
+        ? MOSAIC_PREVIEW_START_INTERVAL_MS
+        : MOSAIC_PREVIEW_SETTLE_INTERVAL_MS
+    if (now - lastMosaicPreviewAt < interval) return
+    const rect = shapeSampleRect(action)
+    if (!rect || rect.width < MOSAIC_PREVIEW_MIN_SIZE_PX || rect.height < MOSAIC_PREVIEW_MIN_SIZE_PX) return
+    lastMosaicPreviewAt = now
+    mosaicPreviewInFlight = true
+    void attachMosaicPatch(action, rect, 'preview')
+      .then((ok) => {
+        mosaicPreviewInFlight = false
+        if (!ok || currentAction.value !== action) return
+        previewDirty = true
+        flushRender()
+      })
+      .catch(() => {
+        mosaicPreviewInFlight = false
+      })
+  }
+
+  /**
+   * Arm the mosaic fill (M) on the selected rect / ellipse, or on the next shape when
+   * nothing fillable is selected. M is one-way: a mask never turns itself back into a
+   * color fill (F does that).
+   *
+   * Returns `mosaic` when the mask is armed (or was already armed), `none` when a
+   * selection without rect / ellipse ignored the key, or `unsupported` when no target
+   * could be sampled (whiteboard, a screenshot in flight, protected content).
+   */
+  async function toggleShapeMosaic(): Promise<'mosaic' | 'none' | 'unsupported'> {
+    // Same precedence as F: a selection is edited directly, never mid-gesture.
+    if (!isDrawing.value) {
+      const targets = selectedActions.value.filter(
+        (action) => isFillableTool(action.tool) && history.indexOf(action) !== -1,
+      )
+      if (targets.length > 0) {
+        const items: { action: DrawAction; before: ShapeFillSnapshot; after: ShapeFillSnapshot }[] = []
+        let usable = false
+        for (const action of targets) {
+          // Sampling awaits, and an undo / delete in that window must not resurrect it.
+          if (history.indexOf(action) === -1) continue
+          const before = fillSnapshot(action)
+          // Sampling is per shape and serialized in Rust; reuse a patch a previous M made.
+          if (!action.mosaic && !(await attachMosaicPatch(action))) continue
+          usable = true
+          action.fillMode = 'mosaic'
+          // A mask must be opaque: a translucent fill would let the content show through.
+          action.fill = 1
+          const after = fillSnapshot(action)
+          // The sample above awaits; an undo in that window must not leave an entry behind.
+          if (history.indexOf(action) === -1) continue
+          if (before.fill === after.fill && before.fillMode === after.fillMode && before.mosaic === after.mosaic) {
+            continue
+          }
+          items.push({ action, before, after })
+        }
+
+        // Keep the session style (next shape) on the mask, always solid.
+        shapeFillMode.value = 'mosaic'
+        if (shapeFill.value === 0) shapeBorderless.value = true
+        shapeFill.value = 1
+
+        if (items.length > 0) {
+          undoStack.push({ type: 'fill', items })
+          redoStack.length = 0
+          markHistoryStacksChanged()
+        }
+        invalidateCache()
+        previewDirty = true
+        flushRender()
+        return usable ? 'mosaic' : 'unsupported'
+      }
+      // Same as F: a selection without rect / ellipse ignores the key.
+      if (selectedActions.value.length > 0) return 'none'
+    }
+
+    // M only arms the mask; F is the way back to a color fill.
+    setShapeFillMode('mosaic')
+    return 'mosaic'
   }
 
   /**
@@ -397,6 +640,8 @@ export function useDrawing(
 
   /**
    * Step the fill opacity of the selected rect / ellipse actions (F / Shift+F).
+   * F is the color-fill control: a selected mosaic turns into a solid color fill first
+   * (the next press continues the usual opacity cycle).
    * Mixed selections all follow the first target's next step.
    * Returns false when the selection has no fillable action, so the caller can
    * fall back to the session fill used by the next drawing.
@@ -407,22 +652,41 @@ export function useDrawing(
     )
     if (targets.length === 0) return false
 
-    const next = nextShapeFill(normalizeShapeFill(targets[0].fill), direction)
+    const first = targets[0]
+    // F is the color-fill control: leaving a mask lands on a solid color fill, so
+    // "give me a solid fill" is a single key press. Later presses step the color levels.
+    const next = first.fillMode === 'mosaic' ? 1 : nextShapeFill(normalizeShapeFill(first.fill), direction)
     const nextFill = next > 0 ? next : undefined
     const items: { action: DrawAction; before: ShapeFillSnapshot; after: ShapeFillSnapshot }[] = []
     for (const action of targets) {
       // Back to outline only also restores the border, so the shape stays visible.
       const nextBorderless = nextFill === undefined ? undefined : action.borderless
-      if (action.fill === nextFill && action.borderless === nextBorderless) continue
+      if (
+        action.fill === nextFill &&
+        action.borderless === nextBorderless &&
+        action.fillMode === undefined &&
+        action.mosaic === undefined
+      ) {
+        continue
+      }
       const before = fillSnapshot(action)
       action.fill = nextFill
       action.borderless = nextBorderless
+      // Any F press leaves mosaic mode: this is now a normal color fill.
+      action.fillMode = undefined
+      action.mosaic = undefined
       items.push({ action, before, after: fillSnapshot(action) })
     }
 
-    // Keep the session fill (next shape) aligned with the edit.
+    // Keep the session fill (next shape) aligned with the edit and back in color mode.
+    const wasOutline = shapeFill.value === 0
     shapeFill.value = next
-    if (next === 0) shapeBorderless.value = false
+    shapeFillMode.value = 'color'
+    if (next === 0) {
+      shapeBorderless.value = false
+    } else if (wasOutline) {
+      shapeBorderless.value = true
+    }
 
     if (items.length > 0) {
       undoStack.push({ type: 'fill', items })
@@ -786,6 +1050,13 @@ export function useDrawing(
   const redoStack: UndoEntry[] = []
   /** Last nudge timestamp — consecutive key presses merge into one undo entry. */
   let lastNudgeAt = -Infinity
+  /** Pending re-sample for mosaic blocks moved by the keyboard. */
+  let nudgeResampleTimer: ReturnType<typeof setTimeout> | null = null
+  /** Last live mosaic preview read, throttled per pointer move. */
+  let lastMosaicPreviewAt = 0
+  let mosaicPreviewInFlight = false
+  /** When the current gesture started, so reads can start dense. */
+  let mosaicGestureStartedAt = 0
   const historyRevision = ref(0)
   /** Internal vector clipboard for Ctrl+C on a selection (never the OS bitmap clipboard). */
   let copiedActions: DrawAction[] = []
@@ -2005,6 +2276,8 @@ export function useDrawing(
     redoStack.length = 0
     setSelection(pasted)
     markHistoryStacksChanged()
+    // A pasted block now covers a different region than the one it sampled.
+    resampleMosaicAfterMove(pasted)
     invalidateCache()
     previewDirty = true
     flushRender()
@@ -2452,6 +2725,9 @@ export function useDrawing(
             ...(isInkTool(currentTool.value) && point.timeStamp != null ? { t: point.timeStamp } : {}),
           }
 
+    lastMosaicPreviewAt = 0
+    mosaicPreviewInFlight = false
+    mosaicGestureStartedAt = performance.now()
     currentAction.value = {
       tool: currentTool.value,
       color: currentTool.value === 'eraser' ? 'rgba(0,0,0,1)' : currentColor.value,
@@ -2461,6 +2737,11 @@ export function useDrawing(
       pointerType: point.pointerType ?? 'mouse',
       ...(dashNow ? { dashStyle: dashNow } : {}),
       ...(shapeFill.value > 0 && isFillableTool(currentTool.value) ? { fill: shapeFill.value } : {}),
+      // M arms the mosaic for the *next* shape too, so the committed action has to carry
+      // the mode; the surface itself is sampled when the shape is final (endDraw).
+      ...(shapeFillMode.value === 'mosaic' && shapeFill.value > 0 && isFillableTool(currentTool.value)
+        ? { fillMode: 'mosaic' as const }
+        : {}),
       ...(shapeBorderless.value && shapeFill.value > 0 && isFillableTool(currentTool.value)
         ? { borderless: true }
         : {}),
@@ -2632,6 +2913,7 @@ export function useDrawing(
     previewDirty = true
     if (action.tool === 'eraser' && eraserMode.value === 'stroke') historyDirty = true
     scheduleRender()
+    sampleMosaicPreview()
   }
 
   function endDraw() {
@@ -2717,6 +2999,23 @@ export function useDrawing(
       appendActionToHitGrid(action)
       historyDirty = true
       markHistoryStacksChanged()
+      // The desktop can only be read for the final box at the commit, so the preview patch
+      // (a mid-drag sample) is replaced here. Until it lands — or if it is refused — the
+      // block keeps whatever it has, down to the flat fill.
+      if (action.fillMode === 'mosaic') {
+        void attachMosaicPatch(action).then((ok) => {
+          if (history.indexOf(action) === -1) return
+          if (!ok) {
+            // Nothing to mask with: fall back to the flat block. An outline-only shape
+            // would quietly stop hiding whatever the user wanted to cover.
+            action.fillMode = undefined
+            action.mosaic = undefined
+          }
+          invalidateCache()
+          previewDirty = true
+          flushRender()
+        })
+      }
     }
 
     currentAction.value = null
@@ -2924,6 +3223,7 @@ export function useDrawing(
       for (const action of ordered) {
         refreshActionInHitGrid(action, true)
       }
+      if (hasMoved) resampleMosaicAfterMove(ordered)
 
       if (hasMoved && beforeSnaps) {
         const items = actions.map((action, i) => ({
@@ -3000,6 +3300,7 @@ export function useDrawing(
     redoStack.length = 0
     markHistoryStacksChanged()
     lastNudgeAt = now
+    scheduleMosaicResample(targets)
 
     invalidateCache()
     previewDirty = true
@@ -3229,6 +3530,9 @@ export function useDrawing(
       undoStack.push({ type: 'drag', action, from: before, to })
       redoStack.length = 0
       markHistoryStacksChanged()
+      // A resized block now covers pixels it never sampled; the mosaic would otherwise
+      // stop at its old footprint.
+      resampleMosaicAfterMove([action])
     }
 
     draggingActions = []
@@ -3439,6 +3743,7 @@ export function useDrawing(
       undoStack.push({ type: 'dragBatch', items })
       redoStack.length = 0
       markHistoryStacksChanged()
+      resampleMosaicAfterMove(ordered)
     }
 
     clearGroupReshapeState()
@@ -3492,6 +3797,14 @@ export function useDrawing(
     const available = actions.filter((action) => history.indexOf(action) !== -1)
     if (available.length === 0) return
     setSelection(available)
+  }
+
+  /** Actions an undo / redo entry moved, so their mosaic crop can follow the new box. */
+  function movedEntryActions(entry: UndoEntry): DrawAction[] {
+    let moved: DrawAction[] = []
+    if (entry.type === 'drag') moved = [entry.action]
+    else if (entry.type === 'dragBatch' || entry.type === 'nudge') moved = entry.items.map((item) => item.action)
+    return moved.filter((action) => history.indexOf(action) !== -1)
   }
 
   function undo() {
@@ -3594,6 +3907,8 @@ export function useDrawing(
       hitGridDirty = true
     }
 
+    // The box jumped back, so a mosaic on it must re-read the pixels it now covers.
+    resampleMosaicAfterMove(movedEntryActions(entry))
     selectEntryActions(entry, 'undo')
     redoStack.push(entry)
     invalidateCache()
@@ -3707,6 +4022,8 @@ export function useDrawing(
       clearLassoGlowCache()
     }
 
+    // Re-applied move: same re-read as undo, or the block keeps the crop from the old box.
+    resampleMosaicAfterMove(movedEntryActions(entry))
     selectEntryActions(entry, 'redo')
     undoStack.push(entry)
     invalidateCache()
@@ -4019,6 +4336,10 @@ export function useDrawing(
 
   function destroy() {
     resetLineLockState()
+    if (nudgeResampleTimer != null) {
+      clearTimeout(nudgeResampleTimer)
+      nudgeResampleTimer = null
+    }
     clearLassoGlowCache()
     if (rafId !== null) {
       cancelAnimationFrame(rafId)
@@ -4075,6 +4396,9 @@ export function useDrawing(
     shapeBorderless,
     setShapeBorderless,
     toggleSelectedBorder,
+    shapeFillMode,
+    setShapeFillMode,
+    toggleShapeMosaic,
     setSelectedColor,
     cycleSelectedColor,
     setSelectedLineWidth,

@@ -1,4 +1,4 @@
-import type { DrawAction, Point } from './drawingTypes'
+import type { DrawAction, MosaicPatch, Point } from './drawingTypes'
 import {
   actionStretchX,
   CURVED_INK_STYLE,
@@ -24,6 +24,7 @@ import {
   stampShadowParams,
   stampStrokeWidth,
 } from '../constants/stamp'
+import { mosaicGrid, mosaicPreviewCovers, mosaicTileSize } from '../utils/mosaic'
 import { LaserPointer } from '@excalidraw/laser-pointer'
 import { laserSizeFromMapping, smoothLaserPositions } from '../constants/laser'
 import {
@@ -301,6 +302,110 @@ function fillPathAt(ctx: CanvasRenderingContext2D, fill: number) {
   ctx.globalAlpha = alpha * Math.min(1, fill)
   ctx.fill()
   ctx.globalAlpha = alpha
+}
+
+/**
+ * Paint the desktop crop captured for a mosaic fill inside the current path.
+ *
+ * The crop is down-sampled to a `cols` × `rows` grid and drawn back up with smoothing off,
+ * so one sample serves every shape size. A live preview sample taken from a much smaller
+ * box is skipped instead of stretched: scaling a few pixels across a grown rectangle turns
+ * them into one flat colour, which reads exactly like the solid fill this replaces.
+ */
+export function drawMosaicFill(
+  ctx: CanvasRenderingContext2D,
+  patch: MosaicPatch,
+  start: Point,
+  end: Point,
+  alpha: number,
+) {
+  if (!(alpha > 0)) return
+  const x = Math.min(start.x, end.x)
+  const y = Math.min(start.y, end.y)
+  const width = Math.abs(end.x - start.x)
+  const height = Math.abs(end.y - start.y)
+  if (!(width >= 1 && height >= 1)) return
+  if (patch.preview && !mosaicPreviewCovers(patch.rect, width, height)) return
+  const { cols, rows } = mosaicGrid(width, height, mosaicTileSize(width, height))
+  const tiles = mosaicTileCanvas(patch, cols, rows)
+  if (!tiles) return
+  ctx.save()
+  ctx.globalAlpha *= Math.min(1, alpha)
+  ctx.imageSmoothingEnabled = false
+  ctx.drawImage(tiles, 0, 0, cols, rows, x, y, width, height)
+  ctx.restore()
+}
+
+/** Down-sampled tile surface for a `cols` × `rows` grid, cached on the patch. */
+function mosaicTileCanvas(patch: MosaicPatch, cols: number, rows: number): HTMLCanvasElement | null {
+  const cached = patch.tiles
+  if (cached && cached.cols === cols && cached.rows === rows) return cached.canvas
+  if (typeof document === 'undefined') return null
+  const canvas = cached?.canvas ?? document.createElement('canvas')
+  canvas.width = cols
+  canvas.height = rows
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return null
+  // Averaging while shrinking is what turns the crop into flat cells.
+  ctx.imageSmoothingEnabled = true
+  ctx.clearRect(0, 0, cols, rows)
+  ctx.drawImage(patch.source, 0, 0, cols, rows)
+  patch.tiles = { canvas, cols, rows }
+  return canvas
+}
+
+/**
+ * Mosaic-filled rect / ellipse: clip to the shape, tile the crop, then stroke on top.
+ *
+ * `patch` is missing while the first sample is in flight (and after a refused read that
+ * was not resolved yet): the shape then paints its outline alone rather than a flat block,
+ * so a drag never starts as a colored rectangle. A committed shape that could not be
+ * sampled drops `fillMode` and falls back to the normal color fill instead.
+ */
+function drawMosaicShape(
+  ctx: CanvasRenderingContext2D,
+  tool: 'rect' | 'ellipse',
+  start: Point,
+  end: Point,
+  patch: MosaicPatch | undefined,
+  fill: number,
+  stroke: boolean,
+) {
+  const outline = () => {
+    ctx.beginPath()
+    if (tool === 'rect') {
+      ctx.rect(start.x, start.y, end.x - start.x, end.y - start.y)
+    } else {
+      const cx = (start.x + end.x) / 2
+      const cy = (start.y + end.y) / 2
+      ctx.ellipse(cx, cy, Math.abs(end.x - start.x) / 2, Math.abs(end.y - start.y) / 2, 0, 0, Math.PI * 2)
+    }
+  }
+  if (patch) {
+    ctx.save()
+    outline()
+    ctx.clip()
+    drawMosaicFill(ctx, patch, start, end, fill)
+    ctx.restore()
+    if (stroke) {
+      outline()
+      ctx.stroke()
+    }
+    return
+  }
+
+  // First sample still in flight. Paint the outline only — a flat block here would flash
+  // the stroke colour on every drag — and keep a hairline for a borderless block that
+  // would otherwise be invisible until the drop.
+  outline()
+  if (stroke) {
+    ctx.stroke()
+    return
+  }
+  ctx.save()
+  ctx.lineWidth = 1
+  ctx.stroke()
+  ctx.restore()
 }
 
 /**
@@ -612,8 +717,13 @@ export function drawActionDirect(
       }
       const fill = shapeFillAlpha(action)
       const stroke = hasShapeBorder(action)
-      if (action.tool === 'rect') drawRect(ctx, pts[0], pts[1], fill, stroke)
-      else drawEllipse(ctx, pts[0], pts[1], { lineWidth: action.lineWidth, fill, stroke })
+      if (action.fillMode === 'mosaic') {
+        drawMosaicShape(ctx, action.tool, pts[0], pts[1], action.mosaic, fill, stroke)
+      } else if (action.tool === 'rect') {
+        drawRect(ctx, pts[0], pts[1], fill, stroke)
+      } else {
+        drawEllipse(ctx, pts[0], pts[1], { lineWidth: action.lineWidth, fill, stroke })
+      }
       break
     }
   }

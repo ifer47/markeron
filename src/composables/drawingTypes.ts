@@ -1,3 +1,5 @@
+import type { MosaicRect } from '../utils/mosaic'
+
 export type Tool =
   | 'select'
   | 'pen'
@@ -16,6 +18,30 @@ export type StrokeDashStyle = 'solid' | 'dashed' | 'dotted'
 
 /** Select tool shape: rectangular marquee or free-form (lasso) outline. */
 export type SelectionMode = 'rect' | 'lasso'
+
+/**
+ * How a rect / ellipse paints its interior: a flat color (default) or mosaic tiles of the
+ * desktop under it (M).
+ */
+export type ShapeFillMode = 'color' | 'mosaic'
+
+/**
+ * Desktop pixels sampled once for a mosaic fill, plus the down-sampled tile surface cached
+ * for painting. Lives only in memory with the action; `source` is shared by pasted clones.
+ */
+export interface MosaicPatch {
+  /** Desktop crop under the shape at sample time, at capture resolution. */
+  source: HTMLCanvasElement
+  /** Canvas box this crop was sampled from, in CSS px; a live preview compares against it. */
+  rect: MosaicRect
+  /**
+   * True for a mid-drag sample. A preview taken from a much smaller box is not painted
+   * (it would smear into one colour); committed patches always paint.
+   */
+  preview?: true
+  /** Cached down-sample used to draw the tiles; rebuilt when the cell grid changes. */
+  tiles?: { canvas: HTMLCanvasElement; cols: number; rows: number }
+}
 
 export interface Point {
   x: number
@@ -74,6 +100,19 @@ export interface DrawAction {
    * `opacity`. Omitted = outline only.
    */
   fill?: number
+  /**
+   * Fill rendering (M): mosaic tiles the desktop under the shape instead of a flat color.
+   * `fill` still controls the paint: F steps color fills through their opacity levels, while
+   * a mosaic only has outline / solid so F just toggles those. Omitted = color.
+   */
+  fillMode?: ShapeFillMode
+  /**
+   * Desktop crop for `fillMode: 'mosaic'`, sampled live while dragging and re-read for the
+   * final box on commit (and again after a move). While missing, the shape paints only its
+   * outline instead of a flat block; a commit that cannot read the screen drops `fillMode`
+   * and falls back to the normal color fill, so a mask never ends up invisible.
+   */
+  mosaic?: MosaicPatch
   /**
    * Filled rect / ellipse painted without its outline (B), e.g. a clean highlight block.
    * Only honored while `fill` is set: an unfilled shape always keeps its border so it

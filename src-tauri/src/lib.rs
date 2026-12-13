@@ -435,6 +435,7 @@ pub fn run() {
             pin::pin_save,
             pin::pin_close,
             zoom::zoom_capture,
+            zoom::sample_region,
             zoom::toggle_zoom,
             zoom::zoom_finish,
             zoom::zoom_release_pins,

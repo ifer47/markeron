@@ -591,6 +591,57 @@ describe('drawingRender solid fill', () => {
     expect(calls).toEqual(['stroke'])
   })
 
+  it('paints a mosaic patch through its cached tile grid, then strokes the outline', () => {
+    const calls: string[] = []
+    const ctx = makeShapeContext(calls)
+    Object.assign(ctx, {
+      clip: vi.fn(() => calls.push('clip')),
+      drawImage: vi.fn(() => calls.push('drawImage')),
+      imageSmoothingEnabled: true,
+    })
+    // 100x100 at a 6.25px tile is a 16x16 grid; a cached grid of that size skips re-sampling.
+    const patch = {
+      source: {} as HTMLCanvasElement,
+      rect: { x: 0, y: 0, width: 100, height: 100 },
+      tiles: { canvas: { width: 16, height: 16 } as HTMLCanvasElement, cols: 16, rows: 16 },
+    }
+    drawActionDirect(ctx, shape('rect', { fill: 1, fillMode: 'mosaic', mosaic: patch }))
+    expect(calls).toEqual(['clip', 'drawImage', 'stroke'])
+    expect(ctx.drawImage).toHaveBeenCalledWith(expect.anything(), 0, 0, 16, 16, 0, 0, 100, 100)
+  })
+
+  it('skips a live preview sample that is much smaller than the box it would fill', () => {
+    const calls: string[] = []
+    const ctx = makeShapeContext(calls)
+    Object.assign(ctx, {
+      clip: vi.fn(() => calls.push('clip')),
+      drawImage: vi.fn(() => calls.push('drawImage')),
+      imageSmoothingEnabled: true,
+    })
+    // A 6px sample stretched across 100px would be one flat colour, i.e. the old fill.
+    const patch = {
+      source: {} as HTMLCanvasElement,
+      rect: { x: 0, y: 0, width: 6, height: 6 },
+      preview: true as const,
+      tiles: { canvas: { width: 1, height: 1 } as HTMLCanvasElement, cols: 1, rows: 1 },
+    }
+    drawActionDirect(ctx, shape('rect', { fill: 1, fillMode: 'mosaic', mosaic: patch }))
+    expect(calls).toEqual(['clip', 'stroke'])
+  })
+
+  it('paints only the outline while the first mosaic sample is still pending', () => {
+    const calls: string[] = []
+    drawActionDirect(makeShapeContext(calls), shape('rect', { fill: 1, fillMode: 'mosaic' }))
+    // A flat block here would flash the stroke colour at the start of every drag.
+    expect(calls).toEqual(['stroke'])
+  })
+
+  it('keeps a hairline on a borderless mosaic block until its first sample lands', () => {
+    const calls: string[] = []
+    drawActionDirect(makeShapeContext(calls), shape('rect', { fill: 1, fillMode: 'mosaic', borderless: true }))
+    expect(calls).toEqual(['stroke'])
+  })
+
   it('ignores the fill flag on tools that cannot be filled', () => {
     const calls: string[] = []
     const ctx = makeShapeContext(calls)

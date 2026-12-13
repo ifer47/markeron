@@ -207,6 +207,9 @@ beforeEach(async () => {
       fill: vi.fn(),
       rect: vi.fn(),
       arc: vi.fn(),
+      ellipse: vi.fn(),
+      clip: vi.fn(),
+      rotate: vi.fn(),
       quadraticCurveTo: vi.fn(),
       scale: vi.fn(),
       translate: vi.fn(),
@@ -1227,5 +1230,100 @@ describe('static zoom (issue #92)', () => {
 
     expect(zoomLayer()).toBeNull()
     expect(native.state?.canClear).toBe(true)
+  })
+})
+
+describe('mosaic fill (M)', () => {
+  async function pressKey(init: KeyboardEventInit) {
+    window.dispatchEvent(new KeyboardEvent('keydown', init))
+    await settle()
+  }
+
+  function sampleRequests() {
+    return native.calls
+      .filter((call) => call.command === 'sample_region')
+      .map((call) => (call.payload as { request: Record<string, unknown> }).request)
+  }
+
+  it('samples the drawn box on drop and sends the overlay viewport with it', async () => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'selectTool', tool: 'rect' })
+    await pressKey({ key: 'm' })
+
+    await pointerDown({ clientX: 100, clientY: 100 })
+    await pointerMove({ clientX: 200, clientY: 150 })
+    await pointerUp({ clientX: 300, clientY: 200 })
+
+    const requests = sampleRequests()
+    // The live preview must never hide the overlay; the drop may.
+    expect(requests.some((request) => request.allowHide === false)).toBe(true)
+    const commit = requests.find((request) => request.allowHide === true)
+    expect(commit).toMatchObject({ x: 100, y: 100, width: 100, height: 50 })
+    expect(commit?.viewportWidth).toBe(window.innerWidth)
+    expect(commit?.viewportHeight).toBe(window.innerHeight)
+  })
+
+  it('does not sample the desktop on the whiteboard', async () => {
+    native.config.general.defaultEntryMode = 'whiteboard'
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    expect(native.state?.whiteboardMode).toBe(true)
+
+    native.calls.length = 0
+    await pressKey({ key: 'm' })
+
+    expect(sampleRequests()).toHaveLength(0)
+    expect(native.diagnostics.some((event) => event.message === 'shape mosaic refused')).toBe(true)
+  })
+
+  it('ignores an auto-repeated M press', async () => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await pressKey({ key: 'm', repeat: true })
+    expect(native.diagnostics.some((event) => event.message === 'shape mosaic armed')).toBe(false)
+  })
+
+  it('keeps the mosaic armed when M is pressed again', async () => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'selectTool', tool: 'rect' })
+    await pressKey({ key: 'm' })
+    await pressKey({ key: 'm' })
+
+    await pointerDown({ clientX: 20, clientY: 20 })
+    await pointerMove({ clientX: 120, clientY: 70 })
+    await pointerUp({ clientX: 120, clientY: 70 })
+    expect(sampleRequests().some((request) => request.allowHide === true)).toBe(true)
+  })
+
+  it('leaves the armed mosaic for a color fill when F is pressed', async () => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'selectTool', tool: 'rect' })
+    await pressKey({ key: 'm' })
+    await pressKey({ key: 'f' })
+
+    // F returns to a normal color fill, which must not read the desktop.
+    await pointerDown({ clientX: 20, clientY: 20 })
+    await pointerMove({ clientX: 120, clientY: 70 })
+    await pointerUp({ clientX: 120, clientY: 70 })
+    expect(sampleRequests()).toHaveLength(0)
+  })
+
+  it('drops an armed mosaic when entering the whiteboard, so no desktop read happens', async () => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await pressKey({ key: 'm' })
+    await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'toggleWhiteboard' })
+    expect(native.state?.whiteboardMode).toBe(true)
+
+    native.calls.length = 0
+    await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'selectTool', tool: 'rect' })
+    await pointerDown({ clientX: 10, clientY: 10 })
+    await pointerMove({ clientX: 60, clientY: 50 })
+    await pointerUp({ clientX: 60, clientY: 50 })
+
+    expect(sampleRequests()).toHaveLength(0)
   })
 })

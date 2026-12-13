@@ -6,6 +6,7 @@ import { ref, type Ref } from 'vue'
 import { useDrawing } from './useDrawing'
 import type { Point } from './drawingTypes'
 import { setInkTaperEnabled } from '../constants/sweptStylus'
+import type { MosaicRect } from '../utils/mosaic'
 
 function createMockCanvas(): HTMLCanvasElement {
   const ctx = {
@@ -21,6 +22,8 @@ function createMockCanvas(): HTMLCanvasElement {
     fill: vi.fn(),
     rect: vi.fn(),
     arc: vi.fn(),
+    ellipse: vi.fn(),
+    clip: vi.fn(),
     quadraticCurveTo: vi.fn(),
     scale: vi.fn(),
     translate: vi.fn(),
@@ -44,6 +47,7 @@ function createMockCanvas(): HTMLCanvasElement {
     font: '',
     textBaseline: 'alphabetic',
     miterLimit: 10,
+    imageSmoothingEnabled: true,
   }
 
   const canvas = {
@@ -57,13 +61,13 @@ function createMockCanvas(): HTMLCanvasElement {
   return canvas
 }
 
-function setup() {
+function setup(options?: Parameters<typeof useDrawing>[2]) {
   const historyCanvas = createMockCanvas()
   const previewCanvas = createMockCanvas()
   const historyRef = ref(historyCanvas) as Ref<HTMLCanvasElement | null>
   const previewRef = ref(previewCanvas) as Ref<HTMLCanvasElement | null>
 
-  const drawing = useDrawing(historyRef, previewRef)
+  const drawing = useDrawing(historyRef, previewRef, options)
   return { drawing, previewCanvas }
 }
 
@@ -938,8 +942,11 @@ describe('useDrawing', () => {
     })
 
     describe('object eraser on filled shapes', () => {
-      function addBox(fill: number) {
+      function addBox(fill: number, bordered = false) {
         drawing.setShapeFill(fill)
+        // Filled shapes default to borderless; a test that needs a visible outline asks
+        // for it explicitly and gets the pre-default edge/interior rules.
+        if (bordered) drawing.setShapeBorderless(false)
         drawing.currentTool.value = 'rect'
         drawing.startDraw({ x: 0, y: 0 })
         drawing.draw({ x: 300, y: 200 })
@@ -998,7 +1005,7 @@ describe('useDrawing', () => {
       })
 
       it('still removes a protected highlight when the sweep reaches its outline', () => {
-        addBox(0.25)
+        addBox(0.25, true)
         addPen(60, 60, 60, 140)
         erase({ x: 60, y: 100 }, { x: 0, y: 100 })
         expect(live()).toBeNull()
@@ -2068,6 +2075,9 @@ describe('useDrawing', () => {
 
     it('records the session fill on rect / ellipse only, and selects filled shapes from inside', () => {
       drawing.setShapeFill(0.25)
+      // This test is about fill + hit mechanics: keep a visible border for the
+      // outline-only lookup below (filled shapes now start borderless).
+      drawing.setShapeBorderless(false)
 
       const rect = addShape('rect', 10, 10, 110, 110)
       expect(rect.fill).toBe(0.25)
@@ -2103,6 +2113,8 @@ describe('useDrawing', () => {
       drawing.endDraw()
       const rect = drawing.findActionAt({ x: 0, y: 0 })!.action
       expect(rect.fill).toBe(0.75)
+      // A fill added mid-gesture also picks up the borderless default.
+      expect(rect.borderless).toBe(true)
     })
 
     it('clears fill mid-gesture when the session goes back to outline', () => {
@@ -2191,6 +2203,24 @@ describe('useDrawing', () => {
       drawing.setShapeFill(0)
       expect(drawing.shapeBorderless.value).toBe(false)
       expect(addShape('rect', 10, 10, 110, 110).borderless).toBeUndefined()
+    })
+
+    it('defaults a filled shape to no border, and B brings the border back', () => {
+      drawing.setShapeFill(0.25)
+      expect(drawing.shapeBorderless.value).toBe(true)
+      expect(addShape('rect', 10, 10, 110, 110).borderless).toBe(true)
+
+      expect(drawing.setShapeBorderless(false)).toBe(true)
+      expect(addShape('rect', 200, 10, 300, 110).borderless).toBeUndefined()
+
+      // Changing the fill level keeps the border the user picked.
+      drawing.setShapeFill(0.5)
+      expect(drawing.shapeBorderless.value).toBe(false)
+
+      // Back to outline, then filled again: the default applies once more.
+      drawing.setShapeFill(0)
+      drawing.setShapeFill(0.75)
+      expect(drawing.shapeBorderless.value).toBe(true)
     })
 
     it('toggles the border on selected filled shapes, and is undoable', () => {
@@ -3150,6 +3180,378 @@ describe('useDrawing', () => {
 
       expect(drawing.getActiveStrokeFirstPoint()).toEqual({ x: 0, y: 0 })
       drawing.cancelDraw()
+    })
+  })
+
+  describe('mosaic fill (M)', () => {
+    function drawRect(target: ReturnType<typeof setup>['drawing']) {
+      target.currentTool.value = 'rect'
+      target.startDraw({ x: 100, y: 100 })
+      target.draw({ x: 300, y: 200 })
+      target.endDraw()
+      return target.findActionAt({ x: 200, y: 100 })!.action
+    }
+
+    it('arms a mosaic fill for the next shape and lifts outline-only to solid', async () => {
+      const { drawing: local } = setup({ sampleDesktop: vi.fn(async () => null) })
+      expect(local.shapeFill.value).toBe(0)
+
+      await expect(local.toggleShapeMosaic()).resolves.toBe('mosaic')
+      expect(local.shapeFillMode.value).toBe('mosaic')
+      // A mosaic at 0% would be invisible, so M has to raise the opacity itself.
+      expect(local.shapeFill.value).toBe(1)
+
+      // M is one-way: pressing it again keeps the mask armed (F is the way back).
+      await expect(local.toggleShapeMosaic()).resolves.toBe('mosaic')
+      expect(local.shapeFillMode.value).toBe('mosaic')
+      expect(local.shapeFill.value).toBe(1)
+      local.destroy()
+    })
+
+    it('re-arms the mosaic after F stepped the session down to outline only', async () => {
+      const { drawing: local } = setup({ sampleDesktop: vi.fn(async () => null) })
+      await local.toggleShapeMosaic()
+      expect(local.shapeFillMode.value).toBe('mosaic')
+
+      local.setShapeFill(0)
+      // F is the color-fill control, so it also leaves mosaic mode.
+      expect(local.shapeFillMode.value).toBe('color')
+
+      await expect(local.toggleShapeMosaic()).resolves.toBe('mosaic')
+      expect(local.shapeFill.value).toBe(1)
+      local.destroy()
+    })
+
+    it('re-reads the crop when a mosaic block moves and again when undo moves it back', async () => {
+      const sample = vi.fn(async (_rect: MosaicRect) => createMockCanvas())
+      const { drawing: local } = setup({ sampleDesktop: sample })
+      const action = drawRect(local)
+      local.currentTool.value = 'select'
+      local.setSelection([action])
+      await expect(local.toggleShapeMosaic()).resolves.toBe('mosaic')
+      await new Promise((resolve) => setTimeout(resolve, 0))
+
+      local.beginDrag(action)
+      local.updateDragOffset(50, 0)
+      local.endDrag()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      // A moved block would otherwise keep painting the pixels it used to cover.
+      expect(sample.mock.calls.at(-1)?.[0]).toMatchObject({ x: 150, y: 100, width: 200, height: 100 })
+
+      local.undo()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(sample.mock.calls.at(-1)?.[0]).toMatchObject({ x: 100, y: 100, width: 200, height: 100 })
+      local.destroy()
+    })
+
+    it('re-arms a mosaic that F dimmed to outline only instead of turning it off', async () => {
+      const sample = vi.fn(async (_rect: MosaicRect) => createMockCanvas())
+      const { drawing: local } = setup({ sampleDesktop: sample })
+      const action = drawRect(local)
+      local.setSelection([action])
+      await expect(local.toggleShapeMosaic()).resolves.toBe('mosaic')
+
+      // F stepped the selected block down to outline only: nothing is painted, so M has to
+      // make it visible again rather than switch it to a color fill nobody can see.
+      action.fill = 0
+      await expect(local.toggleShapeMosaic()).resolves.toBe('mosaic')
+      expect(action.fillMode).toBe('mosaic')
+      expect(action.fill).toBe(1)
+      // The patch from the first press is reused rather than captured again.
+      expect(sample).toHaveBeenCalledTimes(1)
+      local.destroy()
+    })
+
+    it('raises a translucent session fill to solid when M arms the mosaic', async () => {
+      const sample = vi.fn(async () => createMockCanvas())
+      const { drawing: local } = setup({ sampleDesktop: sample })
+      local.setShapeFill(0.25)
+      expect(local.shapeFill.value).toBe(0.25)
+
+      await expect(local.toggleShapeMosaic()).resolves.toBe('mosaic')
+      // A mask must not let the content show through.
+      expect(local.shapeFill.value).toBe(1)
+      expect(drawRect(local).fill).toBe(1)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      local.destroy()
+    })
+
+    it('re-arms a session mask left translucent instead of switching it off', async () => {
+      const { drawing: local } = setup({ sampleDesktop: vi.fn(async () => createMockCanvas()) })
+      await local.toggleShapeMosaic()
+      // Simulate a mask left translucent by older state; F itself can no longer do this.
+      local.shapeFill.value = 0.25
+      expect(local.shapeFillMode.value).toBe('mosaic')
+
+      await expect(local.toggleShapeMosaic()).resolves.toBe('mosaic')
+      expect(local.shapeFill.value).toBe(1)
+      local.destroy()
+    })
+
+    it('re-arms a selected mask left translucent instead of switching it off', async () => {
+      const { drawing: local } = setup({ sampleDesktop: vi.fn(async () => createMockCanvas()) })
+      const action = drawRect(local)
+      local.setSelection([action])
+      await expect(local.toggleShapeMosaic()).resolves.toBe('mosaic')
+      action.fill = 0.25
+
+      await expect(local.toggleShapeMosaic()).resolves.toBe('mosaic')
+      expect(action.fillMode).toBe('mosaic')
+      expect(action.fill).toBe(1)
+      local.destroy()
+    })
+
+    it('leaves the armed mosaic for a solid color fill when F is pressed', async () => {
+      const { drawing: local } = setup({ sampleDesktop: vi.fn(async () => null) })
+      await local.toggleShapeMosaic()
+      // This is what F does on an armed session mask: a solid color fill.
+      local.setShapeFill(1)
+      expect(local.shapeFillMode.value).toBe('color')
+      expect(local.shapeFill.value).toBe(1)
+
+      const action = drawRect(local)
+      expect(action.fill).toBe(1)
+      expect(action.fillMode).toBeUndefined()
+      expect(action.mosaic).toBeUndefined()
+      local.destroy()
+    })
+
+    it('turns a selected mosaic into a solid color fill when F is pressed', async () => {
+      const { drawing: local } = setup({ sampleDesktop: vi.fn(async () => createMockCanvas()) })
+      const action = drawRect(local)
+      local.setSelection([action])
+      await expect(local.toggleShapeMosaic()).resolves.toBe('mosaic')
+      expect(action.fillMode).toBe('mosaic')
+      const patch = action.mosaic
+
+      local.cycleSelectedFill(1)
+      expect(action.fill).toBe(1)
+      expect(action.fillMode).toBeUndefined()
+      expect(action.mosaic).toBeUndefined()
+
+      // The next F press continues the normal color cycle.
+      local.cycleSelectedFill(1)
+      expect(action.fill).toBeUndefined()
+
+      local.undo()
+      expect(action.fill).toBe(1)
+      expect(action.fillMode).toBeUndefined()
+      local.undo()
+      expect(action.fillMode).toBe('mosaic')
+      expect(action.mosaic).toBe(patch)
+      local.destroy()
+    })
+
+    it('raises a selected translucent shape to solid when M converts it to a mosaic', async () => {
+      const sample = vi.fn(async () => createMockCanvas())
+      const { drawing: local } = setup({ sampleDesktop: sample })
+      const action = drawRect(local)
+      action.fill = 0.25
+      local.setSelection([action])
+
+      await expect(local.toggleShapeMosaic()).resolves.toBe('mosaic')
+      expect(action.fillMode).toBe('mosaic')
+      expect(action.fill).toBe(1)
+      local.destroy()
+    })
+
+    it('records the armed mosaic on the next committed shape and samples it there', async () => {
+      const sample = vi.fn(async (_rect: MosaicRect) => createMockCanvas())
+      const { drawing: local } = setup({ sampleDesktop: sample })
+      await local.toggleShapeMosaic()
+      expect(local.shapeFillMode.value).toBe('mosaic')
+
+      local.currentTool.value = 'rect'
+      local.startDraw({ x: 100, y: 100 })
+      local.draw({ x: 300, y: 200 })
+      local.endDraw()
+      const action = local.findActionAt({ x: 200, y: 100 })!.action
+      expect(action.fillMode).toBe('mosaic')
+      expect(action.fill).toBe(1)
+
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      // A mid-drag preview may land first; the drop must end on the exact box.
+      expect(sample.mock.calls.at(-1)).toEqual([{ x: 100, y: 100, width: 200, height: 100 }, 'commit'])
+      expect(action.mosaic?.source).toBeTruthy()
+      local.destroy()
+    })
+
+    it('defaults an armed mosaic block to no border', async () => {
+      const sample = vi.fn(async () => createMockCanvas())
+      const { drawing: local } = setup({ sampleDesktop: sample })
+      expect(local.shapeFill.value).toBe(0)
+
+      await expect(local.toggleShapeMosaic()).resolves.toBe('mosaic')
+      // M still needs an opaque fill, and that fill now starts without a border.
+      expect(local.shapeFill.value).toBe(1)
+      expect(local.shapeBorderless.value).toBe(true)
+
+      const action = drawRect(local)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(action.borderless).toBe(true)
+      local.destroy()
+    })
+
+    it('previews the mosaic while dragging, then re-reads the exact box on drop', async () => {
+      const sample = vi.fn(async (_rect: MosaicRect, _mode: string) => createMockCanvas())
+      const { drawing: local } = setup({ sampleDesktop: sample })
+      await local.toggleShapeMosaic()
+
+      local.currentTool.value = 'rect'
+      local.startDraw({ x: 100, y: 100 })
+      local.draw({ x: 300, y: 200 })
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(sample.mock.calls[0]).toEqual([{ x: 100, y: 100, width: 200, height: 100 }, 'preview'])
+
+      local.endDraw()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(sample.mock.calls.at(-1)?.[1]).toBe('commit')
+      local.destroy()
+    })
+
+    it('samples a selected shape once, over its own box, and undo restores the color fill', async () => {
+      const sample = vi.fn(async (_rect: MosaicRect) => createMockCanvas())
+      const { drawing: local } = setup({ sampleDesktop: sample })
+      const action = drawRect(local)
+      local.setSelection([action])
+
+      await expect(local.toggleShapeMosaic()).resolves.toBe('mosaic')
+      expect(sample).toHaveBeenCalledTimes(1)
+      expect(sample.mock.calls[0][0]).toMatchObject({ x: 100, y: 100, width: 200, height: 100 })
+      expect(action.fillMode).toBe('mosaic')
+      expect(action.mosaic?.source).toBeTruthy()
+
+      local.undo()
+      expect(action.fillMode).toBeUndefined()
+      expect(action.mosaic).toBeUndefined()
+      local.destroy()
+    })
+
+    it('falls back to a flat block when the commit sample is refused', async () => {
+      const { drawing: local } = setup({ sampleDesktop: vi.fn(async () => null) })
+      await local.toggleShapeMosaic()
+      local.currentTool.value = 'rect'
+      local.startDraw({ x: 100, y: 100 })
+      local.draw({ x: 300, y: 200 })
+      local.endDraw()
+      const action = local.findActionAt({ x: 200, y: 100 })!.action
+      expect(action.fillMode).toBe('mosaic')
+
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      // Nothing to mask with, so the block must still cover its area.
+      expect(action.fillMode).toBeUndefined()
+      expect(action.fill).toBe(1)
+      local.destroy()
+    })
+
+    it('reports unsupported and leaves the shape alone when the desktop is unreadable', async () => {
+      const { drawing: local } = setup({ sampleDesktop: vi.fn(async () => null) })
+      const action = drawRect(local)
+      local.setSelection([action])
+
+      await expect(local.toggleShapeMosaic()).resolves.toBe('unsupported')
+      expect(action.fillMode).toBeUndefined()
+      expect(action.mosaic).toBeUndefined()
+      local.destroy()
+    })
+
+    it('ignores M for a selection without a fillable shape', async () => {
+      const sample = vi.fn(async (_rect: MosaicRect) => createMockCanvas())
+      const { drawing: local } = setup({ sampleDesktop: sample })
+      local.currentTool.value = 'pen'
+      local.startDraw({ x: 10, y: 10 })
+      local.draw({ x: 60, y: 20 })
+      local.endDraw()
+      const pen = local.findActionAt({ x: 30, y: 15 })!.action
+      local.setSelection([pen])
+
+      await expect(local.toggleShapeMosaic()).resolves.toBe('none')
+      expect(sample).not.toHaveBeenCalled()
+      expect(local.shapeFillMode.value).toBe('color')
+      local.destroy()
+    })
+
+    it('never runs a commit read while a preview read is still in flight', async () => {
+      let active = 0
+      let maxActive = 0
+      const resolvers: (() => void)[] = []
+      const sample = vi.fn((_rect: MosaicRect, _mode: string) => {
+        active++
+        maxActive = Math.max(maxActive, active)
+        return new Promise<HTMLCanvasElement | null>((resolve) => {
+          resolvers.push(() => {
+            active--
+            resolve(createMockCanvas())
+          })
+        })
+      })
+      const { drawing: local } = setup({ sampleDesktop: sample })
+      await local.toggleShapeMosaic()
+      local.currentTool.value = 'rect'
+      local.startDraw({ x: 100, y: 100 })
+      local.draw({ x: 300, y: 200 })
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(sample).toHaveBeenCalledTimes(1)
+
+      local.endDraw()
+      // The drop queues its read behind the preview instead of starting a second one.
+      expect(sample).toHaveBeenCalledTimes(1)
+      resolvers.shift()!()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(sample).toHaveBeenCalledTimes(2)
+      expect(sample.mock.calls[1][1]).toBe('commit')
+      resolvers.shift()!()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(maxActive).toBe(1)
+      local.destroy()
+    })
+
+    it('re-samples pasted clones at their cascaded position', async () => {
+      const sample = vi.fn(async (_rect: MosaicRect) => createMockCanvas())
+      const { drawing: local } = setup({ sampleDesktop: sample })
+      await local.toggleShapeMosaic()
+      const action = drawRect(local)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      sample.mockClear()
+
+      local.setSelection([action])
+      local.copySelection()
+      local.pasteClipboard()
+      const first = local.selectedActions.value[0]
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      local.pasteClipboard()
+      const second = local.selectedActions.value[0]
+      await new Promise((resolve) => setTimeout(resolve, 0))
+
+      // A pasted mask now covers a different region than the one it sampled.
+      expect(sample.mock.calls).toEqual([
+        [{ x: 112, y: 112, width: 200, height: 100 }, 'commit'],
+        [{ x: 124, y: 124, width: 200, height: 100 }, 'commit'],
+      ])
+      expect(first.mosaic?.rect).toEqual({ x: 112, y: 112, width: 200, height: 100 })
+      expect(second.mosaic?.rect).toEqual({ x: 124, y: 124, width: 200, height: 100 })
+      expect(first.mosaic?.source).not.toBe(second.mosaic?.source)
+      local.destroy()
+    })
+
+    it('re-samples a corner-resized mosaic block over the new box', async () => {
+      const sample = vi.fn(async (_rect: MosaicRect) => createMockCanvas())
+      const { drawing: local } = setup({ sampleDesktop: sample })
+      const action = drawRect(local)
+      local.setSelection([action])
+      await expect(local.toggleShapeMosaic()).resolves.toBe('mosaic')
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      sample.mockClear()
+
+      local.beginReshape(action, 'br', { x: 300, y: 200 })
+      local.updateReshape({ x: 360, y: 260 })
+      local.endReshape()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+
+      expect(sample).toHaveBeenCalledTimes(1)
+      expect(sample.mock.calls[0][0]).toMatchObject({ x: 100, y: 100, width: 260, height: 160 })
+      expect(action.mosaic?.rect).toMatchObject({ x: 100, y: 100, width: 260, height: 160 })
+      local.destroy()
     })
   })
 })

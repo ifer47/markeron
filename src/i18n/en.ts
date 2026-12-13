@@ -27,6 +27,8 @@ export default {
     shapeBorderOn: 'Border on',
     shapeBorderOff: 'No border',
     shapeBorderNeedsFill: 'Press F to add a fill first',
+    shapeMosaicOn: 'Mosaic mask',
+    shapeMosaicUnsupported: 'Screen unreadable, mosaic unavailable',
   },
   toolDesc: {
     select:
@@ -36,9 +38,9 @@ export default {
     laser: 'Temporary ink that fades away; press 8 again to switch crosshair / dot cursor',
     arrow:
       'Arrow pointer line; press 3 again to switch crosshair / dot cursor; drag the midpoint to bend; D cycles dash style',
-    rect: 'Rectangle; press 4 again to switch crosshair / dot cursor; D cycles dash style; F / Shift+F steps fill opacity',
+    rect: 'Rectangle; press 4 again to switch crosshair / dot cursor; D cycles dash style; F / Shift+F steps fill opacity (on a mask, F returns to a color fill); M switches to a mosaic mask',
     ellipse:
-      'Ellipse; press 5 again to switch crosshair / dot cursor; D cycles dash style; F / Shift+F steps fill opacity',
+      'Ellipse; press 5 again to switch crosshair / dot cursor; D cycles dash style; F / Shift+F steps fill opacity (on a mask, F returns to a color fill); M switches to a mosaic mask',
     line: 'Straight line segment; press 6 again to switch crosshair / dot cursor; drag the midpoint to bend; D cycles dash style',
     eraser: 'Stroke or object erase; press 7 again to switch',
     text: 'Double-click to place, scroll to resize',

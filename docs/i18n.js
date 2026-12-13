@@ -191,9 +191,9 @@
       'helpPage.tools.arrowDesc':
         'Arrow pointer line; select it and drag the midpoint to bend; <kbd>D</kbd> cycles dash style. Turn on Reverse arrow direction in Settings → General to put the head where you press',
       'helpPage.tools.rect': 'Rectangle',
-      'helpPage.tools.rectDesc': 'Rectangle; <kbd>D</kbd> cycles dash style; <kbd>F</kbd> / <kbd>Shift</kbd>+<kbd>F</kbd> steps fill opacity',
+      'helpPage.tools.rectDesc': 'Rectangle; <kbd>D</kbd> cycles dash style; <kbd>F</kbd> / <kbd>Shift</kbd>+<kbd>F</kbd> steps fill opacity (on a mask, <kbd>F</kbd> returns to a color fill); <kbd>M</kbd> switches to a mosaic mask',
       'helpPage.tools.ellipse': 'Ellipse',
-      'helpPage.tools.ellipseDesc': 'Ellipse; <kbd>D</kbd> cycles dash style; <kbd>F</kbd> / <kbd>Shift</kbd>+<kbd>F</kbd> steps fill opacity',
+      'helpPage.tools.ellipseDesc': 'Ellipse; <kbd>D</kbd> cycles dash style; <kbd>F</kbd> / <kbd>Shift</kbd>+<kbd>F</kbd> steps fill opacity (on a mask, <kbd>F</kbd> returns to a color fill); <kbd>M</kbd> switches to a mosaic mask',
       'helpPage.tools.line': 'Line',
       'helpPage.tools.lineDesc':
         'Straight line segment; select it and drag the midpoint to bend; <kbd>D</kbd> cycles dash style',
@@ -223,6 +223,8 @@
       'helpPage.session.dashKeys': '<kbd>D</kbd> / <kbd>Shift</kbd>+<kbd>D</kbd>',
       'helpPage.session.fill': 'Fill',
       'helpPage.session.fillKeys': '<kbd>F</kbd> / <kbd>Shift</kbd>+<kbd>F</kbd>',
+      'helpPage.session.mosaic': 'Mosaic',
+      'helpPage.session.mosaicKeys': '<kbd>M</kbd>',
       'helpPage.session.border': 'Border',
       'helpPage.session.copy': 'Copy screen',
       'helpPage.session.copyKeys': `${copyCombo} <span class="help-key-sep" aria-hidden="true">/</span> ${copyComboMac}`,
@@ -231,7 +233,7 @@
       'helpPage.session.dashHint':
         'Cycle solid → dashed → dotted for pen, line, arrow, rectangle, and ellipse; with a selection, edits the selected shapes. Shift+D reverses.',
       'helpPage.session.fillHint':
-        'Step rectangles and ellipses through outline → 25% → 50% → 75% → solid fill: translucent to highlight an area without hiding it, solid to cover content on screen; with a selection, edits the selected shapes. Shift+F reverses; B hides or shows the border of a filled shape.',
+        'Step rectangles and ellipses through outline → 25% → 50% → 75% → solid fill: translucent to highlight an area without hiding it, solid to cover content on screen; with a selection, edits the selected shapes. Shift+F reverses; filled shapes start borderless and B shows or hides the border; M switches the shape to an opaque mosaic mask sampled from the desktop under it; F returns it to a normal color fill.',
       'helpPage.draw.eyebrow': '05',
       'helpPage.draw.title': 'Drawing modifiers, colors & whiteboard',
       'helpPage.draw.lead':
@@ -256,6 +258,8 @@
       'helpPage.draw.dashKeys': '<kbd>D</kbd> / <kbd>Shift</kbd>+<kbd>D</kbd>',
       'helpPage.draw.fill': 'Fill',
       'helpPage.draw.fillKeys': '<kbd>F</kbd> / <kbd>Shift</kbd>+<kbd>F</kbd>',
+      'helpPage.draw.mosaic': 'Mosaic mask',
+      'helpPage.draw.mosaicKeys': '<kbd>M</kbd>',
       'helpPage.draw.border': 'Border',
       'helpPage.draw.rightClick': 'Hold to erase (release restores tool)',
       'helpPage.draw.rightClickKeys': 'Hold right-click',
@@ -600,9 +604,9 @@
       'helpPage.tools.arrowDesc':
         '带箭头指示线；选中后拖中点可弯曲；按 <kbd>D</kbd> 循环线型；在「设置 → 常规」打开「反转箭头方向」后，按下处即为箭头尖',
       'helpPage.tools.rect': '矩形',
-      'helpPage.tools.rectDesc': '矩形；按 <kbd>D</kbd> 循环线型；按 <kbd>F</kbd> / <kbd>Shift</kbd>+<kbd>F</kbd> 切换填充透明度',
+      'helpPage.tools.rectDesc': '矩形；按 <kbd>D</kbd> 循环线型；按 <kbd>F</kbd> / <kbd>Shift</kbd>+<kbd>F</kbd> 切换填充透明度（马赛克下按 <kbd>F</kbd> 切回颜色填充）；按 <kbd>M</kbd> 改为马赛克打码',
       'helpPage.tools.ellipse': '椭圆',
-      'helpPage.tools.ellipseDesc': '椭圆；按 <kbd>D</kbd> 循环线型；按 <kbd>F</kbd> / <kbd>Shift</kbd>+<kbd>F</kbd> 切换填充透明度',
+      'helpPage.tools.ellipseDesc': '椭圆；按 <kbd>D</kbd> 循环线型；按 <kbd>F</kbd> / <kbd>Shift</kbd>+<kbd>F</kbd> 切换填充透明度（马赛克下按 <kbd>F</kbd> 切回颜色填充）；按 <kbd>M</kbd> 改为马赛克打码',
       'helpPage.tools.line': '直线',
       'helpPage.tools.lineDesc': '直线段；选中后拖中点可弯曲；按 <kbd>D</kbd> 循环线型',
       'helpPage.tools.eraser': '橡皮擦',
@@ -631,6 +635,8 @@
       'helpPage.session.dashKeys': '<kbd>D</kbd> / <kbd>Shift</kbd>+<kbd>D</kbd>',
       'helpPage.session.fill': '填充',
       'helpPage.session.fillKeys': '<kbd>F</kbd> / <kbd>Shift</kbd>+<kbd>F</kbd>',
+      'helpPage.session.mosaic': '马赛克打码',
+      'helpPage.session.mosaicKeys': '<kbd>M</kbd>',
       'helpPage.session.border': '边框',
       'helpPage.session.copy': '复制屏幕',
       'helpPage.session.copyKeys': `${copyCombo} <span class="help-key-sep" aria-hidden="true">/</span> ${copyComboMac}`,
@@ -638,7 +644,7 @@
         '画笔、激光笔与箭头 / 矩形 / 椭圆 / 直线共用粗细；荧光笔、橡皮擦各自独立；文字与序号共用字号组；选中图形时直接修改选中项。',
       'helpPage.session.dashHint':
         '画笔 / 直线 / 箭头 / 矩形 / 椭圆：实线 → 虚线 → 点线；选中图形时直接修改选中项；Shift+D 反向循环。',
-      'helpPage.session.fillHint': '矩形、椭圆：仅边框 → 25% → 50% → 75% → 实色；半透明用来高亮区域且不遮挡内容，实色可用来遮挡屏幕内容；选中图形时直接修改选中项；Shift+F 反向循环；B 隐藏或显示有填充图形的边框。',
+      'helpPage.session.fillHint': '矩形、椭圆：仅边框 → 25% → 50% → 75% → 实色；半透明用来高亮区域且不遮挡内容，实色可用来遮挡屏幕内容；选中图形时直接修改选中项；Shift+F 反向循环；有填充的图形默认无边框，B 显示或隐藏边框；M 改为不透光的马赛克打码，直接取框内桌面画面做遮挡；按 F 可切回普通颜色填充。',
       'helpPage.draw.eyebrow': '05',
       'helpPage.draw.title': '绘制修饰键、颜色与白板',
       'helpPage.draw.lead': '拖动时按住修饰键吸附形状；无需离开画布即可切换颜色与线型。',
@@ -662,6 +668,8 @@
       'helpPage.draw.dashKeys': '<kbd>D</kbd> / <kbd>Shift</kbd>+<kbd>D</kbd>',
       'helpPage.draw.fill': '填充',
       'helpPage.draw.fillKeys': '<kbd>F</kbd> / <kbd>Shift</kbd>+<kbd>F</kbd>',
+      'helpPage.draw.mosaic': '马赛克打码',
+      'helpPage.draw.mosaicKeys': '<kbd>M</kbd>',
       'helpPage.draw.border': '边框',
       'helpPage.draw.rightClick': '按住擦除（松开恢复原工具）',
       'helpPage.draw.rightClickKeys': '按住右键',

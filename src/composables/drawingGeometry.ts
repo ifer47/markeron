@@ -359,6 +359,22 @@ export function cloneActionWithOffset(action: DrawAction, dx: number, dy: number
     ...(action.rotation != null ? { rotation: action.rotation } : {}),
     // Style object is mutated in place by the outline controls — clones must own it.
     ...(action.textOutline ? { textOutline: { ...action.textOutline } } : {}),
+    // Mosaic clones share the captured pixels but get their own tile cache: two shapes at
+    // different sizes would otherwise keep resizing one shared cache canvas per repaint.
+    // The recorded sample box moves with the clone so it still paints where it was read.
+    ...(action.mosaic
+      ? {
+          mosaic: {
+            source: action.mosaic.source,
+            rect: {
+              x: action.mosaic.rect.x + dx,
+              y: action.mosaic.rect.y + dy,
+              width: action.mosaic.rect.width,
+              height: action.mosaic.rect.height,
+            },
+          },
+        }
+      : {}),
     bbox: action.bbox
       ? {
           x1: action.bbox.x1 + dx,

@@ -10,7 +10,10 @@ import {
   type Point,
   type DrawingSceneSnapshot,
   type InputPointLike,
+  type MosaicSampleMode,
 } from '../composables/useDrawing'
+import type { MosaicRect } from '../utils/mosaic'
+import { sampleDesktopRegion } from '../composables/desktopSample'
 import type { SelectionMode, TextOutlineStyle } from '../composables/drawingTypes'
 import { useTooltip } from '../composables/useTooltip'
 import {
@@ -448,10 +451,13 @@ const {
   cycleSelectedDashStyle,
   shapeFill,
   setShapeFill,
+  shapeFillMode,
+  setShapeFillMode,
   cycleSelectedFill,
   shapeBorderless,
   setShapeBorderless,
   toggleSelectedBorder,
+  toggleShapeMosaic,
   setSelectedColor,
   cycleSelectedColor,
   setSelectedLineWidth,
@@ -514,7 +520,7 @@ const {
   updateReshape,
   endReshape,
   destroy,
-} = useDrawing(historyCanvasRef, previewCanvasRef)
+} = useDrawing(historyCanvasRef, previewCanvasRef, { sampleDesktop: sampleDesktopForMosaic })
 
 const textFontSize = computed(() => textSizeForLineWidth(lineWidth.value))
 const eraserCursorSize = computed(() => eraserCursorDiameter(lineWidth.value))
@@ -787,6 +793,9 @@ async function enterWhiteboardMode(options?: { fromDefaultEntry?: boolean }) {
     logActionEvent('canvas hard reset', { reason: 'whiteboard-entry' })
   }
   whiteboardMode.value = true
+  // The board covers the desktop, so a mosaic armed earlier could never sample here and
+  // would silently degrade to a solid block; drop the mode so the next M reads as new.
+  setShapeFillMode('color')
   showQuickColors.value = false
   textBoxPos.value = null
   void syncWhiteboardMode(true)
@@ -2211,6 +2220,50 @@ function showShapeFillTip() {
   else showTip(t('tools.shapeFillLevel', { percent: String(Math.round(fill * 100)) }))
 }
 
+/**
+ * Mosaic fill reads the desktop under the shape. The whiteboard paints its own opaque
+ * background over that desktop, so a sample there would paste the user's real screen onto
+ * the board — refuse it and let the block keep its flat fill instead.
+ */
+async function sampleDesktopForMosaic(rect: MosaicRect, mode: MosaicSampleMode): Promise<HTMLCanvasElement | null> {
+  if (whiteboardMode.value) return null
+  // Inside the static zoom the overlay shows a magnified frozen frame, while a desktop
+  // read only sees what is *behind* the overlay: the sample would not match the pixels
+  // under the shape. Keep the flat fill instead of painting unrelated content.
+  if (zoomPhase.value !== 'off') return null
+  // The live preview runs while the pointer is down, so it must never hide the overlay.
+  return sampleDesktopRegion(rect, { requireExclusion: mode === 'preview' })
+}
+
+/** A press that is still sampling owns the arm; a second press must not queue another read. */
+let mosaicTogglePending = false
+
+async function toggleShapeMosaicFill(reason: 'keyboard' = 'keyboard') {
+  // The whiteboard covers the desktop, so refusing here keeps M from arming a mode that
+  // could only ever fall back to a flat block (and would never read the real screen).
+  if (whiteboardMode.value) {
+    showTip(t('tools.shapeMosaicUnsupported'))
+    logActionEvent('shape mosaic refused', { reason, whiteboard: true })
+    return
+  }
+  if (mosaicTogglePending) return
+  mosaicTogglePending = true
+  try {
+    const result = await toggleShapeMosaic()
+    if (result === 'none') return
+    if (result === 'unsupported') {
+      showTip(t('tools.shapeMosaicUnsupported'))
+      logActionEvent('shape mosaic refused', { reason })
+      return
+    }
+    // M is one-way: it only arms the mask. F is the way back to a color fill.
+    showTip(t('tools.shapeMosaicOn'))
+    logActionEvent('shape mosaic armed', { reason })
+  } finally {
+    mosaicTogglePending = false
+  }
+}
+
 function cycleShapeFill(direction: 1 | -1 = 1, reason: 'keyboard' = 'keyboard') {
   // A selection wins over the session fill: F edits the selected shapes instead
   // of only preparing the next one. Skip it while a gesture owns the canvas —
@@ -2225,6 +2278,14 @@ function cycleShapeFill(direction: 1 | -1 = 1, reason: 'keyboard' = 'keyboard') 
     // A selection without rect / ellipse: do nothing. Changing the next shape's fill
     // here would read as an edit of the selection.
     if (selectedActions.value.length > 0) return
+  }
+  // F is the color-fill control: on an armed mosaic it returns to a solid color fill;
+  // further presses step the usual opacity levels.
+  if (shapeFillMode.value === 'mosaic') {
+    setShapeFill(1)
+    showShapeFillTip()
+    logActionEvent('shape fill cycled', { fill: shapeFill.value, direction, reason, target: 'mosaic' })
+    return
   }
   // Any tool may set the session fill: Ctrl / Shift + drag draws a temporary
   // rect / ellipse from every drawing tool.
@@ -2308,6 +2369,9 @@ const handleDrawingKeyDown = createKeyDownHandler(
     cycleShapeDash,
     cycleShapeFill,
     toggleShapeBorder,
+    toggleShapeMosaic: () => {
+      void toggleShapeMosaicFill('keyboard')
+    },
     nudgeSelected,
     selectAll: () => {
       selectAllAnnotations('keyboard')

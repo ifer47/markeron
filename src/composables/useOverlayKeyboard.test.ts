@@ -60,6 +60,7 @@ function createActions(): KeyboardActions & { calls: Record<string, unknown[][]>
     cycleShapeDash: make('cycleShapeDash') as KeyboardActions['cycleShapeDash'],
     cycleShapeFill: make('cycleShapeFill') as KeyboardActions['cycleShapeFill'],
     toggleShapeBorder: make('toggleShapeBorder') as KeyboardActions['toggleShapeBorder'],
+    toggleShapeMosaic: make('toggleShapeMosaic') as KeyboardActions['toggleShapeMosaic'],
     nudgeSelected: make('nudgeSelected') as KeyboardActions['nudgeSelected'],
     selectAll: make('selectAll') as KeyboardActions['selectAll'],
     toggleSelectAll: make('toggleSelectAll') as KeyboardActions['toggleSelectAll'],
@@ -666,6 +667,26 @@ describe('useOverlayKeyboard', () => {
       handler(key('b', { metaKey: true }))
       handler(key('b', { altKey: true }))
       expect(actions.calls.toggleShapeBorder).toHaveLength(0)
+    })
+  })
+
+  describe('shape mosaic toggle', () => {
+    it('M switches rect / ellipse to a mosaic fill', () => {
+      handler(key('m'))
+      handler(key('M'))
+      expect(actions.calls.toggleShapeMosaic).toHaveLength(2)
+    })
+
+    it('ignores auto-repeat so holding M cannot sample the desktop repeatedly', () => {
+      handler(key('m', { repeat: true }))
+      expect(actions.calls.toggleShapeMosaic).toHaveLength(0)
+    })
+
+    it('ignores Ctrl/Cmd/Alt+M chords', () => {
+      handler(key('m', { ctrlKey: true }))
+      handler(key('m', { metaKey: true }))
+      handler(key('m', { altKey: true }))
+      expect(actions.calls.toggleShapeMosaic).toHaveLength(0)
     })
   })
 

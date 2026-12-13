@@ -71,6 +71,8 @@ export interface KeyboardActions {
   cycleShapeFill?: (direction: 1 | -1) => void
   /** Toggle the border of filled rect / ellipse (B). */
   toggleShapeBorder?: () => void
+  /** Toggle the mosaic fill of rect / ellipse (M): desktop tiles instead of a flat color. */
+  toggleShapeMosaic?: () => void
   /** Arrow-key nudge of the current selection (Shift = 10px). */
   nudgeSelected?: (dx: number, dy: number) => boolean
   /** Select every annotation (Ctrl/⌘+A). */
@@ -317,6 +319,16 @@ export function createKeyDownHandler(ctx: KeyboardContext, actions: KeyboardActi
       e.preventDefault()
       if (e.repeat) return
       actions.toggleShapeBorder?.()
+      return
+    }
+
+    // Mosaic fill for rect / ellipse: M, from any tool, so Ctrl / Shift + drag temporary
+    // shapes pick it up. Same guard shape as B: no modifiers (Ctrl+M / Alt+M pass), no
+    // auto-repeat (a sample is taken per press).
+    if ((e.key === 'm' || e.key === 'M') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault()
+      if (e.repeat) return
+      actions.toggleShapeMosaic?.()
       return
     }
 

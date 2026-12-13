@@ -6,7 +6,9 @@ import {
   computeTextBbox,
   computeStampBbox,
   bboxesIntersect,
-  actionIntersectsPolygon,
+  actionSelectedByLasso,
+  actionSelectedByRect,
+  prepareLassoPolygon,
   cloneActionWithOffset,
   getShapeRotation,
   offsetAttachedErasers,
@@ -2150,28 +2152,36 @@ export function useDrawing(
     return next
   }
 
+  /**
+   * Actions enclosed by a rectangular marquee (≥ 80% of arc length for strokes /
+   * outlines, ≥ 60% of area for filled shapes, text, and stamps), matching lasso
+   * selection so boxing an inner shape leaves long crossing strokes and background
+   * blocks untouched.
+   */
   function findActionsInRect(rect: SelectionRect): DrawAction[] {
     const r = normalizeSelectionRect(rect)
     const hits: DrawAction[] = []
     for (const action of history) {
       const bbox = resolveActionBbox(action)
       if (!bbox) continue
-      if (bboxesIntersect(bbox, r)) hits.push(action)
+      if (actionSelectedByRect(action, r, bbox)) hits.push(action)
     }
     return hits
   }
 
   /**
-   * Actions touched by a free-form lasso outline. A point is enough: the lasso may
-   * enclose a stroke, cross it, or trace only part of the canvas.
+   * Actions enclosed by a free-form lasso outline (≥ 80% of arc length for strokes /
+   * outlines, ≥ 60% of area for filled shapes, text, and stamps), so circling an inner
+   * shape leaves long crossing strokes and background blocks untouched.
    */
   function findActionsInLasso(points: readonly Point[]): DrawAction[] {
-    if (points.length < 3) return []
+    const lasso = prepareLassoPolygon(points)
+    if (!lasso) return []
     const hits: DrawAction[] = []
     for (const action of history) {
       const bbox = resolveActionBbox(action)
       if (!bbox) continue
-      if (actionIntersectsPolygon(action, points, bbox)) hits.push(action)
+      if (actionSelectedByLasso(action, lasso, bbox)) hits.push(action)
     }
     return hits
   }

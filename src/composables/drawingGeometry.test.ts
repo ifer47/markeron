@@ -25,7 +25,9 @@ import {
   inkHalfWidth,
   pointInConvexPolygon,
   pointInPolygon,
-  actionIntersectsPolygon,
+  prepareLassoPolygon,
+  actionSelectedByLasso,
+  actionSelectedByRect,
   distancePointToConvexPolygon,
   distanceSegmentToConvexPolygon,
   convexPolygonsOverlap,
@@ -1777,9 +1779,51 @@ describe('pointInPolygon', () => {
     expect(pointInPolygon({ x: 1, y: 1 }, concave)).toBe(true)
     expect(pointInPolygon({ x: 8, y: 8 }, concave)).toBe(false)
   })
+  it('keeps the double-wrapped interior inside when a lasso overshoots its start', () => {
+    // 1.25 clockwise turns around (50, 50) — top-right quadrant is wrapped twice.
+    const overshot: { x: number; y: number }[] = []
+    for (let i = 0; i <= 40; i++) {
+      const a = (i / 32) * Math.PI * 2
+      overshot.push({ x: 50 + 40 * Math.cos(a), y: 50 + 40 * Math.sin(a) })
+    }
+    expect(pointInPolygon({ x: 50, y: 50 }, overshot)).toBe(true)
+    expect(pointInPolygon({ x: 70, y: 70 }, overshot)).toBe(true)
+    expect(pointInPolygon({ x: 100, y: 50 }, overshot)).toBe(false)
+  })
 })
 
-describe('actionIntersectsPolygon', () => {
+describe('prepareLassoPolygon', () => {
+  it('rejects degenerate trails with fewer than three vertices or zero area', () => {
+    expect(prepareLassoPolygon([])).toBeNull()
+    expect(
+      prepareLassoPolygon([
+        { x: 0, y: 0 },
+        { x: 10, y: 10 },
+      ]),
+    ).toBeNull()
+    expect(
+      prepareLassoPolygon([
+        { x: 0, y: 10 },
+        { x: 50, y: 10 },
+        { x: 100, y: 10 },
+      ]),
+    ).toBeNull()
+  })
+
+  it('simplifies dense freehand trails while keeping their bounding box intact', () => {
+    const dense: { x: number; y: number }[] = []
+    for (let i = 0; i < 120; i++) {
+      const a = (i / 120) * Math.PI * 2
+      dense.push({ x: 200 + 80 * Math.cos(a), y: 200 + 80 * Math.sin(a) })
+    }
+    const prepared = prepareLassoPolygon(dense)!
+    expect(prepared).not.toBeNull()
+    expect(prepared.points.length).toBeLessThan(dense.length)
+    expect(prepared.points.length).toBeGreaterThanOrEqual(8)
+  })
+})
+
+describe('actionSelectedByLasso', () => {
   const square = [
     { x: 0, y: 0 },
     { x: 20, y: 0 },
@@ -1787,24 +1831,108 @@ describe('actionIntersectsPolygon', () => {
     { x: 0, y: 20 },
   ]
 
-  it('selects a stroke enclosed by the lasso', () => {
-    const action = makeAction({
+  function circlePoints(cx: number, cy: number, r: number, count = 48) {
+    const pts: { x: number; y: number }[] = []
+    for (let i = 0; i <= count; i++) {
+      const a = (i / count) * Math.PI * 2
+      pts.push({ x: cx + r * Math.cos(a), y: cy + r * Math.sin(a) })
+    }
+    return pts
+  }
+
+  it('selects only the inner circle when an open U-lasso wraps around it across two long crossing lines', () => {
+    const verticalCross = makeAction({
+      points: Array.from({ length: 41 }, (_, i) => ({ x: 200, y: i * 10 })),
+    })
+    const horizontalCross = makeAction({
+      points: Array.from({ length: 41 }, (_, i) => ({ x: i * 10, y: 200 })),
+    })
+    const innerCircle = makeAction({
+      points: circlePoints(200, 200, 45),
+    })
+
+    // Open U-shaped lasso around the inner circle, leaving a small gap at the top.
+    const uLasso: { x: number; y: number }[] = []
+    for (let i = 0; i <= 36; i++) {
+      const a = -Math.PI * 0.3 + (i / 36) * (Math.PI * 1.6)
+      uLasso.push({ x: 200 + 75 * Math.cos(a), y: 200 + 75 * Math.sin(a) })
+    }
+
+    const prepared = prepareLassoPolygon(uLasso)!
+    expect(actionSelectedByLasso(innerCircle, prepared)).toBe(true)
+    expect(actionSelectedByLasso(verticalCross, prepared)).toBe(false)
+    expect(actionSelectedByLasso(horizontalCross, prepared)).toBe(false)
+  })
+
+  it('selects a stroke enclosed by the lasso and rejects a long crossing stroke', () => {
+    const enclosed = makeAction({
       points: [
         { x: 6, y: 6 },
         { x: 14, y: 14 },
       ],
     })
-    expect(actionIntersectsPolygon(action, square)).toBe(true)
-  })
-
-  it('selects a stroke that crosses the lasso boundary', () => {
-    const action = makeAction({
+    const crossing = makeAction({
       points: [
         { x: -20, y: 10 },
         { x: 40, y: 10 },
       ],
     })
-    expect(actionIntersectsPolygon(action, square)).toBe(true)
+    expect(actionSelectedByLasso(enclosed, square)).toBe(true)
+    expect(actionSelectedByLasso(crossing, square)).toBe(false)
+  })
+
+  it('measures 2-point lines by real arc length even when endpoints sit outside', () => {
+    // 100px line with 90px inside [0, 90]×[0, 90] and both endpoints slightly outside.
+    const bigBox = [
+      { x: 5, y: 0 },
+      { x: 95, y: 0 },
+      { x: 95, y: 40 },
+      { x: 5, y: 40 },
+    ]
+    const mostlyInside = makeAction({
+      tool: 'line',
+      points: [
+        { x: 0, y: 20 },
+        { x: 100, y: 20 },
+      ],
+    })
+    const onlyHalfInside = makeAction({
+      tool: 'arrow',
+      points: [
+        { x: 0, y: 20 },
+        { x: 180, y: 20 },
+      ],
+    })
+    expect(actionSelectedByLasso(mostlyInside, bigBox)).toBe(true)
+    expect(actionSelectedByLasso(onlyHalfInside, bigBox)).toBe(false)
+  })
+
+  it('handles single-point pen dots and curved quadratic lines', () => {
+    const dotIn = makeAction({ points: [{ x: 10, y: 10 }] })
+    const dotOut = makeAction({ points: [{ x: 30, y: 10 }] })
+    expect(actionSelectedByLasso(dotIn, square)).toBe(true)
+    expect(actionSelectedByLasso(dotOut, square)).toBe(false)
+
+    // Bent line whose curve bows outside the lasso even though both endpoints are inside.
+    const bowedOut = makeAction({
+      tool: 'line',
+      points: [
+        { x: 2, y: 10 },
+        { x: 10, y: -120 },
+        { x: 18, y: 10 },
+      ],
+    })
+    expect(actionSelectedByLasso(bowedOut, square)).toBe(false)
+
+    const bowedIn = makeAction({
+      tool: 'arrow',
+      points: [
+        { x: 2, y: 10 },
+        { x: 10, y: 18 },
+        { x: 18, y: 10 },
+      ],
+    })
+    expect(actionSelectedByLasso(bowedIn, square)).toBe(true)
   })
 
   it('ignores a stroke completely outside the lasso', () => {
@@ -1814,16 +1942,25 @@ describe('actionIntersectsPolygon', () => {
         { x: 120, y: 120 },
       ],
     })
-    expect(actionIntersectsPolygon(action, square)).toBe(false)
+    expect(actionSelectedByLasso(action, square)).toBe(false)
   })
 
-  it('uses the supplied text bounds so wide text counts as covered', () => {
-    const action = makeAction({ tool: 'text', text: 'wide', fontSize: 20, points: [{ x: 5, y: 10 }] })
+  it('uses the supplied text bounds fallback and requires majority area for wide text', () => {
+    const smallText = makeAction({ tool: 'text', text: 'ok', fontSize: 20, points: [{ x: 5, y: 10 }] })
     const textBounds = { x1: 2, y1: 2, x2: 18, y2: 18 }
-    expect(actionIntersectsPolygon(action, square, textBounds)).toBe(true)
+    expect(actionSelectedByLasso(smallText, square, textBounds)).toBe(true)
+
+    const wideText = makeAction({
+      tool: 'text',
+      text: 'very wide annotation text',
+      fontSize: 20,
+      textWidth: 260,
+      points: [{ x: 5, y: 10 }],
+    })
+    expect(actionSelectedByLasso(wideText, square)).toBe(false)
   })
 
-  it('does not select a hollow shape whose empty middle the lasso only encloses', () => {
+  it('does not select a hollow shape when only its empty middle or one edge is inside', () => {
     const rect = makeAction({
       tool: 'rect',
       points: [
@@ -1838,6 +1975,256 @@ describe('actionIntersectsPolygon', () => {
       { x: 80, y: 80 },
       { x: 20, y: 80 },
     ]
-    expect(actionIntersectsPolygon(rect, inner, { x1: -20, y1: -20, x2: 120, y2: 120 })).toBe(false)
+    const overOneEdge = [
+      { x: -10, y: 30 },
+      { x: 15, y: 30 },
+      { x: 15, y: 70 },
+      { x: -10, y: 70 },
+    ]
+    const aroundRect = [
+      { x: -10, y: -10 },
+      { x: 110, y: -10 },
+      { x: 110, y: 110 },
+      { x: -10, y: 110 },
+    ]
+    expect(actionSelectedByLasso(rect, inner, { x1: -20, y1: -20, x2: 120, y2: 120 })).toBe(false)
+    expect(actionSelectedByLasso(rect, overOneEdge)).toBe(false)
+    expect(actionSelectedByLasso(rect, aroundRect)).toBe(true)
+  })
+
+  it('selects filled shapes and stamps by area ratio, leaving large background blocks untouched', () => {
+    const bgBlock = makeAction({
+      tool: 'rect',
+      fill: 0.5,
+      points: [
+        { x: 0, y: 0 },
+        { x: 200, y: 200 },
+      ],
+      rectHit: { x0: 0, y0: 0, x1: 200, y1: 200 },
+    })
+    const smallInnerLasso = [
+      { x: 70, y: 70 },
+      { x: 130, y: 70 },
+      { x: 130, y: 130 },
+      { x: 70, y: 130 },
+    ]
+    // ~9% of the background block is inside → not selected.
+    expect(actionSelectedByLasso(bgBlock, smallInnerLasso)).toBe(false)
+
+    // Circular lasso closely framing a filled square clips corners (~78% area ≥ 60%) → selected.
+    const circleAroundSquare = circlePoints(100, 100, 102)
+    expect(actionSelectedByLasso(bgBlock, circleAroundSquare)).toBe(true)
+
+    const filledEllipse = makeAction({
+      tool: 'ellipse',
+      fill: 0.75,
+      points: [
+        { x: 60, y: 60 },
+        { x: 140, y: 140 },
+      ],
+      ellipseHit: { cx: 100, cy: 100, rx: 40, ry: 40 },
+    })
+    const stamp = makeAction({
+      tool: 'stamp',
+      text: '1',
+      fontSize: 24,
+      points: [{ x: 100, y: 100 }],
+    })
+    const aroundCenter = [
+      { x: 55, y: 55 },
+      { x: 145, y: 55 },
+      { x: 145, y: 145 },
+      { x: 55, y: 145 },
+    ]
+    expect(actionSelectedByLasso(filledEllipse, aroundCenter)).toBe(true)
+    expect(actionSelectedByLasso(stamp, aroundCenter)).toBe(true)
+    expect(actionSelectedByLasso(stamp, square)).toBe(false)
+  })
+
+  it('respects shape rotation for hollow and filled shapes', () => {
+    // 100×20 rect centered at (100, 100), rotated 90° so it spans x∈[90,110], y∈[50,150].
+    const rotated = makeAction({
+      tool: 'rect',
+      points: [
+        { x: 50, y: 90 },
+        { x: 150, y: 110 },
+      ],
+      rectHit: { x0: 50, y0: 90, x1: 150, y1: 110 },
+      rotation: Math.PI / 2,
+    })
+    const horizontalBox = [
+      { x: 40, y: 80 },
+      { x: 160, y: 80 },
+      { x: 160, y: 120 },
+      { x: 40, y: 120 },
+    ]
+    const verticalBox = [
+      { x: 80, y: 40 },
+      { x: 120, y: 40 },
+      { x: 120, y: 160 },
+      { x: 80, y: 160 },
+    ]
+    expect(actionSelectedByLasso(rotated, horizontalBox)).toBe(false)
+    expect(actionSelectedByLasso(rotated, verticalBox)).toBe(true)
+  })
+})
+
+describe('actionSelectedByRect', () => {
+  function circlePoints(cx: number, cy: number, r: number, count = 48) {
+    const pts: { x: number; y: number }[] = []
+    for (let i = 0; i <= count; i++) {
+      const a = (i / count) * Math.PI * 2
+      pts.push({ x: cx + r * Math.cos(a), y: cy + r * Math.sin(a) })
+    }
+    return pts
+  }
+
+  it('selects only the inner circle when boxing it across two long crossing lines', () => {
+    const verticalCross = makeAction({
+      points: Array.from({ length: 41 }, (_, i) => ({ x: 200, y: i * 10 })),
+    })
+    const horizontalCross = makeAction({
+      points: Array.from({ length: 41 }, (_, i) => ({ x: i * 10, y: 200 })),
+    })
+    const innerCircle = makeAction({
+      points: circlePoints(200, 200, 45),
+    })
+
+    const box = { x1: 130, y1: 130, x2: 270, y2: 270 }
+    expect(actionSelectedByRect(innerCircle, box)).toBe(true)
+    expect(actionSelectedByRect(verticalCross, box)).toBe(false)
+    expect(actionSelectedByRect(horizontalCross, box)).toBe(false)
+  })
+
+  it('handles reversed drag coordinates and rejects zero-area rectangles', () => {
+    const stroke = makeAction({
+      points: [
+        { x: 20, y: 20 },
+        { x: 40, y: 40 },
+      ],
+    })
+    expect(actionSelectedByRect(stroke, { x1: 50, y1: 50, x2: 10, y2: 10 })).toBe(true)
+    expect(actionSelectedByRect(stroke, { x1: 20, y1: 10, x2: 20, y2: 50 })).toBe(false)
+  })
+
+  it('ignores a diagonal line whose empty bbox corner the marquee touches', () => {
+    const diagonal = makeAction({
+      tool: 'line',
+      points: [
+        { x: 0, y: 0 },
+        { x: 200, y: 200 },
+      ],
+    })
+    expect(actionSelectedByRect(diagonal, { x1: 140, y1: 0, x2: 200, y2: 60 })).toBe(false)
+  })
+
+  it('ignores a hollow container or large filled block when boxing an inner region', () => {
+    const hollowRect = makeAction({
+      tool: 'rect',
+      points: [
+        { x: 0, y: 0 },
+        { x: 200, y: 200 },
+      ],
+      rectHit: { x0: 0, y0: 0, x1: 200, y1: 200 },
+    })
+    const filledBg = makeAction({
+      tool: 'rect',
+      fill: 0.5,
+      points: [
+        { x: 0, y: 0 },
+        { x: 200, y: 200 },
+      ],
+      rectHit: { x0: 0, y0: 0, x1: 200, y1: 200 },
+    })
+    const innerBox = { x1: 60, y1: 60, x2: 140, y2: 140 }
+    expect(actionSelectedByRect(hollowRect, innerBox)).toBe(false)
+    expect(actionSelectedByRect(filledBg, innerBox)).toBe(false)
+
+    // Boxing ≥ 60% of the filled block selects it.
+    expect(actionSelectedByRect(filledBg, { x1: 0, y1: 0, x2: 200, y2: 140 })).toBe(true)
+  })
+
+  it('measures only remaining visible ink when an action has pixel-eraser attachments', () => {
+    // 500px horizontal stroke with its left 350px erased, leaving x∈[350, 500] visible.
+    const eraser = makeAction({
+      tool: 'eraser',
+      lineWidth: 30,
+      points: [
+        { x: 0, y: 100 },
+        { x: 350, y: 100 },
+      ],
+      bbox: { x1: -20, y1: 80, x2: 370, y2: 120 },
+    })
+    const partiallyErased = makeAction({
+      points: [
+        { x: 0, y: 100 },
+        { x: 500, y: 100 },
+      ],
+      attachedErasers: [eraser],
+    })
+
+    // Boxing or lassoing only the visible right fragment selects it.
+    expect(actionSelectedByRect(partiallyErased, { x1: 340, y1: 80, x2: 520, y2: 120 })).toBe(true)
+    expect(
+      actionSelectedByLasso(partiallyErased, [
+        { x: 340, y: 80 },
+        { x: 520, y: 80 },
+        { x: 520, y: 120 },
+        { x: 340, y: 120 },
+      ]),
+    ).toBe(true)
+
+    // Boxing only the erased invisible region does not select it.
+    expect(actionSelectedByRect(partiallyErased, { x1: -10, y1: 80, x2: 340, y2: 120 })).toBe(false)
+
+    // A 100% erased ghost stroke is never selected even when completely enclosed.
+    const fullEraser = makeAction({
+      tool: 'eraser',
+      lineWidth: 30,
+      points: [
+        { x: -10, y: 100 },
+        { x: 510, y: 100 },
+      ],
+      bbox: { x1: -30, y1: 80, x2: 530, y2: 120 },
+    })
+    const ghost = makeAction({
+      points: [
+        { x: 0, y: 100 },
+        { x: 500, y: 100 },
+      ],
+      attachedErasers: [fullEraser],
+    })
+    expect(actionSelectedByRect(ghost, { x1: -50, y1: 50, x2: 550, y2: 150 })).toBe(false)
+  })
+
+  it('computes text and stamp bounds properly when bbox and bounds are omitted', () => {
+    const wideText = makeAction({
+      tool: 'text',
+      text: 'wide annotation text',
+      fontSize: 20,
+      textWidth: 260,
+      points: [{ x: 0, y: 50 }],
+    })
+    // Region starts at x = 30 (past the default 20px anchor pad), covering ~88% of the glyphs.
+    expect(actionSelectedByRect(wideText, { x1: 30, y1: 20, x2: 280, y2: 80 })).toBe(true)
+
+    const bigStamp = makeAction({
+      tool: 'stamp',
+      text: '12',
+      fontSize: 72,
+      points: [{ x: 100, y: 100 }],
+    })
+    expect(actionSelectedByRect(bigStamp, { x1: 40, y1: 40, x2: 160, y2: 160 })).toBe(true)
+  })
+
+  it('never selects non-drawable tools even when fully inside the marquee', () => {
+    const eraser = makeAction({
+      tool: 'eraser',
+      points: [
+        { x: 20, y: 20 },
+        { x: 40, y: 40 },
+      ],
+    })
+    expect(actionSelectedByRect(eraser, { x1: 0, y1: 0, x2: 100, y2: 100 })).toBe(false)
   })
 })

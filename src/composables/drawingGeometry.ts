@@ -264,87 +264,640 @@ export function bboxesIntersect(a: NonNullable<DrawAction['bbox']>, b: NonNullab
   return a.x1 <= b.x2 && a.x2 >= b.x1 && a.y1 <= b.y2 && a.y2 >= b.y1
 }
 
-/** Ray-cast point-in-polygon for an arbitrary (possibly concave) closed outline. */
-export function pointInPolygon(p: Point, polygon: readonly Point[]): boolean {
-  if (polygon.length < 3) return false
-  let inside = false
-  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
-    const a = polygon[i]
-    const b = polygon[j]
-    if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) {
-      inside = !inside
+/**
+ * Minimum fraction of arc length (strokes / outlines) or area (filled shapes, text, stamps)
+ * that must lie inside the selection region (lasso or rectangle marquee) for an action to be
+ * selected. Matches WPF InkCanvas (`LassoSelectionBehavior`: 80% for ink, 60% for area
+ * elements) so selecting an inner shape never drags long crossing lines or background blocks
+ * along with it.
+ */
+export const SELECTION_INK_CONTAINMENT = 0.8
+export const SELECTION_AREA_CONTAINMENT = 0.6
+
+/** Dense freehand trails simplify above this vertex count to keep 60fps preview light. */
+const LASSO_SIMPLIFY_MIN_POINTS = 48
+const LASSO_SIMPLIFY_EPSILON_PX = 1.5
+/** Numerical slack so exact boundary ratios (e.g. 80.00% or 60.00%) pass cleanly. */
+const SELECTION_RATIO_EPSILON = 1e-6
+
+interface SelectionRegion {
+  readonly minX: number
+  readonly minY: number
+  readonly maxX: number
+  readonly maxY: number
+  /** True when the region is convex and equals its own AABB (enables O(1) bbox fast path). */
+  readonly axisAlignedRect: boolean
+  readonly contains: (x: number, y: number) => boolean
+}
+
+type ErasedPointCheck = (x: number, y: number) => boolean
+
+function isSelectableTool(tool: DrawAction['tool']): boolean {
+  return (
+    tool === 'pen' ||
+    tool === 'highlighter' ||
+    tool === 'line' ||
+    tool === 'arrow' ||
+    tool === 'rect' ||
+    tool === 'ellipse' ||
+    tool === 'text' ||
+    tool === 'stamp'
+  )
+}
+
+/** True when `(x, y)` lies inside any pixel-eraser stroke attached to an action. */
+function isPointErasedByAttachments(x: number, y: number, erasers: readonly DrawAction[]): boolean {
+  for (let e = 0; e < erasers.length; e++) {
+    const ae = erasers[e]
+    const pts = ae.points
+    if (pts.length === 0) continue
+    const r = (ae.lineWidth || 0) / 2
+    if (r <= 0) continue
+    const b = ae.bbox
+    if (b && (x < b.x1 || x > b.x2 || y < b.y1 || y > b.y2)) continue
+    if (pts.length === 1) {
+      if (Math.hypot(x - pts[0].x, y - pts[0].y) <= r) return true
+    } else {
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i]
+        const c = pts[i + 1]
+        if (Math.min(a.x, c.x) - r > x || Math.max(a.x, c.x) + r < x) continue
+        if (Math.min(a.y, c.y) - r > y || Math.max(a.y, c.y) + r < y) continue
+        if (distToSeg(x, y, a.x, a.y, c.x, c.y) <= r) return true
+      }
     }
   }
-  return inside
+  return false
+}
+
+export interface LassoPolygon {
+  readonly points: readonly Point[]
+  readonly minX: number
+  readonly minY: number
+  readonly maxX: number
+  readonly maxY: number
 }
 
 /**
- * True when the painted action overlaps a closed lasso polygon: its ink crosses the
- * outline, any of its sample points lies inside, or its whole bounding box is covered.
- *
- * Bounds may be supplied for tools whose cached `bbox` is stale (text is recomputed by
- * the drawing layer), and the edge scan samples the lasso at ~8 px so a fast drag whose
- * pointer events are far apart still catches a stroke it visibly crosses.
+ * Non-zero winding point-in-polygon for an arbitrary (possibly concave or self-overlapping)
+ * closed outline. Identical to ray-casting on simple polygons, while keeping double-wrapped
+ * interiors selected when a freehand lasso overshoots past its start point.
  */
-export function actionIntersectsPolygon(
-  action: DrawAction,
-  polygon: readonly Point[],
-  bounds?: DrawAction['bbox'],
-): boolean {
-  if (polygon.length < 3 || action.points.length === 0) return false
+export function pointInPolygon(p: Point, polygon: readonly Point[]): boolean {
+  const n = polygon.length
+  if (n < 3) return false
+  let winding = 0
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const a = polygon[j]
+    const b = polygon[i]
+    if (a.y <= p.y) {
+      if (b.y > p.y) {
+        const cross = (b.x - a.x) * (p.y - a.y) - (p.x - a.x) * (b.y - a.y)
+        if (cross > 0) winding++
+      }
+    } else if (b.y <= p.y) {
+      const cross = (b.x - a.x) * (p.y - a.y) - (p.x - a.x) * (b.y - a.y)
+      if (cross < 0) winding--
+    }
+  }
+  return winding !== 0
+}
 
-  const bbox = bounds ?? action.bbox ?? computeBbox(action, Math.max(20, (action.lineWidth || 2) / 2 + 10))
-  if (!bbox) return false
+/** Iterative Ramer-Douglas-Peucker simplification for long freehand lasso paths. */
+function simplifyLassoVertices(points: readonly Point[], epsilon: number): readonly Point[] {
+  const n = points.length
+  if (n <= LASSO_SIMPLIFY_MIN_POINTS) return points
 
-  let minX = polygon[0].x
-  let minY = polygon[0].y
+  const keep = new Uint8Array(n)
+  keep[0] = 1
+  keep[n - 1] = 1
+  const stack: number[] = [0, n - 1]
+
+  while (stack.length >= 2) {
+    const end = stack.pop()!
+    const start = stack.pop()!
+    if (end - start <= 1) continue
+
+    const a = points[start]
+    const b = points[end]
+    let maxDist = -1
+    let farthest = -1
+    for (let i = start + 1; i < end; i++) {
+      const d = distToSeg(points[i].x, points[i].y, a.x, a.y, b.x, b.y)
+      if (d > maxDist) {
+        maxDist = d
+        farthest = i
+      }
+    }
+
+    if (maxDist > epsilon && farthest !== -1) {
+      keep[farthest] = 1
+      stack.push(start, farthest, farthest, end)
+    }
+  }
+
+  const out: Point[] = []
+  for (let i = 0; i < n; i++) {
+    if (keep[i]) out.push(points[i])
+  }
+  return out.length >= 3 ? out : points
+}
+
+/**
+ * Prepare a lasso trail once per scan: reject degenerate (< 3 points or zero-area) trails,
+ * compute the bounding box, and thin dense freehand paths for fast containment checks.
+ */
+export function prepareLassoPolygon(points: readonly Point[]): LassoPolygon | null {
+  if (points.length < 3) return null
+  const vertices = simplifyLassoVertices(points, LASSO_SIMPLIFY_EPSILON_PX)
+  let minX = vertices[0].x
+  let minY = vertices[0].y
   let maxX = minX
   let maxY = minY
-  for (let i = 1; i < polygon.length; i++) {
-    const p = polygon[i]
+  for (let i = 1; i < vertices.length; i++) {
+    const p = vertices[i]
     if (p.x < minX) minX = p.x
     if (p.y < minY) minY = p.y
     if (p.x > maxX) maxX = p.x
     if (p.y > maxY) maxY = p.y
   }
-  if (bbox.x2 < minX || bbox.x1 > maxX || bbox.y2 < minY || bbox.y1 > maxY) return false
+  if (maxX - minX < 1e-6 || maxY - minY < 1e-6) return null
+  return { points: vertices, minX, minY, maxX, maxY }
+}
 
-  // The action's own samples inside the lasso (stroke endpoints, shape corners, text anchor).
-  for (const point of action.points) {
-    if (pointInPolygon(point, polygon)) return true
+function lassoRegion(lasso: LassoPolygon): SelectionRegion {
+  const { points, minX, minY, maxX, maxY } = lasso
+  return {
+    minX,
+    minY,
+    maxX,
+    maxY,
+    axisAlignedRect: false,
+    contains: (x, y) => x >= minX && x <= maxX && y >= minY && y <= maxY && pointInPolygon({ x, y }, points),
+  }
+}
+
+function rectRegion(rect: BoxBounds): SelectionRegion | null {
+  const minX = Math.min(rect.x1, rect.x2)
+  const maxX = Math.max(rect.x1, rect.x2)
+  const minY = Math.min(rect.y1, rect.y2)
+  const maxY = Math.max(rect.y1, rect.y2)
+  if (maxX - minX < 1e-6 || maxY - minY < 1e-6) return null
+  return {
+    minX,
+    minY,
+    maxX,
+    maxY,
+    axisAlignedRect: true,
+    contains: (x, y) => x >= minX && x <= maxX && y >= minY && y <= maxY,
+  }
+}
+
+/**
+ * True when at least `threshold` of `polyline`'s visible (non-erased) arc length falls
+ * inside `region`. Long segments are subdivided adaptively so 2-point lines and fast drags
+ * measure containment by real length rather than raw endpoint count.
+ */
+function polylineContainedInRegion(
+  polyline: readonly Point[],
+  region: SelectionRegion,
+  threshold: number,
+  isErased?: ErasedPointCheck,
+): boolean {
+  if (polyline.length === 0) return false
+  if (polyline.length === 1) {
+    const p = polyline[0]
+    if (isErased?.(p.x, p.y)) return false
+    return region.contains(p.x, p.y)
   }
 
-  // A whole action covered by the outline, including empty space between sparse points.
-  // A 3×3 probe (corners, edge midpoints, center) keeps a concave lasso from claiming a
-  // box whose middle it only grazes.
-  const cx = (bbox.x1 + bbox.x2) / 2
-  const cy = (bbox.y1 + bbox.y2) / 2
+  let totalLen = 0
+  for (let i = 0; i < polyline.length - 1; i++) {
+    totalLen += Math.hypot(polyline[i + 1].x - polyline[i].x, polyline[i + 1].y - polyline[i].y)
+  }
+  if (totalLen < 1e-6) {
+    const p = polyline[0]
+    if (isErased?.(p.x, p.y)) return false
+    return region.contains(p.x, p.y)
+  }
+
+  // Keep resolution tight (~3% or better) on short strokes while bounding work on giant scribbles.
+  const stepPx = Math.max(totalLen / 200, Math.min(6, totalLen / 32))
+
+  if (isErased) {
+    let visibleLen = 0
+    let insideLen = 0
+    for (let i = 0; i < polyline.length - 1; i++) {
+      const a = polyline[i]
+      const b = polyline[i + 1]
+      const dx = b.x - a.x
+      const dy = b.y - a.y
+      const segLen = Math.hypot(dx, dy)
+      if (segLen < 1e-9) continue
+
+      const steps = Math.max(1, Math.ceil(segLen / stepPx))
+      const subLen = segLen / steps
+      for (let k = 0; k < steps; k++) {
+        const t = (k + 0.5) / steps
+        const sx = a.x + dx * t
+        const sy = a.y + dy * t
+        if (isErased(sx, sy)) continue
+        visibleLen += subLen
+        if (region.contains(sx, sy)) insideLen += subLen
+      }
+    }
+    return visibleLen > 0 && insideLen >= visibleLen * threshold - SELECTION_RATIO_EPSILON
+  }
+
+  const needed = totalLen * threshold - SELECTION_RATIO_EPSILON
+  const maxOutside = totalLen * (1 - threshold) + SELECTION_RATIO_EPSILON
+
+  let insideLen = 0
+  let outsideLen = 0
+  for (let i = 0; i < polyline.length - 1; i++) {
+    const a = polyline[i]
+    const b = polyline[i + 1]
+    const dx = b.x - a.x
+    const dy = b.y - a.y
+    const segLen = Math.hypot(dx, dy)
+    if (segLen < 1e-9) continue
+
+    const steps = Math.max(1, Math.ceil(segLen / stepPx))
+    const subLen = segLen / steps
+    for (let k = 0; k < steps; k++) {
+      const t = (k + 0.5) / steps
+      if (region.contains(a.x + dx * t, a.y + dy * t)) {
+        insideLen += subLen
+        if (insideLen >= needed) return true
+      } else {
+        outsideLen += subLen
+        if (outsideLen > maxOutside) return false
+      }
+    }
+  }
+  return insideLen >= needed
+}
+
+/**
+ * True when at least `threshold` of a (possibly rotated) rectangle's visible interior area
+ * lies inside `region`, measured over a stratified grid of cell centres.
+ */
+function rectAreaContainedInRegion(
+  box: BoxBounds,
+  cx: number,
+  cy: number,
+  rot: number,
+  region: SelectionRegion,
+  threshold: number,
+  isErased?: ErasedPointCheck,
+): boolean {
+  const width = box.x2 - box.x1
+  const height = box.y2 - box.y1
+  if (width < 1e-6 && height < 1e-6) {
+    if (isErased?.(cx, cy)) return false
+    return region.contains(cx, cy)
+  }
+  if (width < 1e-6 || height < 1e-6) {
+    const a = rotatePointAround({ x: box.x1, y: box.y1 }, cx, cy, rot)
+    const b = rotatePointAround({ x: box.x2, y: box.y2 }, cx, cy, rot)
+    return polylineContainedInRegion([a, b], region, threshold, isErased)
+  }
+
+  const cols = width < 2 ? 1 : Math.min(24, Math.max(6, Math.ceil(width / 8)))
+  const rows = height < 2 ? 1 : Math.min(24, Math.max(6, Math.ceil(height / 8)))
+  const cos = rot !== 0 ? Math.cos(rot) : 1
+  const sin = rot !== 0 ? Math.sin(rot) : 0
+
+  if (isErased) {
+    let visible = 0
+    let inside = 0
+    for (let r = 0; r < rows; r++) {
+      const ly = box.y1 + ((r + 0.5) / rows) * height
+      const dy = ly - cy
+      for (let c = 0; c < cols; c++) {
+        const lx = box.x1 + ((c + 0.5) / cols) * width
+        const dx = lx - cx
+        const wx = rot !== 0 ? cx + dx * cos - dy * sin : lx
+        const wy = rot !== 0 ? cy + dx * sin + dy * cos : ly
+        if (isErased(wx, wy)) continue
+        visible++
+        if (region.contains(wx, wy)) inside++
+      }
+    }
+    return visible > 0 && inside >= visible * threshold - SELECTION_RATIO_EPSILON
+  }
+
+  const total = cols * rows
+  const needed = total * threshold - SELECTION_RATIO_EPSILON
+  const maxOutside = total * (1 - threshold) + SELECTION_RATIO_EPSILON
+
+  let inside = 0
+  let outside = 0
+  for (let r = 0; r < rows; r++) {
+    const ly = box.y1 + ((r + 0.5) / rows) * height
+    const dy = ly - cy
+    for (let c = 0; c < cols; c++) {
+      const lx = box.x1 + ((c + 0.5) / cols) * width
+      const dx = lx - cx
+      const wx = rot !== 0 ? cx + dx * cos - dy * sin : lx
+      const wy = rot !== 0 ? cy + dx * sin + dy * cos : ly
+      if (region.contains(wx, wy)) {
+        inside++
+        if (inside >= needed) return true
+      } else {
+        outside++
+        if (outside > maxOutside) return false
+      }
+    }
+  }
+  return inside >= needed
+}
+
+/**
+ * True when at least `threshold` of a (possibly rotated) filled ellipse's visible area lies
+ * inside `region`, measured over uniform cell centres inside the unit disc.
+ */
+function ellipseAreaContainedInRegion(
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+  rot: number,
+  region: SelectionRegion,
+  threshold: number,
+  isErased?: ErasedPointCheck,
+): boolean {
+  if (rx < 1e-6 && ry < 1e-6) {
+    if (isErased?.(cx, cy)) return false
+    return region.contains(cx, cy)
+  }
+  if (rx < 1e-6 || ry < 1e-6) {
+    const a = rotatePointAround({ x: cx - rx, y: cy - ry }, cx, cy, rot)
+    const b = rotatePointAround({ x: cx + rx, y: cy + ry }, cx, cy, rot)
+    return polylineContainedInRegion([a, b], region, threshold, isErased)
+  }
+
+  const cols = rx < 1 ? 1 : Math.min(24, Math.max(8, Math.ceil((rx * 2) / 8)))
+  const rows = ry < 1 ? 1 : Math.min(24, Math.max(8, Math.ceil((ry * 2) / 8)))
+  const cos = rot !== 0 ? Math.cos(rot) : 1
+  const sin = rot !== 0 ? Math.sin(rot) : 0
+
+  if (isErased) {
+    let visible = 0
+    let inside = 0
+    for (let r = 0; r < rows; r++) {
+      const ny = ((r + 0.5) / rows) * 2 - 1
+      const ny2 = ny * ny
+      const dy = ny * ry
+      for (let c = 0; c < cols; c++) {
+        const nx = ((c + 0.5) / cols) * 2 - 1
+        if (nx * nx + ny2 > 1) continue
+        const dx = nx * rx
+        const wx = rot !== 0 ? cx + dx * cos - dy * sin : cx + dx
+        const wy = rot !== 0 ? cy + dx * sin + dy * cos : cy + dy
+        if (isErased(wx, wy)) continue
+        visible++
+        if (region.contains(wx, wy)) inside++
+      }
+    }
+    return visible > 0 && inside >= visible * threshold - SELECTION_RATIO_EPSILON
+  }
+
+  // Count cells inside the ellipse first so early exit knows exact totals.
+  let total = 0
+  for (let r = 0; r < rows; r++) {
+    const ny = ((r + 0.5) / rows) * 2 - 1
+    const ny2 = ny * ny
+    for (let c = 0; c < cols; c++) {
+      const nx = ((c + 0.5) / cols) * 2 - 1
+      if (nx * nx + ny2 <= 1) total++
+    }
+  }
+  if (total === 0) return region.contains(cx, cy)
+
+  const needed = total * threshold - SELECTION_RATIO_EPSILON
+  const maxOutside = total * (1 - threshold) + SELECTION_RATIO_EPSILON
+
+  let inside = 0
+  let outside = 0
+  for (let r = 0; r < rows; r++) {
+    const ny = ((r + 0.5) / rows) * 2 - 1
+    const ny2 = ny * ny
+    const dy = ny * ry
+    for (let c = 0; c < cols; c++) {
+      const nx = ((c + 0.5) / cols) * 2 - 1
+      if (nx * nx + ny2 > 1) continue
+      const dx = nx * rx
+      const wx = rot !== 0 ? cx + dx * cos - dy * sin : cx + dx
+      const wy = rot !== 0 ? cy + dx * sin + dy * cos : cy + dy
+      if (region.contains(wx, wy)) {
+        inside++
+        if (inside >= needed) return true
+      } else {
+        outside++
+        if (outside > maxOutside) return false
+      }
+    }
+  }
+  return inside >= needed
+}
+
+function actionContainedInRegion(action: DrawAction, region: SelectionRegion, bounds?: DrawAction['bbox']): boolean {
+  if (action.points.length === 0 || !isSelectableTool(action.tool)) return false
+
+  const bbox =
+    bounds ??
+    action.bbox ??
+    (action.tool === 'text'
+      ? computeTextBbox(action)
+      : action.tool === 'stamp'
+        ? computeStampBbox(action)
+        : computeBbox(action, Math.max(20, (action.lineWidth || 2) / 2 + 10)))
+  if (!bbox) return false
+  if (bbox.x2 < region.minX || bbox.x1 > region.maxX || bbox.y2 < region.minY || bbox.y1 > region.maxY) return false
+
+  const erasers = action.attachedErasers?.length ? action.attachedErasers : null
+  // O(1) fast path for rectangle marquees: any un-erased action whose padded bbox sits
+  // completely inside the convex marquee is 100% enclosed without walking its geometry.
   if (
-    pointInPolygon({ x: bbox.x1, y: bbox.y1 }, polygon) &&
-    pointInPolygon({ x: cx, y: bbox.y1 }, polygon) &&
-    pointInPolygon({ x: bbox.x2, y: bbox.y1 }, polygon) &&
-    pointInPolygon({ x: bbox.x1, y: cy }, polygon) &&
-    pointInPolygon({ x: cx, y: cy }, polygon) &&
-    pointInPolygon({ x: bbox.x2, y: cy }, polygon) &&
-    pointInPolygon({ x: bbox.x1, y: bbox.y2 }, polygon) &&
-    pointInPolygon({ x: cx, y: bbox.y2 }, polygon) &&
-    pointInPolygon({ x: bbox.x2, y: bbox.y2 }, polygon)
+    region.axisAlignedRect &&
+    !erasers &&
+    bbox.x1 >= region.minX &&
+    bbox.x2 <= region.maxX &&
+    bbox.y1 >= region.minY &&
+    bbox.y2 <= region.maxY
   ) {
     return true
   }
 
-  // Ink that crosses the lasso boundary without a sample point landing inside it.
-  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
-    const a = polygon[j]
-    const b = polygon[i]
-    if (hitTestAction(action, a, 1, true)) return true
-    const steps = Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 8)
-    for (let k = 1; k < steps; k++) {
-      const t = k / steps
-      if (hitTestAction(action, { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }, 1, true)) return true
+  const isErased: ErasedPointCheck | undefined = erasers
+    ? (x, y) => isPointErasedByAttachments(x, y, erasers)
+    : undefined
+
+  const pts = action.points
+  switch (action.tool) {
+    case 'pen':
+    case 'highlighter':
+    case 'line':
+    case 'arrow': {
+      if (isCurvedLinearAction(action)) {
+        const p0 = pts[0]
+        const control = pts[1]
+        const p1 = pts[pts.length - 1]
+        const samples = sampleQuadratic(p0, control, p1, curveSampleCount(p0, control, p1))
+        return polylineContainedInRegion(samples, region, SELECTION_INK_CONTAINMENT, isErased)
+      }
+      return polylineContainedInRegion(pts, region, SELECTION_INK_CONTAINMENT, isErased)
     }
+    case 'rect': {
+      if (pts.length < 2) {
+        if (isErased?.(pts[0].x, pts[0].y)) return false
+        return region.contains(pts[0].x, pts[0].y)
+      }
+      const rect = action.rectHit ?? {
+        x0: Math.min(pts[0].x, pts[1].x),
+        y0: Math.min(pts[0].y, pts[1].y),
+        x1: Math.max(pts[0].x, pts[1].x),
+        y1: Math.max(pts[0].y, pts[1].y),
+      }
+      const rot = getShapeRotation(action)
+      const cx = (rect.x0 + rect.x1) / 2
+      const cy = (rect.y0 + rect.y1) / 2
+      if (isFilledShape(action)) {
+        return rectAreaContainedInRegion(
+          { x1: rect.x0, y1: rect.y0, x2: rect.x1, y2: rect.y1 },
+          cx,
+          cy,
+          rot,
+          region,
+          SELECTION_AREA_CONTAINMENT,
+          isErased,
+        )
+      }
+      const tl = rotatePointAround({ x: rect.x0, y: rect.y0 }, cx, cy, rot)
+      const tr = rotatePointAround({ x: rect.x1, y: rect.y0 }, cx, cy, rot)
+      const br = rotatePointAround({ x: rect.x1, y: rect.y1 }, cx, cy, rot)
+      const bl = rotatePointAround({ x: rect.x0, y: rect.y1 }, cx, cy, rot)
+      return polylineContainedInRegion([tl, tr, br, bl, tl], region, SELECTION_INK_CONTAINMENT, isErased)
+    }
+    case 'ellipse': {
+      if (pts.length < 2) {
+        if (isErased?.(pts[0].x, pts[0].y)) return false
+        return region.contains(pts[0].x, pts[0].y)
+      }
+      const ellipse = action.ellipseHit ?? {
+        cx: (pts[0].x + pts[1].x) / 2,
+        cy: (pts[0].y + pts[1].y) / 2,
+        rx: Math.abs(pts[1].x - pts[0].x) / 2,
+        ry: Math.abs(pts[1].y - pts[0].y) / 2,
+      }
+      const rot = getShapeRotation(action)
+      if (isFilledShape(action)) {
+        return ellipseAreaContainedInRegion(
+          ellipse.cx,
+          ellipse.cy,
+          ellipse.rx,
+          ellipse.ry,
+          rot,
+          region,
+          SELECTION_AREA_CONTAINMENT,
+          isErased,
+        )
+      }
+      if (ellipse.rx < 1e-6 && ellipse.ry < 1e-6) {
+        if (isErased?.(ellipse.cx, ellipse.cy)) return false
+        return region.contains(ellipse.cx, ellipse.cy)
+      }
+      const segments = Math.min(128, ellipseRingSegments(ellipse.rx, ellipse.ry))
+      const cos = rot !== 0 ? Math.cos(rot) : 1
+      const sin = rot !== 0 ? Math.sin(rot) : 0
+      const ring: Point[] = []
+      for (let i = 0; i <= segments; i++) {
+        const angle = (i / segments) * Math.PI * 2
+        const dx = ellipse.rx * Math.cos(angle)
+        const dy = ellipse.ry * Math.sin(angle)
+        ring.push({
+          x: rot !== 0 ? ellipse.cx + dx * cos - dy * sin : ellipse.cx + dx,
+          y: rot !== 0 ? ellipse.cy + dx * sin + dy * cos : ellipse.cy + dy,
+        })
+      }
+      return polylineContainedInRegion(ring, region, SELECTION_INK_CONTAINMENT, isErased)
+    }
+    case 'text': {
+      if (action.textWidth == null && bounds) {
+        return rectAreaContainedInRegion(
+          bounds,
+          (bounds.x1 + bounds.x2) / 2,
+          (bounds.y1 + bounds.y2) / 2,
+          0,
+          region,
+          SELECTION_AREA_CONTAINMENT,
+          isErased,
+        )
+      }
+      const ink = textInkBox(action)
+      return rectAreaContainedInRegion(
+        ink,
+        (ink.x1 + ink.x2) / 2,
+        (ink.y1 + ink.y2) / 2,
+        getShapeRotation(action),
+        region,
+        SELECTION_AREA_CONTAINMENT,
+        isErased,
+      )
+    }
+    case 'stamp': {
+      const r = stampRadius(action.fontSize ?? 24, action.text ?? '')
+      const rx = r * actionStretchX(action)
+      const { x, y } = pts[0]
+      return ellipseAreaContainedInRegion(
+        x,
+        y,
+        rx,
+        r,
+        getShapeRotation(action),
+        region,
+        SELECTION_AREA_CONTAINMENT,
+        isErased,
+      )
+    }
+    default:
+      return false
   }
-  return false
+}
+
+/**
+ * True when an action is enclosed enough by a free-form lasso polygon to be selected:
+ * - Strokes, lines, arrows, and hollow shape outlines need ≥ 80% of their arc length inside.
+ * - Filled shapes (color or mosaic), text boxes, and stamps need ≥ 60% of their area inside.
+ *
+ * Accepts either raw lasso points or a precomputed {@link LassoPolygon} from
+ * {@link prepareLassoPolygon} (used by `findActionsInLasso` to avoid re-simplifying per action).
+ */
+export function actionSelectedByLasso(
+  action: DrawAction,
+  polygon: readonly Point[] | LassoPolygon,
+  bounds?: DrawAction['bbox'],
+): boolean {
+  const lasso = Array.isArray(polygon) ? prepareLassoPolygon(polygon) : (polygon as LassoPolygon)
+  if (!lasso) return false
+  return actionContainedInRegion(action, lassoRegion(lasso), bounds)
+}
+
+/**
+ * True when an action is enclosed enough by a rectangular marquee to be selected.
+ * Uses the same containment thresholds as {@link actionSelectedByLasso} (≥ 80% arc length
+ * for strokes/outlines, ≥ 60% area for filled shapes, text, and stamps), so boxing an inner
+ * shape never drags long crossing lines or background blocks along with it.
+ */
+export function actionSelectedByRect(
+  action: DrawAction,
+  rect: { x1: number; y1: number; x2: number; y2: number },
+  bounds?: DrawAction['bbox'],
+): boolean {
+  const region = rectRegion(rect)
+  if (!region) return false
+  return actionContainedInRegion(action, region, bounds)
 }
 
 export function cloneActionWithOffset(action: DrawAction, dx: number, dy: number): DrawAction {

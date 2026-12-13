@@ -1226,9 +1226,18 @@ describe('useDrawing', () => {
       drawing.endDraw()
     }
 
-    it('findActionsInRect returns intersecting actions', () => {
+    it('findActionsInRect selects enclosed actions without grabbing long crossing strokes', () => {
       addRect(10, 10, 50, 50)
       addRect(100, 100, 150, 150)
+      // Long horizontal and vertical strokes crossing right through the first rectangle.
+      drawing.currentTool.value = 'pen'
+      drawing.startDraw({ x: -100, y: 30 })
+      drawing.draw({ x: 200, y: 30 })
+      drawing.endDraw()
+      drawing.startDraw({ x: 30, y: -100 })
+      drawing.draw({ x: 30, y: 200 })
+      drawing.endDraw()
+
       const a = drawing.findActionAt({ x: 10, y: 10 })!.action
       const b = drawing.findActionAt({ x: 100, y: 100 })!.action
 
@@ -1253,9 +1262,18 @@ describe('useDrawing', () => {
       expect(drawing.marqueeHits.value).toEqual([])
     })
 
-    it('findActionsInLasso selects only inside or crossed actions', () => {
+    it('findActionsInLasso selects enclosed actions without grabbing long crossing strokes', () => {
       addRect(10, 10, 50, 50)
       addRect(100, 100, 150, 150)
+      // Long horizontal and vertical strokes crossing right through the first rectangle.
+      drawing.currentTool.value = 'pen'
+      drawing.startDraw({ x: -100, y: 30 })
+      drawing.draw({ x: 200, y: 30 })
+      drawing.endDraw()
+      drawing.startDraw({ x: 30, y: -100 })
+      drawing.draw({ x: 30, y: 200 })
+      drawing.endDraw()
+
       const a = drawing.findActionAt({ x: 10, y: 10 })!.action
       const b = drawing.findActionAt({ x: 100, y: 100 })!.action
 

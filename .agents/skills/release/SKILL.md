@@ -77,6 +77,16 @@ Release notes are derived from **Conventional Commits** since the previous tag. 
 - Pick bump level: `patch` (fixes), `minor` (features), `major` (breaking)
 - Requires `gh` CLI authenticated (`gh auth login`)
 
+## Local pre-flight troubleshooting (Windows)
+
+`release:check` and the release script run `cargo fmt` / `cargo clippy` locally. Some failures come from the dev environment, not the code:
+
+- **`os error 32` ("另一个程序正在使用此文件") while linking.** A running `npm run dev` instance keeps `target/debug/markeron.exe` and its `*.exe.manifest` mapped, so cargo cannot overwrite them. Confirm with `Get-CimInstance Win32_Process -Filter "Name='markeron.exe'"`, then **tell the user and stop the dev instance** (`Stop-Process -Name markeron,cargo -Force`) before releasing. If the session must keep running, point the checks at a separate target dir instead: `CARGO_TARGET_DIR=%TEMP%\markeron-target`.
+- **`windres: Can't detect target endianness and architecture`.** A 32-bit MinGW (e.g. `D:\Soft\mingw32\bin`) earlier in `PATH` than the WinLibs `x86_64-w64-mingw32` toolchain gets picked first. Prepend the WinLibs `mingw64\bin` for the release shell, or remove the 32-bit entry.
+- **`STATUS_ENTRYPOINT_NOT_FOUND` when running `cargo test`.** The local GNU test binary can fail to start even though it compiles; CI runs tests on MSVC. Record it and let CI validate instead of blocking the release.
+
+Do **not** skip checks or use `--no-verify` to work around these.
+
 ## After release
 
 Monitor: https://github.com/ifer47/markeron/actions/workflows/release.yml

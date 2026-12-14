@@ -19,6 +19,7 @@ import {
   resolveObjectEraserSample,
   type FootprintHitKind,
   isLockedInkAction,
+  isCurvedLinearAction,
   perfectCircleCornersFromCenter,
   snapPointToAngle,
   clearInkNodeCache,
@@ -58,6 +59,7 @@ import {
   INK_MIN_DIST_SQ,
   normalizePressure,
   planSweptFreeze,
+  polylineLength,
   pruneNodes,
   SWEPT_STYLE,
   SweptSampleCache,
@@ -71,6 +73,7 @@ import {
 import { collapseStrokeToLine, STROKE_LINE_LOCK_HOLD_MS, strokeLineLockStillDistSq } from '../utils/strokeLineLock'
 import { buildEraserFootprint, type EraserFootprint } from '../utils/eraserFootprint'
 import { cssBoundsToPixelRect, stylusNodesPixelRect, unionPixelRect, type PixelRect } from '../utils/dirtyRect'
+import { computeHistoryExportRect, cropRgbaSubrect, findAlphaBounds } from '../utils/inkExport'
 
 export type { Tool, Point, DrawAction, SelectionMode, ShapeFillMode } from './drawingTypes'
 export type { InputPointLike } from './drawingTypes'
@@ -1114,6 +1117,12 @@ export function useDrawing(
     }
   }
 
+  function releaseCanvas(canvas: HTMLCanvasElement | null) {
+    if (!canvas) return
+    canvas.width = 0
+    canvas.height = 0
+  }
+
   function resetLaserWritingCache() {
     laserWritingBaked = 0
     if (laserWritingCtx && laserWritingCanvas) {
@@ -1122,10 +1131,21 @@ export function useDrawing(
     }
   }
 
+  function releaseLaserWritingCache() {
+    laserWritingBaked = 0
+    laserWritingDpr = 0
+    releaseCanvas(laserWritingCanvas)
+    laserWritingCanvas = null
+    laserWritingCtx = null
+  }
+
   function clearLaserStrokes(): boolean {
-    if (laserStrokes.length === 0) return false
+    if (laserStrokes.length === 0) {
+      releaseLaserWritingCache()
+      return false
+    }
     laserStrokes.length = 0
-    resetLaserWritingCache()
+    releaseLaserWritingCache()
     markLaserChanged()
     stopLaserAnimation()
     return true
@@ -1145,7 +1165,7 @@ export function useDrawing(
       if (isDrawingLaser() || laserStrokes.length === 0) return false
       if (laserWritingOpacity(now, laserReleasedAt) > 0) return false
       laserStrokes.length = 0
-      resetLaserWritingCache()
+      releaseLaserWritingCache()
       markLaserChanged()
       return true
     }
@@ -1527,12 +1547,13 @@ export function useDrawing(
 
     if (!cacheCanvas) {
       cacheCanvas = document.createElement('canvas')
+      cacheCtx = null
     }
 
     const dpr = getEffectiveDpr()
-    if (cacheCanvas.width !== canvas.width || cacheCanvas.height !== canvas.height) {
-      cacheCanvas.width = canvas.width
-      cacheCanvas.height = canvas.height
+    if (!cacheCtx || cacheCanvas.width !== canvas.width || cacheCanvas.height !== canvas.height) {
+      if (cacheCanvas.width !== canvas.width) cacheCanvas.width = canvas.width
+      if (cacheCanvas.height !== canvas.height) cacheCanvas.height = canvas.height
       cacheCtx = cacheCanvas.getContext('2d')
       cacheValid = false
       cacheAppliedDpr = 0
@@ -2375,7 +2396,8 @@ export function useDrawing(
     if (pts.length === 0) return
 
     const dpr = getEffectiveDpr()
-    const key = `${action.lineWidth}|${action.pointerType ?? ''}|${dpr}|${strokeCanvas.width}x${strokeCanvas.height}`
+    const taperFlag = isInkTaperEnabled() ? 1 : 0
+    const key = `${action.lineWidth}|${action.pointerType ?? ''}|${taperFlag}|${dpr}|${strokeCanvas.width}x${strokeCanvas.height}`
     if (action !== inkLiveAction || key !== inkLiveKey || inkChunkStart > pts.length) {
       clearStrokeCanvas()
       inkLiveAction = action
@@ -2533,10 +2555,42 @@ export function useDrawing(
     ctx.restore()
   }
 
+  function releaseOffscreenCanvases() {
+    releaseLaserWritingCache()
+    releaseCanvas(strokeCanvas)
+    strokeCanvas = null
+    strokeCtx = null
+    strokeDirtyRect = null
+    releaseCanvas(inkComposeCanvas)
+    inkComposeCanvas = null
+    inkComposeCtx = null
+    releaseCanvas(dragCanvas)
+    dragCanvas = null
+    dragCtx = null
+    releaseCanvas(tempCanvas)
+    tempCanvas = null
+    tempCtx = null
+    releaseCanvas(cacheCanvas)
+    cacheCanvas = null
+    cacheCtx = null
+    cacheValid = false
+    cacheAppliedDpr = 0
+  }
+
   function renderHistoryFrame() {
     const ctx = getHistoryCtx()
     const canvas = historyCanvasRef.value
     if (!ctx || !canvas) return
+
+    if (history.length === 0 && !cacheCanvas) {
+      ctx.save()
+      ctx.setTransform(1, 0, 0, 1, 0, 0)
+      ctx.clearRect(0, 0, canvas.width, canvas.height)
+      ctx.restore()
+      historyDirty = false
+      historyDirtyRect = null
+      return
+    }
 
     const rebuilt = ensureCache()
     const action = currentAction.value
@@ -3187,6 +3241,42 @@ export function useDrawing(
     sampleMosaicPreview()
   }
 
+  /**
+   * Reuse the incremental `SweptSampleCache` built during live drawing to seed
+   * `pathCache` on commit, avoiding a full-stroke resmoothing pass on pointer up.
+   */
+  function seedCommittedInkPathCache(action: DrawAction) {
+    if (
+      !isInkTool(action.tool) ||
+      isNonSolidDashStyle(action.dashStyle) ||
+      isCurvedLinearAction(action) ||
+      action.points.length < 2
+    ) {
+      return
+    }
+    const taperFlag = isInkTaperEnabled() ? 1 : 0
+    if (
+      action !== inkLiveAction ||
+      !inkSamples ||
+      inkSamples.sampleCount > action.points.length ||
+      !inkLiveKey.startsWith(`${action.lineWidth}|${action.pointerType ?? ''}|${taperFlag}|`)
+    ) {
+      return
+    }
+    const pts = action.points
+    inkSamples.sync(pts)
+    const nodes = inkSamples.nodes(pts, 0, pts.length - 1)
+    const pruned = pruneNodes(nodes, SWEPT_STYLE)
+    const tapered = taperNodes(
+      pruned,
+      action.lineWidth,
+      polylineLength(nodes),
+      taperStyleFor(action.tool, action.lockedLine === true),
+      { metrics: taperMetrics(nodes) },
+    )
+    pathCache.set(action, buildSweptPath(tapered))
+  }
+
   function endDraw() {
     if (!isDrawing.value) return
     const action = currentAction.value
@@ -3199,6 +3289,7 @@ export function useDrawing(
       const pad = Math.max(20, action.lineWidth / 2 + 10)
       action.bbox = computeBbox(action, pad)
       updateShapeHitCache(action)
+      seedCommittedInkPathCache(action)
     }
 
     clearStrokeCanvas()
@@ -4195,9 +4286,20 @@ export function useDrawing(
     lastNudgeAt = -Infinity
     const entry = redoStack.pop()!
 
+    let incrementalAddAction: DrawAction | null = null
     if (entry.type === 'add') {
       history.push(entry.action)
       appendActionToHitGrid(entry.action)
+      if (
+        cacheValid &&
+        draggingSet.size === 0 &&
+        entry.action.tool !== 'eraser' &&
+        entry.action.fillMode !== 'mosaic' &&
+        !entry.action.attachedErasers?.length &&
+        entry.action.bbox
+      ) {
+        incrementalAddAction = entry.action
+      }
     } else if (entry.type === 'remove') {
       const idx = history.indexOf(entry.action)
       if (idx !== -1) {
@@ -4298,7 +4400,15 @@ export function useDrawing(
     resampleMosaicAfterMove(movedEntryActions(entry))
     selectEntryActions(entry, 'redo')
     undoStack.push(entry)
-    invalidateCache()
+    if (incrementalAddAction) {
+      const cacheRebuilt = ensureCache()
+      if (!cacheRebuilt && cacheCtx) {
+        drawActionOn(cacheCtx, incrementalAddAction)
+      }
+      markHistoryAppendDirty(incrementalAddAction, cacheRebuilt)
+    } else {
+      invalidateCache()
+    }
     previewDirty = true
     markHistoryStacksChanged()
     flushRender()
@@ -4404,80 +4514,97 @@ export function useDrawing(
     const canvas = historyCanvasRef.value
     if (!canvas || canvas.width < 1 || canvas.height < 1) return null
 
+    // Fast path: nothing drawn and no opaque whiteboard background to bake.
+    if (!backgroundColor && history.length === 0 && laserStrokes.length === 0) return null
+
+    const dpr = getEffectiveDpr()
+    let readRect: PixelRect = { x: 0, y: 0, w: canvas.width, h: canvas.height }
+    if (!backgroundColor && laserStrokes.length === 0) {
+      const scoped = computeHistoryExportRect(history, resolveActionBbox, dpr, canvas.width, canvas.height)
+      if (scoped === null) return null
+      if (scoped !== 'full') readRect = scoped
+    }
+
     const exportCanvas = document.createElement('canvas')
-    exportCanvas.width = canvas.width
-    exportCanvas.height = canvas.height
+    exportCanvas.width = readRect.w
+    exportCanvas.height = readRect.h
     const ctx = exportCanvas.getContext('2d', { willReadFrequently: true })
-    if (!ctx) return null
-
-    if (backgroundColor) {
-      ctx.fillStyle = backgroundColor
-      ctx.fillRect(0, 0, exportCanvas.width, exportCanvas.height)
-    }
-    ctx.drawImage(canvas, 0, 0)
-    if (laserStrokes.length > 0) {
-      const dpr = getEffectiveDpr()
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-      drawLaserStrokes(ctx)
-      ctx.setTransform(1, 0, 0, 1, 0, 0)
+    if (!ctx) {
+      releaseCanvas(exportCanvas)
+      return null
     }
 
-    const { width, height } = exportCanvas
-    const imageData = ctx.getImageData(0, 0, width, height)
-    const data = imageData.data
-    let minX = width
-    let minY = height
-    let maxX = -1
-    let maxY = -1
-    for (let y = 0; y < height; y++) {
-      const row = y * width * 4
-      for (let x = 0; x < width; x++) {
-        if (data[row + x * 4 + 3]! === 0) continue
-        if (x < minX) minX = x
-        if (y < minY) minY = y
-        if (x > maxX) maxX = x
-        if (y > maxY) maxY = y
+    try {
+      if (backgroundColor) {
+        ctx.fillStyle = backgroundColor
+        ctx.fillRect(0, 0, readRect.w, readRect.h)
       }
-    }
-    if (maxX < 0 || maxY < 0) return null
+      if (readRect.x === 0 && readRect.y === 0 && readRect.w === canvas.width && readRect.h === canvas.height) {
+        ctx.drawImage(canvas, 0, 0)
+      } else {
+        ctx.drawImage(canvas, readRect.x, readRect.y, readRect.w, readRect.h, 0, 0, readRect.w, readRect.h)
+      }
+      if (laserStrokes.length > 0) {
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+        drawLaserStrokes(ctx)
+        ctx.setTransform(1, 0, 0, 1, 0, 0)
+      }
 
-    // Pad for antialiased stroke edges.
-    minX = Math.max(0, minX - 2)
-    minY = Math.max(0, minY - 2)
-    maxX = Math.min(width - 1, maxX + 2)
-    maxY = Math.min(height - 1, maxY + 2)
-    const cropW = maxX - minX + 1
-    const cropH = maxY - minY + 1
-    const crop = ctx.getImageData(minX, minY, cropW, cropH)
-    const area = width * height
-    const cropArea = cropW * cropH
-    // Dense fills (whiteboard / huge marks): PNG compresses better than raw IPC.
-    if (backgroundColor || cropArea > area * 0.35) {
-      const croppedCanvas = document.createElement('canvas')
-      croppedCanvas.width = cropW
-      croppedCanvas.height = cropH
-      const croppedCtx = croppedCanvas.getContext('2d')
-      if (!croppedCtx) return null
-      croppedCtx.putImageData(crop, 0, 0)
-      const dataUrl = croppedCanvas.toDataURL('image/png')
-      const marker = 'base64,'
-      const idx = dataUrl.indexOf(marker)
-      if (idx < 0) return null
+      const imageData = ctx.getImageData(0, 0, readRect.w, readRect.h)
+      const bounds = findAlphaBounds(imageData.data, readRect.w, readRect.h)
+      if (!bounds) return null
+
+      // Pad for antialiased stroke edges.
+      const minX = Math.max(0, bounds.minX - 2)
+      const minY = Math.max(0, bounds.minY - 2)
+      const maxX = Math.min(readRect.w - 1, bounds.maxX + 2)
+      const maxY = Math.min(readRect.h - 1, bounds.maxY + 2)
+      const cropW = maxX - minX + 1
+      const cropH = maxY - minY + 1
+      const offsetX = readRect.x + minX
+      const offsetY = readRect.y + minY
+      const area = canvas.width * canvas.height
+      const cropArea = cropW * cropH
+      // Dense fills (whiteboard / huge marks): PNG compresses better than raw IPC.
+      if (backgroundColor || cropArea > area * 0.35) {
+        let dataUrl: string
+        if (minX === 0 && minY === 0 && cropW === readRect.w && cropH === readRect.h) {
+          dataUrl = exportCanvas.toDataURL('image/png')
+        } else {
+          const croppedCanvas = document.createElement('canvas')
+          croppedCanvas.width = cropW
+          croppedCanvas.height = cropH
+          try {
+            const croppedCtx = croppedCanvas.getContext('2d')
+            if (!croppedCtx) return null
+            croppedCtx.drawImage(exportCanvas, minX, minY, cropW, cropH, 0, 0, cropW, cropH)
+            dataUrl = croppedCanvas.toDataURL('image/png')
+          } finally {
+            releaseCanvas(croppedCanvas)
+          }
+        }
+        const marker = 'base64,'
+        const idx = dataUrl.indexOf(marker)
+        if (idx < 0) return null
+        return {
+          pngBase64: dataUrl.slice(idx + marker.length),
+          width: cropW,
+          height: cropH,
+          offsetX,
+          offsetY,
+        }
+      }
+
+      const croppedBytes = cropRgbaSubrect(imageData.data, readRect.w, minX, minY, cropW, cropH)
       return {
-        pngBase64: dataUrl.slice(idx + marker.length),
+        rgbaBase64: bytesToBase64(croppedBytes),
         width: cropW,
         height: cropH,
-        offsetX: minX,
-        offsetY: minY,
+        offsetX,
+        offsetY,
       }
-    }
-
-    return {
-      rgbaBase64: bytesToBase64(crop.data),
-      width: cropW,
-      height: cropH,
-      offsetX: minX,
-      offsetY: minY,
+    } finally {
+      releaseCanvas(exportCanvas)
     }
   }
 
@@ -4517,6 +4644,7 @@ export function useDrawing(
     dragOffsetY = 0
     resetLineLockState()
     clearStrokeCanvas()
+    releaseOffscreenCanvases()
     previewDirty = true
     markHistoryStacksChanged()
     flushRender()
@@ -4621,22 +4749,12 @@ export function useDrawing(
     }
     stopLaserAnimation()
     laserStrokes.length = 0
-    laserWritingCanvas = null
-    laserWritingCtx = null
-    laserWritingBaked = 0
-    cacheCanvas = null
-    cacheCtx = null
-    cacheAppliedDpr = 0
+    releaseOffscreenCanvases()
     cachedDpr = 0
     cachedDprCanvasW = 0
     cachedDprCssW = 0
     historyCtx = null
     previewCtx = null
-    strokeCanvas = null
-    strokeCtx = null
-    strokeDirtyRect = null
-    inkComposeCanvas = null
-    inkComposeCtx = null
     inkLiveAction = null
     inkTailPath = null
     historyDirtyRect = null
@@ -4646,10 +4764,6 @@ export function useDrawing(
     inkPrevTailRect = null
     inkCurTailRect = null
     inkNewlyFrozenRect = null
-    dragCanvas = null
-    dragCtx = null
-    tempCanvas = null
-    tempCtx = null
     objectEraserBatch = []
     objectEraserRemovedSet = new Set()
     objectEraserProtectedSet = new Set()

@@ -1001,6 +1001,28 @@ describe('SweptSampleCache length', () => {
     cache.sync(points)
     // 直线上的平滑位移只做插值，累计弧长与原始采样一致。
     expect(cache.length(points)).toBeCloseTo(polylineLength(points), 5)
+    expect(cache.sampleCount).toBe(points.length)
+  })
+
+  it('produces identical full-stroke nodes as nodesFromSmoothedPoints after incremental syncs', () => {
+    const points: Point[] = Array.from({ length: 180 }, (_, i) => ({
+      x: 20 + i * 3.5,
+      y: 120 + Math.sin(i / 6) * 45 + (i % 17 === 0 ? 18 : 0),
+      pressure: 0.25 + 0.65 * Math.abs(Math.sin(i / 11)),
+      t: i * 8,
+    }))
+    const profile = brushProfileFor('pen')
+    const cache = new SweptSampleCache(6, SWEPT_STYLE, 'pen', profile)
+    // Simulate incremental frame-by-frame syncing as during live drawing.
+    for (let len = 1; len <= points.length; len += 7) {
+      cache.sync(points.slice(0, len))
+    }
+    cache.sync(points)
+    expect(cache.sampleCount).toBe(points.length)
+
+    const cachedNodes = cache.nodes(points, 0, points.length - 1)
+    const directNodes = nodesFromSmoothedPoints(points, 6, SWEPT_STYLE, 'pen', profile)
+    expect(cachedNodes).toEqual(directNodes)
   })
 })
 

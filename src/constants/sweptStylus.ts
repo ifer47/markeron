@@ -886,6 +886,11 @@ export class SweptSampleCache {
     this.profile = profile
   }
 
+  /** Number of samples already smoothed into this cache. */
+  get sampleCount(): number {
+    return this.smoothed.length
+  }
+
   /** Extend the cache to cover every sample and round whatever is settled. */
   sync(points: Point[]): void {
     while (this.smoothed.length < points.length) {

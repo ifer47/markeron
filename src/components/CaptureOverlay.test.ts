@@ -663,8 +663,10 @@ describe('inline capture annotation toolbar and save action', () => {
       getImageData: vi.fn((_x: number, _y: number, w: number, h: number) => {
         if (w <= 4 && h <= 4) return imageData
         const data = new Uint8ClampedArray(w * h * 4)
-        // Mark a non-transparent pixel inside the selection so exportCaptureInkLayer finds ink.
-        const idx = (250 * w + 250) * 4
+        // Mark a non-transparent pixel inside the readback rect so exportCaptureInkLayer finds ink.
+        const px = Math.min(250, Math.floor(w / 2))
+        const py = Math.min(250, Math.floor(h / 2))
+        const idx = (py * w + px) * 4
         if (idx + 3 < data.length) {
           data[idx] = 255
           data[idx + 3] = 255

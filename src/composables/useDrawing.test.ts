@@ -3617,4 +3617,324 @@ describe('useDrawing', () => {
       local.destroy()
     })
   })
+
+  describe('exportCaptureInkLayer optimizations', () => {
+    it('returns null without allocating canvases or calling getImageData when empty and transparent', () => {
+      const createSpy = vi.spyOn(document, 'createElement')
+      createSpy.mockClear()
+
+      const result = drawing.exportCaptureInkLayer()
+      expect(result).toBeNull()
+      expect(createSpy).not.toHaveBeenCalled()
+    })
+
+    it('still exports full whiteboard PNG when canvas is empty but backgroundColor is set', () => {
+      const created: HTMLCanvasElement[] = []
+      const createSpy = vi.spyOn(document, 'createElement').mockImplementation((() => {
+        const canvas = createMockCanvas()
+        const ctx = canvas.getContext('2d')! as unknown as Record<string, unknown>
+        ctx.getImageData = vi.fn((_x: number, _y: number, w: number, h: number) => {
+          const data = new Uint8ClampedArray(w * h * 4)
+          data.fill(255)
+          return { width: w, height: h, data }
+        })
+        ;(canvas as unknown as Record<string, unknown>).toDataURL = vi.fn(
+          () => 'data:image/png;base64,V0hJVEVCT0FSRA==',
+        )
+        created.push(canvas)
+        return canvas
+      }) as unknown as typeof document.createElement)
+
+      try {
+        const result = drawing.exportCaptureInkLayer('#FFFFFF')
+        expect(result).toEqual({
+          pngBase64: 'V0hJVEVCT0FSRA==',
+          width: 1920,
+          height: 1080,
+          offsetX: 0,
+          offsetY: 0,
+        })
+        // Reuses exportCanvas directly without creating a second croppedCanvas, and releases it.
+        expect(created).toHaveLength(1)
+        expect(created[0].width).toBe(0)
+        expect(created[0].height).toBe(0)
+      } finally {
+        createSpy.mockRestore()
+      }
+    })
+
+    it('scopes GPU readback to history bbox, calls getImageData once, and preserves exact canvas-relative offsets', () => {
+      drawing.currentTool.value = 'pen'
+      drawing.startDraw({ x: 300, y: 200 })
+      drawing.draw({ x: 360, y: 240 })
+      drawing.endDraw()
+
+      const getImageDataSizes: [number, number][] = []
+      const drawImageCalls: unknown[][] = []
+      const createdCanvases: HTMLCanvasElement[] = []
+
+      const createSpy = vi.spyOn(document, 'createElement').mockImplementation((() => {
+        const canvas = createMockCanvas()
+        const ctx = canvas.getContext('2d')! as unknown as Record<string, unknown>
+        ctx.drawImage = vi.fn((...args: unknown[]) => {
+          drawImageCalls.push(args)
+        })
+        ctx.getImageData = vi.fn((_x: number, _y: number, w: number, h: number) => {
+          getImageDataSizes.push([w, h])
+          const data = new Uint8ClampedArray(w * h * 4)
+          // Paint a 10x10 opaque block inside the scoped readback canvas starting at (20, 25).
+          for (let py = 25; py < 35; py++) {
+            for (let px = 20; px < 30; px++) {
+              const idx = (py * w + px) * 4
+              data[idx] = 255
+              data[idx + 1] = 10
+              data[idx + 2] = 20
+              data[idx + 3] = 255
+            }
+          }
+          return { width: w, height: h, data }
+        })
+        createdCanvases.push(canvas)
+        return canvas
+      }) as unknown as typeof document.createElement)
+
+      try {
+        const result = drawing.exportCaptureInkLayer()
+        expect(result).not.toBeNull()
+        // Only ONE getImageData call (no second readback for cropping).
+        expect(getImageDataSizes).toHaveLength(1)
+        const [readW, readH] = getImageDataSizes[0]
+        // Scoped well below the 1920x1080 full canvas.
+        expect(readW).toBeLessThan(300)
+        expect(readH).toBeLessThan(300)
+
+        // drawImage used the 9-arg sub-rect form to copy from historyCanvas at (readX, readY).
+        expect(drawImageCalls).toHaveLength(1)
+        expect(drawImageCalls[0]).toHaveLength(9)
+        const readX = drawImageCalls[0][1] as number
+        const readY = drawImageCalls[0][2] as number
+
+        // Pixel block [20..29, 25..34] padded ±2 -> [18..31, 23..36] => 14x14 at (readX + 18, readY + 23).
+        expect(result).toMatchObject({
+          width: 14,
+          height: 14,
+          offsetX: readX + 18,
+          offsetY: readY + 23,
+        })
+        expect(result?.rgbaBase64).toBeTruthy()
+        expect(result?.pngBase64).toBeUndefined()
+        // Temporary export canvas backing store is released before returning.
+        expect(createdCanvases).toHaveLength(1)
+        expect(createdCanvases[0].width).toBe(0)
+        expect(createdCanvases[0].height).toBe(0)
+      } finally {
+        createSpy.mockRestore()
+      }
+    })
+
+    it('falls back to full canvas when active laser strokes exist', () => {
+      drawing.currentTool.value = 'laser'
+      drawing.startDraw({ x: 100, y: 100 })
+      drawing.draw({ x: 140, y: 120 })
+      drawing.endDraw()
+
+      const getImageDataSizes: [number, number][] = []
+      const createSpy = vi.spyOn(document, 'createElement').mockImplementation((() => {
+        const canvas = createMockCanvas()
+        const ctx = canvas.getContext('2d')! as unknown as Record<string, unknown>
+        ctx.getImageData = vi.fn((_x: number, _y: number, w: number, h: number) => {
+          getImageDataSizes.push([w, h])
+          const data = new Uint8ClampedArray(w * h * 4)
+          const idx = (100 * w + 100) * 4
+          data[idx] = 255
+          data[idx + 3] = 255
+          return { width: w, height: h, data }
+        })
+        return canvas
+      }) as unknown as typeof document.createElement)
+
+      try {
+        const result = drawing.exportCaptureInkLayer()
+        expect(result).not.toBeNull()
+        expect(getImageDataSizes).toEqual([[1920, 1080]])
+        expect(result?.offsetX).toBe(98)
+        expect(result?.offsetY).toBe(98)
+      } finally {
+        createSpy.mockRestore()
+      }
+    })
+  })
+
+  describe('redo incremental cache append', () => {
+    it('appends redone strokes incrementally via dirty rect without redrawing earlier history', () => {
+      const historyCanvas = createMockCanvas()
+      const previewC = createMockCanvas()
+      const local = useDrawing(ref(historyCanvas), ref(previewC))
+      const historyCtx = historyCanvas.getContext('2d')!
+
+      // Draw 3 distinct strokes.
+      for (const offset of [50, 250, 450]) {
+        local.startDraw({ x: offset, y: 100 })
+        local.draw({ x: offset + 60, y: 140 })
+        local.endDraw()
+      }
+
+      // Undo the 3rd stroke (rebuilds cache with strokes 1 and 2, leaving cacheValid = true).
+      local.undo()
+      expect(local.findActionAt({ x: 480, y: 120 }, 6)).toBeNull()
+      expect(local.findActionAt({ x: 80, y: 120 }, 6)).not.toBeNull()
+      ;(historyCtx.clearRect as ReturnType<typeof vi.fn>).mockClear()
+      ;(historyCtx.drawImage as ReturnType<typeof vi.fn>).mockClear()
+
+      // Redo the 3rd stroke: must blit only the dirty rect, not clear the entire 1920x1080 canvas.
+      local.redo()
+      expect(local.findActionAt({ x: 480, y: 120 }, 6)).not.toBeNull()
+      expect(historyCtx.clearRect).toHaveBeenCalledTimes(1)
+      const [, , cw, ch] = (historyCtx.clearRect as ReturnType<typeof vi.fn>).mock.calls[0]
+      expect(cw).toBeLessThan(1920)
+      expect(ch).toBeLessThan(1080)
+      // 9-arg sub-rect drawImage blit from cacheCanvas to historyCanvas.
+      expect((historyCtx.drawImage as ReturnType<typeof vi.fn>).mock.calls[0]).toHaveLength(9)
+      local.destroy()
+    })
+
+    it('handles redo cleanly after canvas resize without double-drawing', () => {
+      const historyCanvas = createMockCanvas()
+      const previewC = createMockCanvas()
+      const local = useDrawing(ref(historyCanvas), ref(previewC))
+      const historyCtx = historyCanvas.getContext('2d')!
+
+      local.startDraw({ x: 100, y: 100 })
+      local.draw({ x: 180, y: 140 })
+      local.endDraw()
+      local.undo()
+
+      // Resize canvas before redo so ensureCache() must rebuild.
+      historyCanvas.width = 1280
+      historyCanvas.height = 720
+      historyCanvas.style.width = '1280px'
+      historyCanvas.style.height = '720px'
+      ;(historyCtx.clearRect as ReturnType<typeof vi.fn>).mockClear()
+
+      local.redo()
+      expect(local.findActionAt({ x: 140, y: 120 }, 6)).not.toBeNull()
+      // Cache rebuilt -> full-canvas clearRect of the new size.
+      expect(historyCtx.clearRect).toHaveBeenCalledWith(0, 0, 1280, 720)
+      local.destroy()
+    })
+  })
+
+  describe('endDraw SweptSampleCache reuse & offscreen canvas release', () => {
+    it('commits long pen/highlighter strokes, hold-locked lines, and dashed toggles cleanly after cache reuse', () => {
+      // Long pen stroke (triggers chunk freezing + live tail + SweptSampleCache reuse on endDraw).
+      drawing.currentTool.value = 'pen'
+      drawing.startDraw({ x: 20, y: 50, pressure: 0.4, pointerType: 'pen' })
+      for (let i = 1; i <= 140; i++) {
+        drawing.draw({
+          x: 20 + i * 5,
+          y: 50 + Math.sin(i / 8) * 30,
+          pressure: 0.3 + 0.5 * (i / 140),
+          pointerType: 'pen',
+        })
+      }
+      drawing.endDraw()
+      expect(drawing.findActionAt({ x: 200, y: 50 }, 25)).not.toBeNull()
+
+      // Long highlighter stroke (exercises inkComposeCanvas path + cache reuse).
+      drawing.currentTool.value = 'highlighter'
+      drawing.startDraw({ x: 40, y: 300 })
+      for (let i = 1; i <= 140; i++) {
+        drawing.draw({ x: 40 + i * 5, y: 300 + (i % 4) })
+      }
+      drawing.endDraw()
+      expect(drawing.findActionAt({ x: 300, y: 300 }, 25)).not.toBeNull()
+
+      // Dashed pen toggled mid-stroke still commits cleanly.
+      drawing.currentTool.value = 'pen'
+      drawing.startDraw({ x: 50, y: 500 })
+      drawing.draw({ x: 100, y: 500 })
+      drawing.setShapeDashStyle('dashed')
+      drawing.draw({ x: 160, y: 500 })
+      drawing.endDraw()
+      drawing.setShapeDashStyle('solid')
+      expect(drawing.findActionAt({ x: 120, y: 500 }, 15)).not.toBeNull()
+    })
+
+    it('releases offscreen canvases on hardReset and laser fade-out, then seamlessly reallocates on next draw', () => {
+      vi.useFakeTimers()
+      const allocated: HTMLCanvasElement[] = []
+      const createSpy = vi.spyOn(document, 'createElement').mockImplementation((() => {
+        const c = createMockCanvas()
+        allocated.push(c)
+        return c
+      }) as unknown as typeof document.createElement)
+
+      try {
+        const historyCanvas = createMockCanvas()
+        const previewC = createMockCanvas()
+        const local = useDrawing(ref(historyCanvas), ref(previewC))
+
+        // 1. Long highlighter allocates strokeCanvas + inkComposeCanvas + cacheCanvas.
+        local.currentTool.value = 'highlighter'
+        local.startDraw({ x: 20, y: 100 })
+        for (let i = 1; i <= 140; i++) {
+          local.draw({ x: 20 + i * 5, y: 100 + Math.sin(i / 5) * 10 })
+        }
+        local.endDraw()
+
+        // 2. Writing-mode laser allocates laserWritingCanvas.
+        local.setLaserMode('writing')
+        local.currentTool.value = 'laser'
+        local.startDraw({ x: 200, y: 200 })
+        local.draw({ x: 280, y: 240 })
+        local.endDraw()
+
+        // 3. Stroke eraser allocates tempCanvas.
+        local.currentTool.value = 'eraser'
+        local.setEraserMode('stroke')
+        local.startDraw({ x: 50, y: 100 })
+        local.draw({ x: 90, y: 100 })
+        local.endDraw()
+
+        const beforeResetCount = allocated.length
+        expect(beforeResetCount).toBeGreaterThanOrEqual(4)
+        expect(allocated.some((c) => c.width > 0 && c.height > 0)).toBe(true)
+
+        // hardReset() must zero every offscreen canvas AND must not immediately re-allocate cacheCanvas.
+        local.hardReset()
+        expect(allocated.length).toBe(beforeResetCount)
+        for (const c of allocated) {
+          expect(c.width).toBe(0)
+          expect(c.height).toBe(0)
+        }
+
+        // Drawing again after hardReset seamlessly reallocates and commits every tool type.
+        local.currentTool.value = 'pen'
+        local.startDraw({ x: 100, y: 100 })
+        local.draw({ x: 180, y: 150 })
+        local.endDraw()
+        expect(local.findActionAt({ x: 140, y: 125 }, 10)).not.toBeNull()
+
+        local.addStampAction('1', 400, 300)
+        expect(local.findActionAt({ x: 400, y: 300 }, 10)).not.toBeNull()
+
+        // Writing-mode laser allocates laserWritingCanvas, then releases it once cleared.
+        const beforeLaserCount = allocated.length
+        local.currentTool.value = 'laser'
+        local.startDraw({ x: 300, y: 300 })
+        local.draw({ x: 360, y: 320 })
+        local.endDraw()
+        const laserCanvas = allocated[beforeLaserCount]
+        expect(laserCanvas).toBeDefined()
+        expect(laserCanvas.width).toBe(1920)
+        local.clearAll()
+        expect(laserCanvas.width).toBe(0)
+        expect(laserCanvas.height).toBe(0)
+
+        local.destroy()
+      } finally {
+        createSpy.mockRestore()
+      }
+    })
+  })
 })

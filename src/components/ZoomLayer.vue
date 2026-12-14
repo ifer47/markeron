@@ -70,7 +70,7 @@ function syncCanvasSize(canvas: HTMLCanvasElement) {
   if (canvas.height !== h) canvas.height = h
 }
 
-function render() {
+function render(quality: ImageSmoothingQuality = 'high') {
   const canvas = canvasRef.value
   const source = props.source
   if (!canvas || source.width === 0 || source.height === 0) return
@@ -85,7 +85,7 @@ function render() {
   const sy = source.height / viewport.height
   ctx.setTransform(1, 0, 0, 1, 0, 0)
   ctx.imageSmoothingEnabled = true
-  ctx.imageSmoothingQuality = 'high'
+  ctx.imageSmoothingQuality = quality
   ctx.drawImage(source, rect.x * sx, rect.y * sy, rect.width * sx, rect.height * sy, 0, 0, canvas.width, canvas.height)
 }
 
@@ -108,9 +108,11 @@ function tick(now: number) {
   scale = easeZoomToward(scale, targetScale, dt, exitDone ? EXIT_EASE_MS : ZOOM_EASE_MS)
   // While drawing the view is frozen; only panning eases toward the pointer.
   if (props.phase === 'pan') focus = easePointToward(focus, pointer, dt, panSmoothingMs(scale))
-  render()
+  // Use faster bilinear filtering while animating; finish every settled or locked frame at high quality.
+  const willContinue = !settled() && props.phase === 'pan'
+  render(willContinue ? 'medium' : 'high')
   if (exitDone && scale === targetScale) finishExit()
-  if (!settled() && props.phase === 'pan') {
+  if (willContinue) {
     rafId = requestAnimationFrame(tick)
   } else {
     lastFrameAt = 0
@@ -203,6 +205,9 @@ function refresh() {
 
 /** The magnified view as currently painted (for copying the zoomed view). */
 function viewCanvas(): HTMLCanvasElement | null {
+  // If capture/copy triggers mid-animation while the last painted frame used medium quality,
+  // repaint one crisp high-quality frame before handing the canvas to the caller.
+  if (rafId !== null) render('high')
   return canvasRef.value
 }
 

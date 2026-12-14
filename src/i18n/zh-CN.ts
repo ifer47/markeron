@@ -122,6 +122,8 @@ export default {
     hint: '拖动选择区域 · 双击贴图 · Esc 取消',
     copy: '复制',
     pin: '贴图',
+    save: '保存',
+    mosaic: '马赛克',
     cancel: '取消',
     processing: '处理中…',
     failed: '截图操作失败',

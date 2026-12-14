@@ -100,8 +100,12 @@ describe('useI18n', () => {
       const { locale, t } = useI18n()
       locale.locale = 'en'
       expect(t('help.tips.screenshot')).toContain('Press the shortcut again to cancel')
+      expect(t('capture.save')).toBe('Save')
+      expect(t('capture.mosaic')).toBe('Mosaic')
       locale.locale = 'zh-CN'
       expect(t('help.tips.screenshot')).toContain('再按一次取消')
+      expect(t('capture.save')).toBe('保存')
+      expect(t('capture.mosaic')).toBe('马赛克')
     })
 
     it('exposes autostart failure copy in both locales', () => {

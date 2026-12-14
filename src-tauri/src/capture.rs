@@ -1180,6 +1180,64 @@ fn composite_ink_rect(desktop: &mut RgbaImage, ink: &RgbaImage, offset_x: u32, o
     }
 }
 
+/// Decode an ink layer sent from the frontend as either raw RGBA8 or PNG base64.
+fn decode_ink_image(
+    png_base64: Option<String>,
+    rgba_base64: Option<String>,
+    width: Option<u32>,
+    height: Option<u32>,
+) -> Result<Option<RgbaImage>, String> {
+    if let (Some(b64), Some(w), Some(h)) = (rgba_base64, width, height) {
+        if b64.is_empty() || w == 0 || h == 0 {
+            return Ok(None);
+        }
+        use base64::Engine;
+        let raw = base64::engine::general_purpose::STANDARD
+            .decode(b64.trim())
+            .map_err(|e| format!("Invalid ink RGBA: {e}"))?;
+        let expected = (w as usize).saturating_mul(h as usize).saturating_mul(4);
+        if raw.len() != expected {
+            return Err(format!(
+                "Ink RGBA size mismatch: got {} bytes, expected {expected}",
+                raw.len()
+            ));
+        }
+        return Ok(RgbaImage::from_raw(w, h, raw));
+    }
+    match png_base64 {
+        None => Ok(None),
+        Some(b64) if b64.is_empty() => Ok(None),
+        Some(b64) => {
+            use base64::Engine;
+            let raw = base64::engine::general_purpose::STANDARD
+                .decode(b64.trim())
+                .map_err(|e| format!("Invalid ink PNG: {e}"))?;
+            let img = image::load_from_memory(&raw)
+                .map_err(|e| format!("Failed to decode ink PNG: {e}"))?
+                .to_rgba8();
+            if img.width() == 0 || img.height() == 0 {
+                Ok(None)
+            } else {
+                Ok(Some(img))
+            }
+        }
+    }
+}
+
+/// Optional in-capture annotation layer exported by the capture overlay canvas.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptureAnnotationPayload {
+    pub rgba_base64: Option<String>,
+    pub png_base64: Option<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub offset_x: Option<u32>,
+    pub offset_y: Option<u32>,
+    pub canvas_width: Option<u32>,
+    pub canvas_height: Option<u32>,
+}
+
 /// Drawing overlay pushes ink after `capture-prepare` so Alt+S can bake
 /// annotations into the freeze without relying on BitBlt of WebView2.
 #[tauri::command]
@@ -1198,53 +1256,12 @@ pub fn submit_capture_ink(
     let generation = state.generation();
     let ox = offset_x.unwrap_or(0);
     let oy = offset_y.unwrap_or(0);
-    let layer = if let (Some(b64), Some(w), Some(h)) = (rgba_base64, width, height) {
-        if b64.is_empty() || w == 0 || h == 0 {
-            None
-        } else {
-            use base64::Engine;
-            let raw = base64::engine::general_purpose::STANDARD
-                .decode(b64.trim())
-                .map_err(|e| format!("Invalid ink RGBA: {e}"))?;
-            let expected = (w as usize).saturating_mul(h as usize).saturating_mul(4);
-            if raw.len() != expected {
-                return Err(format!(
-                    "Ink RGBA size mismatch: got {} bytes, expected {expected}",
-                    raw.len()
-                ));
-            }
-            RgbaImage::from_raw(w, h, raw).map(|image| InkLayer {
-                image,
-                offset_x: ox,
-                offset_y: oy,
-                opaque: false,
-            })
-        }
-    } else {
-        match png_base64 {
-            None => None,
-            Some(b64) if b64.is_empty() => None,
-            Some(b64) => {
-                use base64::Engine;
-                let raw = base64::engine::general_purpose::STANDARD
-                    .decode(b64.trim())
-                    .map_err(|e| format!("Invalid ink PNG: {e}"))?;
-                let img = image::load_from_memory(&raw)
-                    .map_err(|e| format!("Failed to decode ink PNG: {e}"))?
-                    .to_rgba8();
-                if img.width() == 0 || img.height() == 0 {
-                    None
-                } else {
-                    Some(InkLayer {
-                        image: img,
-                        offset_x: ox,
-                        offset_y: oy,
-                        opaque: false,
-                    })
-                }
-            }
-        }
-    };
+    let layer = decode_ink_image(png_base64, rgba_base64, width, height)?.map(|image| InkLayer {
+        image,
+        offset_x: ox,
+        offset_y: oy,
+        opaque: false,
+    });
     state.submit_ink_overlay(generation, layer);
     Ok(())
 }
@@ -1404,15 +1421,20 @@ pub(crate) fn encode_preview_png(image: &RgbaImage) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// Map the CSS selection to source pixels. The viewport dimensions come from the
-/// webview, which keeps the mapping correct even if the window is one pixel off
-/// the monitor size or the webview has a different devicePixelRatio.
-fn crop_selection(
+struct CroppedSelection {
+    image: RgbaImage,
+    left: u32,
+    top: u32,
+    source_width: u32,
+    source_height: u32,
+}
+
+fn crop_selection_bounds(
     image: &RgbaImage,
     rect: SelectionRect,
     viewport_width: f64,
     viewport_height: f64,
-) -> Result<RgbaImage, String> {
+) -> Result<CroppedSelection, String> {
     if viewport_width <= 0.0 || viewport_height <= 0.0 {
         return Err("Invalid capture viewport".into());
     }
@@ -1441,7 +1463,105 @@ fn crop_selection(
         return Err("Selection is too small".into());
     }
 
-    Ok(imageops::crop_imm(image, left as u32, top as u32, width, height).to_image())
+    Ok(CroppedSelection {
+        image: imageops::crop_imm(image, left as u32, top as u32, width, height).to_image(),
+        left: left as u32,
+        top: top as u32,
+        source_width: image.width(),
+        source_height: image.height(),
+    })
+}
+
+/// Map the CSS selection to source pixels. The viewport dimensions come from the
+/// webview, which keeps the mapping correct even if the window is one pixel off
+/// the monitor size or the webview has a different devicePixelRatio.
+fn crop_selection(
+    image: &RgbaImage,
+    rect: SelectionRect,
+    viewport_width: f64,
+    viewport_height: f64,
+) -> Result<RgbaImage, String> {
+    Ok(crop_selection_bounds(image, rect, viewport_width, viewport_height)?.image)
+}
+
+/// Blend an ink bitmap onto a cropped selection image at a signed relative offset.
+fn composite_ink_onto_cropped(dst: &mut RgbaImage, ink: &RgbaImage, rel_x: i64, rel_y: i64) {
+    let dw = dst.width() as i64;
+    let dh = dst.height() as i64;
+    let iw = ink.width() as i64;
+    let ih = ink.height() as i64;
+    let x0 = rel_x.max(0);
+    let y0 = rel_y.max(0);
+    let x1 = (rel_x + iw).min(dw);
+    let y1 = (rel_y + ih).min(dh);
+    if x0 >= x1 || y0 >= y1 {
+        return;
+    }
+    for y in y0..y1 {
+        let iy = (y - rel_y) as u32;
+        let dy = y as u32;
+        for x in x0..x1 {
+            let ix = (x - rel_x) as u32;
+            let src = *ink.get_pixel(ix, iy);
+            if src.0[3] == 0 {
+                continue;
+            }
+            let target = dst.get_pixel_mut(x as u32, dy);
+            blend_ink_pixel(target, src);
+        }
+    }
+}
+
+fn crop_selection_with_annotation(
+    image: &RgbaImage,
+    rect: SelectionRect,
+    viewport_width: f64,
+    viewport_height: f64,
+    annotation: Option<CaptureAnnotationPayload>,
+) -> Result<RgbaImage, String> {
+    let mut cropped = crop_selection_bounds(image, rect, viewport_width, viewport_height)?;
+    let Some(payload) = annotation else {
+        return Ok(cropped.image);
+    };
+    let Some(ink) = decode_ink_image(
+        payload.png_base64,
+        payload.rgba_base64,
+        payload.width,
+        payload.height,
+    )?
+    else {
+        return Ok(cropped.image);
+    };
+    let ox = payload.offset_x.unwrap_or(0);
+    let oy = payload.offset_y.unwrap_or(0);
+    let cw = payload.canvas_width.unwrap_or(cropped.source_width).max(1);
+    let ch = payload
+        .canvas_height
+        .unwrap_or(cropped.source_height)
+        .max(1);
+    if cw == cropped.source_width && ch == cropped.source_height {
+        composite_ink_onto_cropped(
+            &mut cropped.image,
+            &ink,
+            ox as i64 - cropped.left as i64,
+            oy as i64 - cropped.top as i64,
+        );
+    } else {
+        let sx = cropped.source_width as f64 / cw as f64;
+        let sy = cropped.source_height as f64 / ch as f64;
+        let scaled_ox = (ox as f64 * sx).round() as i64;
+        let scaled_oy = (oy as f64 * sy).round() as i64;
+        let scaled_w = (ink.width() as f64 * sx).round().max(1.0) as u32;
+        let scaled_h = (ink.height() as f64 * sy).round().max(1.0) as u32;
+        let resized = imageops::resize(&ink, scaled_w, scaled_h, imageops::FilterType::Triangle);
+        composite_ink_onto_cropped(
+            &mut cropped.image,
+            &resized,
+            scaled_ox - cropped.left as i64,
+            scaled_oy - cropped.top as i64,
+        );
+    }
+    Ok(cropped.image)
 }
 
 fn pin_screen_origin(
@@ -1880,6 +2000,24 @@ pub fn capture_cancel(app: AppHandle, generation: u64) {
     finish_capture(&app, generation, true);
 }
 
+fn capture_save_file_name(suggested: Option<String>) -> String {
+    const FALLBACK: &str = "MarkerOn-capture.png";
+    let Some(name) = suggested else {
+        return FALLBACK.to_string();
+    };
+    let has_valid_shape = name.starts_with("MarkerOn-")
+        && name.ends_with(".png")
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
+    if has_valid_shape {
+        name
+    } else {
+        FALLBACK.to_string()
+    }
+}
+
 #[tauri::command]
 pub async fn capture_copy(
     app: AppHandle,
@@ -1888,6 +2026,7 @@ pub async fn capture_copy(
     selection: SelectionRect,
     viewport_width: f64,
     viewport_height: f64,
+    annotation: Option<CaptureAnnotationPayload>,
 ) -> Result<(), String> {
     let Some((image, _, _)) = state.snapshot() else {
         return Err("No active capture".into());
@@ -1898,7 +2037,13 @@ pub async fn capture_copy(
             .as_ref()
             .ok_or_else(|| "Screen capture is not ready".to_string())?;
         let captured = result.as_ref().map_err(|e| e.clone())?;
-        crop_selection(&captured.image, selection, viewport_width, viewport_height)
+        crop_selection_with_annotation(
+            &captured.image,
+            selection,
+            viewport_width,
+            viewport_height,
+            annotation,
+        )
     })
     .await
     .map_err(|e| format!("Capture copy task failed: {e}"))??;
@@ -1911,6 +2056,139 @@ pub async fn capture_copy(
     clipboard::copy_png_bytes(&png)?;
     finish_capture(&app, generation, false);
     Ok(())
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn capture_save(
+    app: AppHandle,
+    state: tauri::State<'_, CaptureState>,
+    generation: u64,
+    selection: SelectionRect,
+    viewport_width: f64,
+    viewport_height: f64,
+    annotation: Option<CaptureAnnotationPayload>,
+    file_name: Option<String>,
+) -> Result<bool, String> {
+    let Some((image, _, _)) = state.snapshot() else {
+        return Err("No active capture".into());
+    };
+    let png = tauri::async_runtime::spawn_blocking(move || {
+        let guard = image.wait()?;
+        let result = guard
+            .as_ref()
+            .ok_or_else(|| "Screen capture is not ready".to_string())?;
+        let captured = result.as_ref().map_err(|e| e.clone())?;
+        let cropped = crop_selection_with_annotation(
+            &captured.image,
+            selection,
+            viewport_width,
+            viewport_height,
+            annotation,
+        )?;
+        encode_png(&cropped)
+    })
+    .await
+    .map_err(|e| format!("Capture save task failed: {e}"))??;
+    if !state.matches_generation(generation) {
+        return Err("Capture was cancelled".into());
+    }
+
+    // Temporarily release topmost and parent the OS dialog to the capture
+    // overlay so the native save sheet is never hidden behind it.
+    let overlay = app.get_webview_window(OVERLAY_LABEL);
+    if let Some(ref win) = overlay {
+        let _ = win.set_always_on_top(false);
+    }
+
+    let s = crate::i18n::strings();
+    let app_for_dialog = app.clone();
+    let suggested = capture_save_file_name(file_name);
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        let mut builder = app_for_dialog
+            .dialog()
+            .file()
+            .set_title(s.save_image)
+            .set_file_name(suggested)
+            .add_filter(s.png_image, &["png"]);
+        if let Some(win) = app_for_dialog.get_webview_window(OVERLAY_LABEL) {
+            builder = builder.set_parent(&win);
+        }
+        builder.blocking_save_file()
+    })
+    .await
+    .map_err(|e| format!("Save dialog task failed: {e}"))?;
+
+    let Some(path) = picked else {
+        if state.matches_generation(generation) {
+            restore_capture_overlay_after_dialog(&overlay);
+        }
+        return Ok(false);
+    };
+    if !state.matches_generation(generation) {
+        return Err("Capture was cancelled".into());
+    }
+    let path = path.into_path().map_err(|e| {
+        restore_capture_overlay_after_dialog(&overlay);
+        format!("Invalid save path: {e}")
+    })?;
+    if let Err(e) = std::fs::write(&path, png) {
+        restore_capture_overlay_after_dialog(&overlay);
+        return Err(format!("Failed to save image: {e}"));
+    }
+    // Restore always-on-top before returning so a resumed drawing session on
+    // macOS never inherits always_on_top(false) from the save dialog handoff.
+    if let Some(ref win) = overlay {
+        let _ = win.set_always_on_top(true);
+    }
+    finish_capture(&app, generation, false);
+    Ok(true)
+}
+
+fn restore_capture_overlay_after_dialog(overlay: &Option<tauri::WebviewWindow>) {
+    if let Some(win) = overlay {
+        let _ = win.set_always_on_top(true);
+        #[cfg(windows)]
+        if let Ok(hwnd) = win.hwnd() {
+            crate::win32::raise_window_topmost_no_activate(hwnd.0 as isize);
+        }
+        let _ = crate::overlay::focus_overlay(win);
+        #[cfg(target_os = "macos")]
+        crate::macos::activate_capture_window(win);
+    }
+}
+
+/// Crop a region from the frozen capture frame for mosaic fills during Alt+S.
+///
+/// Uses the same `[width u32 LE][height u32 LE][RGBA8]` body as `sample_region`.
+#[tauri::command]
+pub async fn capture_sample_region(
+    state: tauri::State<'_, CaptureState>,
+    selection: SelectionRect,
+    viewport_width: f64,
+    viewport_height: f64,
+) -> Result<tauri::ipc::Response, String> {
+    let Some((image, _, _)) = state.snapshot() else {
+        return Err("No active capture".into());
+    };
+    let frame = tauri::async_runtime::spawn_blocking(move || {
+        let guard = image.wait()?;
+        let result = guard
+            .as_ref()
+            .ok_or_else(|| "Screen capture is not ready".to_string())?;
+        let captured = result.as_ref().map_err(|e| e.clone())?;
+        let cropped = crop_selection(&captured.image, selection, viewport_width, viewport_height)?;
+        let (w, h) = cropped.dimensions();
+        let raw = cropped.as_raw();
+        let mut out = Vec::with_capacity(8 + raw.len());
+        out.extend_from_slice(&w.to_le_bytes());
+        out.extend_from_slice(&h.to_le_bytes());
+        out.extend_from_slice(raw);
+        Ok::<Vec<u8>, String>(out)
+    })
+    .await
+    .map_err(|e| format!("Capture sample task failed: {e}"))??;
+    Ok(tauri::ipc::Response::new(frame))
 }
 
 /// If the pin webview never reports in, release the frozen overlay from a
@@ -1939,6 +2217,7 @@ pub async fn capture_pin(
     selection: SelectionRect,
     viewport_width: f64,
     viewport_height: f64,
+    annotation: Option<CaptureAnnotationPayload>,
 ) -> Result<(), String> {
     let (image, window_origin, window_scale) = state
         .snapshot()
@@ -1965,7 +2244,13 @@ pub async fn capture_pin(
             .as_ref()
             .ok_or_else(|| "Screen capture is not ready".to_string())?;
         let captured = result.as_ref().map_err(|e| e.clone())?;
-        let cropped = crop_selection(&captured.image, selection, viewport_width, viewport_height)?;
+        let cropped = crop_selection_with_annotation(
+            &captured.image,
+            selection,
+            viewport_width,
+            viewport_height,
+            annotation,
+        )?;
         let background = pin_background_color(&cropped);
         let (screen_x, screen_y) = pin_screen_origin(window_origin, window_scale, selection);
         crate::pin::stage_pin(
@@ -2521,5 +2806,88 @@ mod tests {
         assert_eq!(*desktop.get_pixel(1, 2), Rgba([255, 0, 0, 255]));
         assert_eq!(*desktop.get_pixel(0, 0), Rgba([0, 0, 0, 255]));
         assert_eq!(*desktop.get_pixel(2, 2), Rgba([0, 0, 0, 255]));
+    }
+
+    #[test]
+    fn crop_selection_with_annotation_blends_overlapping_ink_and_clips_outside() {
+        use base64::Engine;
+
+        let desktop = RgbaImage::from_pixel(10, 10, Rgba([10, 20, 30, 255]));
+        // 4x4 annotation patch at (2, 2) on a 10x10 canvas; selection is (4, 4, 4, 4).
+        let mut ink = RgbaImage::from_pixel(4, 4, Rgba([0, 0, 0, 0]));
+        ink.put_pixel(0, 0, Rgba([255, 0, 0, 255])); // (2,2) -> outside selection
+        ink.put_pixel(3, 3, Rgba([0, 255, 0, 255])); // (5,5) -> (1,1) inside selection
+        let payload = CaptureAnnotationPayload {
+            rgba_base64: Some(base64::engine::general_purpose::STANDARD.encode(ink.as_raw())),
+            png_base64: None,
+            width: Some(4),
+            height: Some(4),
+            offset_x: Some(2),
+            offset_y: Some(2),
+            canvas_width: Some(10),
+            canvas_height: Some(10),
+        };
+        let cropped = crop_selection_with_annotation(
+            &desktop,
+            SelectionRect {
+                x: 4.0,
+                y: 4.0,
+                width: 4.0,
+                height: 4.0,
+            },
+            10.0,
+            10.0,
+            Some(payload),
+        )
+        .unwrap();
+        assert_eq!(cropped.dimensions(), (4, 4));
+        assert_eq!(*cropped.get_pixel(1, 1), Rgba([0, 255, 0, 255]));
+        assert_eq!(*cropped.get_pixel(0, 0), Rgba([10, 20, 30, 255]));
+    }
+
+    #[test]
+    fn crop_selection_with_annotation_scales_when_canvas_differs_from_source() {
+        use base64::Engine;
+
+        let desktop = RgbaImage::from_pixel(8, 8, Rgba([0, 0, 0, 255]));
+        let ink = RgbaImage::from_pixel(2, 2, Rgba([0, 128, 255, 255]));
+        let payload = CaptureAnnotationPayload {
+            rgba_base64: Some(base64::engine::general_purpose::STANDARD.encode(ink.as_raw())),
+            png_base64: None,
+            width: Some(2),
+            height: Some(2),
+            offset_x: Some(2),
+            offset_y: Some(2),
+            canvas_width: Some(4),
+            canvas_height: Some(4),
+        };
+        let cropped = crop_selection_with_annotation(
+            &desktop,
+            SelectionRect {
+                x: 4.0,
+                y: 4.0,
+                width: 4.0,
+                height: 4.0,
+            },
+            8.0,
+            8.0,
+            Some(payload),
+        )
+        .unwrap();
+        assert_eq!(cropped.dimensions(), (4, 4));
+        assert_eq!(*cropped.get_pixel(2, 2), Rgba([0, 128, 255, 255]));
+    }
+
+    #[test]
+    fn capture_save_file_name_sanitizes_invalid_input() {
+        assert_eq!(
+            capture_save_file_name(Some("MarkerOn-20261214-110200.png".into())),
+            "MarkerOn-20261214-110200.png"
+        );
+        assert_eq!(
+            capture_save_file_name(Some("../evil.png".into())),
+            "MarkerOn-capture.png"
+        );
+        assert_eq!(capture_save_file_name(None), "MarkerOn-capture.png");
     }
 }

@@ -19,6 +19,7 @@ let pinShortcut = 'Alt+D'
 const pinCalls = vi.fn()
 const cancelCalls = vi.fn()
 const copyCalls = vi.fn()
+const saveCalls = vi.fn()
 /** Every IPC command the capture UI sent, in order. */
 const ipcCommands: string[] = []
 let originalSetPointerCapture: typeof HTMLElement.prototype.setPointerCapture | undefined
@@ -62,6 +63,8 @@ beforeEach(() => {
   pinCalls.mockClear()
   cancelCalls.mockClear()
   copyCalls.mockClear()
+  saveCalls.mockClear()
+  saveCalls.mockResolvedValue(true)
   ipcCommands.length = 0
   localCaptureFrame.value = null
   const pending = new Promise<Rect | null>((resolve) => {
@@ -73,6 +76,7 @@ beforeEach(() => {
       if (command === 'capture_pin') return pinCalls(args)
       if (command === 'capture_cancel') return cancelCalls(args)
       if (command === 'capture_copy') return copyCalls(args)
+      if (command === 'capture_save') return saveCalls(args)
       if (command === 'get_capture_generation') return 1
       if (command === 'get_capture_default_rect') return pending
       if (command === 'capture_hover_rect_at_cursor') return hoverAtCursor
@@ -334,9 +338,9 @@ describe('pin shortcut', () => {
     releaseDefaultRect({ x: 0, y: 0, width: 1280, height: 800 })
     await flush()
 
-    const labels = Array.from(host.querySelectorAll('.capture-tool kbd')).map((node) => node.textContent)
-    expect(labels).toContain('Ctrl+Shift+P')
-    expect(labels).not.toContain('Alt+D')
+    const pinBtn = host.querySelector('[data-capture-action="pin"]')
+    expect(pinBtn?.getAttribute('title')).toContain('Ctrl+Shift+P')
+    expect(pinBtn?.getAttribute('title')).not.toContain('Alt+D')
   })
 
   it('pins only the dragged region once across delayed deliveries and ignores a previous session', async () => {
@@ -597,5 +601,249 @@ describe('static zoom freeze frame (issue #92)', () => {
     await flush()
     expect(host.querySelector('canvas.capture-frame')).toBeNull()
     expect(onFrameReady).not.toHaveBeenCalled()
+  })
+})
+
+describe('inline capture annotation toolbar and save action', () => {
+  function createMockCanvasContext() {
+    const imageData = {
+      width: 4,
+      height: 4,
+      data: new Uint8ClampedArray(4 * 4 * 4).fill(255),
+    }
+    return {
+      canvas: { width: 1280, height: 800 },
+      save: vi.fn(),
+      restore: vi.fn(),
+      beginPath: vi.fn(),
+      closePath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      quadraticCurveTo: vi.fn(),
+      bezierCurveTo: vi.fn(),
+      arc: vi.fn(),
+      ellipse: vi.fn(),
+      rect: vi.fn(),
+      stroke: vi.fn(),
+      fill: vi.fn(),
+      clip: vi.fn(),
+      clearRect: vi.fn(),
+      fillRect: vi.fn(),
+      strokeRect: vi.fn(),
+      drawImage: vi.fn(),
+      setTransform: vi.fn(),
+      scale: vi.fn(),
+      translate: vi.fn(),
+      rotate: vi.fn(),
+      setLineDash: vi.fn(),
+      measureText: vi.fn(() => ({ width: 40 })),
+      fillText: vi.fn(),
+      strokeText: vi.fn(),
+      getImageData: vi.fn((_x: number, _y: number, w: number, h: number) => {
+        if (w <= 4 && h <= 4) return imageData
+        const data = new Uint8ClampedArray(w * h * 4)
+        // Mark a non-transparent pixel inside the selection so exportCaptureInkLayer finds ink.
+        const idx = (250 * w + 250) * 4
+        if (idx + 3 < data.length) {
+          data[idx] = 255
+          data[idx + 3] = 255
+        }
+        return { width: w, height: h, data }
+      }),
+      putImageData: vi.fn(),
+      globalAlpha: 1,
+      globalCompositeOperation: 'source-over',
+      strokeStyle: '#FF3B30',
+      fillStyle: '#FF3B30',
+      lineWidth: 3,
+      lineCap: 'round',
+      lineJoin: 'round',
+      font: '16px sans-serif',
+      textBaseline: 'middle',
+      textAlign: 'left',
+      shadowColor: 'transparent',
+      shadowBlur: 0,
+      shadowOffsetX: 0,
+      shadowOffsetY: 0,
+      imageSmoothingEnabled: true,
+    } as unknown as CanvasRenderingContext2D
+  }
+
+  async function mountLockedSelection() {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => createMockCanvasContext())
+    app = createApp(CaptureOverlay)
+    app.mount(host)
+    await flush()
+    releaseDefaultRect({ x: 0, y: 0, width: 1280, height: 800 })
+    await flush()
+    await pointer('pointerdown', 200, 200)
+    await pointer('pointermove', 600, 500)
+    await pointer('pointerup', 600, 500)
+  }
+
+  it('renders unified icon-only buttons in ergonomic draw -> edit -> export -> exit order', async () => {
+    await mountLockedSelection()
+
+    const toolIds = Array.from(host.querySelectorAll('[data-capture-tool]')).map((el) =>
+      el.getAttribute('data-capture-tool'),
+    )
+    expect(toolIds).toEqual(['rect', 'ellipse', 'arrow', 'pen', 'highlighter', 'text', 'stamp', 'mosaic', 'select'])
+
+    const actionIds = Array.from(host.querySelectorAll('[data-capture-action]')).map((el) =>
+      el.getAttribute('data-capture-action'),
+    )
+    expect(actionIds).toEqual(['undo', 'clear', 'save', 'pin', 'cancel', 'copy'])
+
+    // Output buttons are icon-only (no visible text labels) with full tooltips.
+    for (const action of ['save', 'pin', 'cancel', 'copy']) {
+      const btn = host.querySelector(`[data-capture-action="${action}"]`) as HTMLButtonElement | null
+      expect(btn).not.toBeNull()
+      expect(btn?.textContent?.trim()).toBe('')
+      expect(btn?.getAttribute('title')).toBeTruthy()
+    }
+    // Secondary property bar stays hidden until an annotation tool is selected.
+    expect(host.querySelector('[data-capture-subbar]')).toBeNull()
+  })
+
+  it('shows the floating color/width sub-bar on tool activation and toggles off on second click', async () => {
+    await mountLockedSelection()
+
+    const rectBtn = host.querySelector('[data-capture-tool="rect"]') as HTMLButtonElement
+    rectBtn.click()
+    await flush()
+    expect(rectBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(host.querySelector('[data-capture-subbar]')).not.toBeNull()
+    expect(host.querySelectorAll('[data-capture-width]')).toHaveLength(3)
+    expect(host.querySelectorAll('[data-capture-color]').length).toBeGreaterThanOrEqual(5)
+
+    // Mosaic hides the color/width sub-bar.
+    const mosaicBtn = host.querySelector('[data-capture-tool="mosaic"]') as HTMLButtonElement
+    mosaicBtn.click()
+    await flush()
+    expect(mosaicBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(host.querySelector('[data-capture-subbar]')).toBeNull()
+
+    // Clicking the active tool again returns to selection-adjustment mode.
+    mosaicBtn.click()
+    await flush()
+    expect(mosaicBtn.getAttribute('aria-pressed')).toBe('false')
+    expect(host.querySelector('[data-capture-subbar]')).toBeNull()
+  })
+
+  it('locks a hover selection when activating a tool via shortcut and suppresses double-click pin', async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => createMockCanvasContext())
+    hoverAtCursor = { x: 100, y: 100, width: 400, height: 300 }
+    app = createApp(CaptureOverlay)
+    app.mount(host)
+    await flush()
+    releaseDefaultRect({ x: 0, y: 0, width: 1280, height: 800 })
+    await flush()
+
+    expect(host.querySelector('.capture-handle')).toBeNull()
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '4', cancelable: true }))
+    await flush()
+    expect(host.querySelectorAll('.capture-handle')).toHaveLength(8)
+    expect(host.querySelector('[data-capture-tool="rect"]')?.getAttribute('aria-pressed')).toBe('true')
+
+    const root = host.querySelector('.capture-root') as HTMLElement
+    root.dispatchEvent(
+      new MouseEvent('dblclick', { bubbles: true, cancelable: true, button: 0, clientX: 250, clientY: 200 }),
+    )
+    await flush()
+    expect(pinCalls).not.toHaveBeenCalled()
+  })
+
+  it('draws a stamp, supports undo/clear, protects annotations on right-click, and exports ink on copy & save', async () => {
+    await mountLockedSelection()
+
+    // Select stamp tool and place a stamp inside the selection.
+    const stampBtn = host.querySelector('[data-capture-tool="stamp"]') as HTMLButtonElement
+    stampBtn.click()
+    await flush()
+    await pointer('pointerdown', 300, 300)
+    await pointer('pointerup', 300, 300)
+    await flush()
+
+    const undoBtn = host.querySelector('[data-capture-action="undo"]') as HTMLButtonElement
+    const clearBtn = host.querySelector('[data-capture-action="clear"]') as HTMLButtonElement
+    expect(undoBtn.disabled).toBe(false)
+    expect(clearBtn.disabled).toBe(false)
+
+    // First right-click exits the annotation tool without resetting the selection to hover.
+    const root = host.querySelector('.capture-root') as HTMLElement
+    root.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 300 }))
+    await flush()
+    expect(stampBtn.getAttribute('aria-pressed')).toBe('false')
+    expect(host.querySelectorAll('.capture-handle')).toHaveLength(8)
+
+    // Second right-click while annotations exist still protects the selection.
+    root.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 300 }))
+    await flush()
+    expect(host.querySelectorAll('.capture-handle')).toHaveLength(8)
+
+    // Ctrl+S invokes capture_save with the exported annotation payload and timestamped filename.
+    saveCalls.mockResolvedValueOnce(false)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, cancelable: true }))
+    await flush()
+    expect(saveCalls).toHaveBeenCalledWith(
+      expect.objectContaining({
+        generation: 1,
+        selection: { x: 200, y: 200, width: 400, height: 300 },
+        fileName: expect.stringMatching(/^MarkerOn-\d{8}-\d{6}\.png$/),
+        annotation: expect.objectContaining({
+          canvasWidth: 1280,
+          canvasHeight: 800,
+        }),
+      }),
+    )
+
+    // Undo clears the single stamp; clear becomes disabled again.
+    ;(host.querySelector('[data-capture-action="undo"]') as HTMLButtonElement).click()
+    await flush()
+    expect((host.querySelector('[data-capture-action="clear"]') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('keeps Escape inside the inline text editor without cancelling the capture session', async () => {
+    await mountLockedSelection()
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 't', cancelable: true }))
+    await flush()
+    await pointer('pointerdown', 300, 300)
+    await pointer('pointerup', 300, 300)
+    await flush()
+
+    expect(host.querySelector('textarea.textbox-input')).not.toBeNull()
+
+    // Pointer interaction inside the textarea must not bubble up and prematurely commit it.
+    const textarea = host.querySelector('textarea.textbox-input') as HTMLTextAreaElement
+    textarea.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 }))
+    await flush()
+    expect(host.querySelector('textarea.textbox-input')).not.toBeNull()
+
+    // Clicking a size dot in the secondary bar updates the open TextBox font size live.
+    const initialFontSize = textarea.style.fontSize
+    const widthBtns = host.querySelectorAll('[data-capture-width]')
+    ;(widthBtns[widthBtns.length - 1] as HTMLButtonElement).click()
+    await flush()
+    expect(textarea.style.fontSize).not.toBe(initialFontSize)
+
+    // IME Escape (isComposing) must stay inside the IME instead of closing TextBox or capture.
+    const composingEsc = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })
+    Object.defineProperty(composingEsc, 'isComposing', { value: true })
+    window.dispatchEvent(composingEsc)
+    await flush()
+    expect(host.querySelector('textarea.textbox-input')).not.toBeNull()
+    expect(cancelCalls).not.toHaveBeenCalled()
+
+    // First real Escape closes only the text box.
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
+    await flush()
+    expect(host.querySelector('textarea.textbox-input')).toBeNull()
+    expect(cancelCalls).not.toHaveBeenCalled()
+
+    // Second Escape cancels the capture session.
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
+    await flush()
+    expect(cancelCalls).toHaveBeenCalledOnce()
   })
 })

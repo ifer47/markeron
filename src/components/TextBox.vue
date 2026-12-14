@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, onMounted, nextTick } from 'vue'
+import { computed, ref, onMounted, nextTick, watch } from 'vue'
 import { isMacOS } from '../utils/platform'
 import { useI18n } from '../i18n'
 import type { TextOutlineStyle } from '../composables/drawingTypes'
@@ -31,6 +31,14 @@ const emit = defineEmits<{
 
 const textareaRef = ref<HTMLTextAreaElement | null>(null)
 const fs = ref(props.fontSize)
+watch(
+  () => props.fontSize,
+  (next) => {
+    if (next === fs.value) return
+    fs.value = next
+    void nextTick(autoResize)
+  },
+)
 const draftText = ref(props.initialText ?? '')
 const boxWidth = ref('auto')
 const boxHeight = ref('auto')

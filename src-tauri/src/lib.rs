@@ -116,6 +116,7 @@ fn serve_temp_bmp(
             .status(StatusCode::OK)
             .header("Content-Type", content_type)
             .header("Cache-Control", "no-store")
+            .header("Access-Control-Allow-Origin", "*")
             .body(bytes)
             .unwrap(),
         Err(_) => not_found(),
@@ -425,6 +426,8 @@ pub fn run() {
             capture::show_capture_window,
             capture::hide_capture_window,
             capture::capture_copy,
+            capture::capture_save,
+            capture::capture_sample_region,
             capture::capture_pin,
             capture::capture_cancel,
             pin::get_pin_image,

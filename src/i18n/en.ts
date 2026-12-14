@@ -123,6 +123,8 @@ export default {
     hint: 'Drag to select a region · Double-click to pin · Esc to cancel',
     copy: 'Copy',
     pin: 'Pin',
+    save: 'Save',
+    mosaic: 'Mosaic',
     cancel: 'Cancel',
     processing: 'Processing…',
     failed: 'Screenshot action failed',

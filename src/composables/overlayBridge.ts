@@ -30,12 +30,17 @@ export interface OverlayStateSync {
   zoomActive?: boolean
   /** Select tool shape so the toolbar can show a lasso icon. Optional for old payloads. */
   selectionMode?: SelectionMode
+  /** Independent fill color for rect / ellipse; null/omitted means follow `currentColor`. */
+  shapeFillColor?: string | null
+  /** True when the active selection contains at least one fillable shape (rect / ellipse). */
+  hasFillableSelection?: boolean
 }
 
 export type ToolbarAction =
   | { type: 'selectTool'; tool: Tool }
   | { type: 'selectAll' }
   | { type: 'selectColor'; color: string }
+  | { type: 'selectFillColor'; color: string | null }
   | { type: 'updateLineWidth'; width: number }
   | { type: 'updateTextOutline'; textOutline: TextOutlineStyle }
   | { type: 'undo' }

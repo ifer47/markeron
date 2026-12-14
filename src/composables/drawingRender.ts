@@ -717,6 +717,9 @@ export function drawActionDirect(
       }
       const fill = shapeFillAlpha(action)
       const stroke = hasShapeBorder(action)
+      if (action.fillMode !== 'mosaic' && action.fillColor) {
+        ctx.fillStyle = action.fillColor
+      }
       if (action.fillMode === 'mosaic') {
         drawMosaicShape(ctx, action.tool, pts[0], pts[1], action.mosaic, fill, stroke)
       } else if (action.tool === 'rect') {

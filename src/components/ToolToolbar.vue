@@ -27,7 +27,8 @@ import {
   widthPresetLabelKey,
 } from '../constants/tools'
 import { COLOR_PALETTE } from '../constants/colors'
-import { moveColor, nearestSlotIndex } from '../utils/colorOrder'
+import { moveColor, nearestSlotIndex, normalizeHexColor } from '../utils/colorOrder'
+import ColorPickerPanel from './ColorPickerPanel.vue'
 import {
   TEXT_OUTLINE_WIDTH_LABEL_KEYS,
   TEXT_OUTLINE_WIDTH_PRESETS,
@@ -70,6 +71,10 @@ const props = defineProps<{
   /** Select tool shape; drives the lasso icon on the Select button. */
   selectionMode?: SelectionMode
   currentColor: string
+  /** Independent fill color for rect / ellipse; null/omitted means follow `currentColor`. */
+  shapeFillColor?: string | null
+  /** True when the active selection contains at least one fillable shape (rect / ellipse). */
+  hasFillableSelection?: boolean
   lineWidth: number
   textOutline: TextOutlineStyle
   whiteboardMode: boolean
@@ -85,6 +90,8 @@ const props = defineProps<{
   zoomShortcut?: string
   /** Preset swatches in the user's order; defaults to the built-in palette. */
   colors?: readonly string[]
+  /** Most recently confirmed custom colors (newest first, max 8). */
+  recentColors?: readonly string[]
   anchorX: number
   anchorY: number
   pointerX: number
@@ -94,8 +101,13 @@ const props = defineProps<{
 const emit = defineEmits<{
   selectTool: [tool: Tool]
   selectColor: [color: string]
+  selectFillColor: [color: string | null]
   /** Dragging a swatch reordered the presets; persist this in the config. */
   reorderColors: [order: string[]]
+  /** Replacing a swatch slot with a custom or restored original color. */
+  replaceColor: [payload: { index: number; color: string; recordRecent: boolean }]
+  /** Remembering a confirmed temporary custom color in recent history. */
+  recordRecentColor: [color: string]
   updateLineWidth: [width: number]
   updateTextOutline: [textOutline: TextOutlineStyle]
   close: []
@@ -130,6 +142,104 @@ const draggingColor = ref<string | null>(null)
 /** Floating swatch that follows the pointer while dragging. */
 const dragGhost = ref<{ color: string; x: number; y: number; size: number } | null>(null)
 const displayColors = computed(() => previewColors.value ?? props.colors ?? COLOR_PALETTE)
+const recentColors = computed(() => props.recentColors ?? [])
+const colorPickerState = ref<{ slotIndex: number | null; initialColor: string } | null>(null)
+const showFillColorTarget = computed(
+  () =>
+    props.currentTool === 'rect' ||
+    props.currentTool === 'ellipse' ||
+    (props.currentTool === 'select' && props.hasFillableSelection === true),
+)
+const colorTarget = ref<'stroke' | 'fill'>('stroke')
+watch(showFillColorTarget, (visible) => {
+  if (!visible) colorTarget.value = 'stroke'
+})
+const effectiveFillColor = computed(() => props.shapeFillColor ?? props.currentColor)
+const isEditingFillColor = computed(() => showFillColorTarget.value && colorTarget.value === 'fill')
+const activeTargetColor = computed(() => (isEditingFillColor.value ? effectiveFillColor.value : props.currentColor))
+const normalizedCurrentColor = computed(() =>
+  (normalizeHexColor(activeTargetColor.value) ?? activeTargetColor.value).toUpperCase(),
+)
+
+function applyTargetColor(color: string) {
+  if (isEditingFillColor.value) {
+    emit('selectFillColor', color)
+  } else {
+    emit('selectColor', color)
+  }
+}
+
+function resetFillColorToStroke() {
+  if (props.shapeFillColor || props.hasFillableSelection) {
+    emit('selectFillColor', null)
+  }
+}
+
+function isCurrentColor(color: string): boolean {
+  return normalizedCurrentColor.value === color.toUpperCase()
+}
+
+function colorSwatchTitle(color: string): string {
+  const normalized = normalizeHexColor(color) ?? color
+  const key = `colors.${normalized}`
+  const translated = t(key)
+  const label = translated === key ? normalized : translated
+  return `${label} · ${t('panel.colorEditHint')}`
+}
+
+function syncLayoutAfterPickerToggle() {
+  emitPanelHover(true)
+  nextTick(() => {
+    initPosition()
+    scheduleSyncStandaloneWindowSize()
+  })
+}
+
+function openSlotEditor(index: number) {
+  if (draggingColor.value) return
+  if (colorPickerState.value?.slotIndex === index) {
+    closeColorPicker()
+    return
+  }
+  const color = displayColors.value[index]
+  if (!color) return
+  colorPickerState.value = { slotIndex: index, initialColor: color }
+  syncLayoutAfterPickerToggle()
+}
+
+function toggleTempColorPicker() {
+  if (colorPickerState.value && colorPickerState.value.slotIndex === null) {
+    closeColorPicker()
+    return
+  }
+  colorPickerState.value = { slotIndex: null, initialColor: activeTargetColor.value }
+  syncLayoutAfterPickerToggle()
+}
+
+function closeColorPicker() {
+  if (!colorPickerState.value) return
+  colorPickerState.value = null
+  syncLayoutAfterPickerToggle()
+}
+
+function isColorPickerOpen(): boolean {
+  return colorPickerState.value !== null
+}
+
+function onColorPickerConfirm(payload: { color: string; recordRecent: boolean }) {
+  const state = colorPickerState.value
+  if (!state) return
+  if (state.slotIndex !== null) {
+    emit('replaceColor', { index: state.slotIndex, color: payload.color, recordRecent: payload.recordRecent })
+    applyTargetColor(payload.color)
+  } else {
+    applyTargetColor(payload.color)
+    if (payload.recordRecent) {
+      emit('recordRecentColor', payload.color)
+    }
+  }
+  closeColorPicker()
+}
 function widthLabel(index: number): string {
   return t(`widths.${widthPresetLabelKey(index)}`)
 }
@@ -172,7 +282,7 @@ function selectColor(color: string) {
     suppressColorClick = false
     return
   }
-  emit('selectColor', color)
+  applyTargetColor(color)
 }
 
 const COLOR_DRAG_THRESHOLD_PX = 4
@@ -239,6 +349,7 @@ function onColorPointerMove(e: PointerEvent) {
   if (!colorDrag || e.pointerId !== colorDrag.pointerId) return
   if (!draggingColor.value) {
     if (Math.hypot(e.clientX - colorDrag.startX, e.clientY - colorDrag.startY) < COLOR_DRAG_THRESHOLD_PX) return
+    if (colorPickerState.value) closeColorPicker()
     draggingColor.value = colorDrag.base[colorDrag.fromIndex] ?? null
     try {
       colorDrag.captureTarget.setPointerCapture(colorDrag.pointerId)
@@ -251,7 +362,7 @@ function onColorPointerMove(e: PointerEvent) {
     color: draggingColor.value ?? colorDrag.base[colorDrag.fromIndex] ?? '',
     x: e.clientX - colorDrag.grabOffsetX - colorDrag.rowRect.left,
     y: e.clientY - colorDrag.grabOffsetY - colorDrag.rowRect.top,
-    size: expanded.value ? 24 : 22,
+    size: expanded.value && !showFillColorTarget.value ? 24 : 22,
   }
   const slot = nearestSlotIndex(colorDrag.slotCenters, e.clientX)
   if (slot !== -1) previewColors.value = moveColor(colorDrag.base, colorDrag.fromIndex, slot)
@@ -647,7 +758,7 @@ function stopDragOnBlur() {
   stopColorDrag()
 }
 
-defineExpose({ syncPanelHover, syncStandaloneWindowSize })
+defineExpose({ syncPanelHover, syncStandaloneWindowSize, isColorPickerOpen, closeColorPicker })
 
 watch(
   () => [props.pinned, props.standaloneWindow] as const,
@@ -914,80 +1025,108 @@ onUnmounted(() => {
 
         <!-- Simple colors -->
         <div v-if="!showFullPanel" class="px-3 py-2 ui-divider-h">
-          <div class="relative" :class="{ 'color-row--dragging': draggingColor }" data-color-row>
-            <TransitionGroup tag="div" name="color-swatch" class="flex items-center justify-between">
+          <div class="flex items-center gap-1.5">
+            <div v-if="showFillColorTarget" class="color-target-switcher" data-color-target-switcher>
               <button
-                v-for="(color, index) in displayColors"
-                :key="color"
-                class="color-swatch-grab size-7 p-0 border-none rounded-full bg-transparent relative flex items-center justify-center transition-transform duration-120"
-                :class="[
-                  currentColor === color ? 'scale-[1.18]' : draggingColor ? '' : 'hover:scale-[1.18]',
-                  draggingColor === color ? 'color-swatch--origin' : '',
-                ]"
-                :data-color-slot="color"
-                :title="t(`colors.${color}`)"
-                @pointerdown="onColorPointerDown($event, index)"
-                @click="selectColor(color)"
-              >
-                <span
-                  class="w-5.5 h-5.5 rounded-full color-swatch-ring transition-[border-color] duration-120"
-                  :class="{ 'color-swatch-ring--active': currentColor === color }"
-                  :style="{ backgroundColor: color }"
-                />
-              </button>
-              <label
-                key="custom-color"
-                class="size-7 p-0 border-none rounded-full bg-transparent cursor-pointer relative flex items-center justify-center transition-transform duration-120 hover:scale-[1.18]"
-                :title="t('panel.customColor')"
-                :aria-label="t('panel.customColor')"
-              >
-                <input
-                  type="color"
-                  class="absolute w-0 h-0 opacity-0 pointer-events-none"
-                  :value="currentColor"
-                  @input="selectColor(($event.target as HTMLInputElement).value)"
-                />
-                <span
-                  class="w-5.5 h-5.5 rounded-full color-picker-ring pointer-events-none flex items-center justify-center shadow-[inset_0_0_2px_rgba(0,0,0,0.5)]"
-                  style="
-                    background: conic-gradient(
-                      from 90deg,
-                      #ff0000,
-                      #ff8000,
-                      #ffff00,
-                      #80ff00,
-                      #00ff00,
-                      #00ff80,
-                      #00ffff,
-                      #0080ff,
-                      #0000ff,
-                      #8000ff,
-                      #ff00ff,
-                      #ff0080,
-                      #ff0000
-                    );
-                  "
+                type="button"
+                data-color-target="stroke"
+                class="color-target-chip color-target-chip--stroke"
+                :class="{ 'color-target-chip--active': !isEditingFillColor }"
+                :style="{ '--target-color': currentColor }"
+                :title="t('panel.strokeColorTarget')"
+                :aria-label="t('panel.strokeColorTarget')"
+                :aria-pressed="!isEditingFillColor"
+                @click="colorTarget = 'stroke'"
+              />
+              <button
+                type="button"
+                data-color-target="fill"
+                class="color-target-chip color-target-chip--fill"
+                :class="{ 'color-target-chip--active': isEditingFillColor }"
+                :style="{ '--target-color': effectiveFillColor }"
+                :title="t('panel.fillColorTargetHint')"
+                :aria-label="t('panel.fillColorTarget')"
+                :aria-pressed="isEditingFillColor"
+                @click="colorTarget = 'fill'"
+                @contextmenu.prevent="resetFillColorToStroke"
+              />
+            </div>
+            <div class="relative flex-1 min-w-0" :class="{ 'color-row--dragging': draggingColor }" data-color-row>
+              <TransitionGroup tag="div" name="color-swatch" class="flex items-center justify-between">
+                <button
+                  v-for="(color, index) in displayColors"
+                  :key="color"
+                  class="color-swatch-grab size-7 p-0 border-none rounded-full bg-transparent relative flex items-center justify-center transition-transform duration-120"
+                  :class="[
+                    isCurrentColor(color) ? 'scale-[1.18]' : draggingColor ? '' : 'hover:scale-[1.18]',
+                    draggingColor === color ? 'color-swatch--origin' : '',
+                    colorPickerState?.slotIndex === index ? 'color-swatch--editing' : '',
+                  ]"
+                  :data-color-slot="color"
+                  :title="colorSwatchTitle(color)"
+                  @pointerdown="onColorPointerDown($event, index)"
+                  @click="selectColor(color)"
+                  @contextmenu.prevent="openSlotEditor(index)"
                 >
                   <span
-                    class="text-white text-[11px] leading-none font-light"
-                    style="text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6)"
-                    >+</span
+                    class="w-5.5 h-5.5 rounded-full color-swatch-ring transition-[border-color] duration-120"
+                    :class="{ 'color-swatch-ring--active': isCurrentColor(color) }"
+                    :style="{ backgroundColor: color }"
+                  />
+                </button>
+                <button
+                  key="custom-color"
+                  type="button"
+                  data-custom-color-trigger
+                  class="size-7 p-0 border-none rounded-full bg-transparent cursor-pointer relative flex items-center justify-center transition-transform duration-120 hover:scale-[1.18]"
+                  :class="{ 'color-swatch--editing': colorPickerState && colorPickerState.slotIndex === null }"
+                  :title="t('panel.customColor')"
+                  :aria-label="t('panel.customColor')"
+                  :aria-expanded="colorPickerState !== null && colorPickerState.slotIndex === null"
+                  @click="toggleTempColorPicker"
+                >
+                  <span
+                    class="w-5.5 h-5.5 rounded-full color-picker-ring pointer-events-none flex items-center justify-center shadow-[inset_0_0_2px_rgba(0,0,0,0.5)]"
+                    style="
+                      background: conic-gradient(
+                        from 90deg,
+                        #ff0000,
+                        #ff8000,
+                        #ffff00,
+                        #80ff00,
+                        #00ff00,
+                        #00ff80,
+                        #00ffff,
+                        #0080ff,
+                        #0000ff,
+                        #8000ff,
+                        #ff00ff,
+                        #ff0080,
+                        #ff0000
+                      );
+                    "
                   >
-                </span>
-              </label>
-            </TransitionGroup>
-            <span
-              v-if="dragGhost"
-              aria-hidden="true"
-              class="color-swatch-ghost"
-              :style="{
-                left: `${dragGhost.x}px`,
-                top: `${dragGhost.y}px`,
-                width: `${dragGhost.size}px`,
-                height: `${dragGhost.size}px`,
-                backgroundColor: dragGhost.color,
-              }"
-            />
+                    <span
+                      class="text-white text-[11px] leading-none font-light"
+                      style="text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6)"
+                      >+</span
+                    >
+                  </span>
+                </button>
+              </TransitionGroup>
+              <span
+                v-if="dragGhost"
+                aria-hidden="true"
+                class="color-swatch-ghost"
+                :style="{
+                  left: `${dragGhost.x}px`,
+                  top: `${dragGhost.y}px`,
+                  width: `${dragGhost.size}px`,
+                  height: `${dragGhost.size}px`,
+                  backgroundColor: dragGhost.color,
+                }"
+              />
+            </div>
           </div>
         </div>
 
@@ -995,98 +1134,148 @@ onUnmounted(() => {
         <div v-else class="px-3.5 py-2.5 ui-divider-h">
           <div class="flex items-center justify-between mb-2">
             <span class="text-[11px] font-semibold overlay-text-section tracking-[0.5px] font-sans">{{
-              t('panel.colors')
+              showFillColorTarget
+                ? isEditingFillColor
+                  ? t('panel.fillColorTarget')
+                  : t('panel.strokeColorTarget')
+                : t('panel.colors')
             }}</span>
-            <span class="text-[10px] overlay-text-hint font-sans"
-              >{{ t('panel.colorSwitch') }} · {{ t('panel.colorReorder') }}</span
+            <span class="text-[10px] overlay-text-hint font-sans truncate"
+              >{{ t('panel.colorSwitch') }} · {{ t('panel.colorReorder') }} · {{ t('panel.colorEditHint') }}</span
             >
           </div>
-          <div class="relative" :class="{ 'color-row--dragging': draggingColor }" data-color-row>
-            <TransitionGroup tag="div" name="color-swatch" class="flex items-center justify-between">
+          <div class="flex items-center gap-1.5">
+            <div v-if="showFillColorTarget" class="color-target-switcher" data-color-target-switcher>
               <button
-                v-for="(color, index) in displayColors"
-                :key="color"
-                class="color-swatch-grab w-7.5 h-7.5 p-0 border-none rounded-full bg-transparent relative flex items-center justify-center transition-transform duration-120"
-                :class="[
-                  currentColor === color ? 'scale-[1.18]' : draggingColor ? '' : 'hover:scale-[1.18]',
-                  draggingColor === color ? 'color-swatch--origin' : '',
-                ]"
-                :data-color-slot="color"
-                :title="t(`colors.${color}`)"
-                @pointerdown="onColorPointerDown($event, index)"
-                @click="selectColor(color)"
-              >
-                <span
-                  class="w-6 h-6 rounded-full color-swatch-ring transition-[border-color] duration-120"
-                  :class="{ 'color-swatch-ring--active': currentColor === color }"
-                  :style="{ backgroundColor: color }"
-                />
-                <span
-                  v-if="currentColor === color && draggingColor !== color"
-                  class="absolute text-[11px] font-bold pointer-events-none"
-                  :class="
-                    needsWhiteCheck(color)
-                      ? 'text-white [text-shadow:0_0_2px_rgba(0,0,0,0.5)]'
-                      : 'text-black [text-shadow:0_0_2px_rgba(255,255,255,0.5)]'
-                  "
-                  >✓</span
-                >
-              </button>
-              <label
-                key="custom-color"
-                class="w-7.5 h-7.5 p-0 border-none rounded-full bg-transparent cursor-pointer relative flex items-center justify-center transition-transform duration-120 hover:scale-[1.18]"
-                :title="t('panel.customColor')"
-                :aria-label="t('panel.customColor')"
-              >
-                <input
-                  type="color"
-                  class="absolute w-0 h-0 opacity-0 pointer-events-none"
-                  :value="currentColor"
-                  @input="selectColor(($event.target as HTMLInputElement).value)"
-                />
-                <span
-                  class="w-6 h-6 rounded-full color-picker-ring pointer-events-none flex items-center justify-center shadow-[inset_0_0_2px_rgba(0,0,0,0.5)]"
-                  style="
-                    background: conic-gradient(
-                      from 90deg,
-                      #ff0000,
-                      #ff8000,
-                      #ffff00,
-                      #80ff00,
-                      #00ff00,
-                      #00ff80,
-                      #00ffff,
-                      #0080ff,
-                      #0000ff,
-                      #8000ff,
-                      #ff00ff,
-                      #ff0080,
-                      #ff0000
-                    );
-                  "
+                type="button"
+                data-color-target="stroke"
+                class="color-target-chip color-target-chip--stroke"
+                :class="{ 'color-target-chip--active': !isEditingFillColor }"
+                :style="{ '--target-color': currentColor }"
+                :title="t('panel.strokeColorTarget')"
+                :aria-label="t('panel.strokeColorTarget')"
+                :aria-pressed="!isEditingFillColor"
+                @click="colorTarget = 'stroke'"
+              />
+              <button
+                type="button"
+                data-color-target="fill"
+                class="color-target-chip color-target-chip--fill"
+                :class="{ 'color-target-chip--active': isEditingFillColor }"
+                :style="{ '--target-color': effectiveFillColor }"
+                :title="t('panel.fillColorTargetHint')"
+                :aria-label="t('panel.fillColorTarget')"
+                :aria-pressed="isEditingFillColor"
+                @click="colorTarget = 'fill'"
+                @contextmenu.prevent="resetFillColorToStroke"
+              />
+            </div>
+            <div class="relative flex-1 min-w-0" :class="{ 'color-row--dragging': draggingColor }" data-color-row>
+              <TransitionGroup tag="div" name="color-swatch" class="flex items-center justify-between">
+                <button
+                  v-for="(color, index) in displayColors"
+                  :key="color"
+                  class="color-swatch-grab shrink-0 p-0 border-none rounded-full bg-transparent relative flex items-center justify-center transition-transform duration-120"
+                  :class="[
+                    showFillColorTarget ? 'size-7' : 'w-7.5 h-7.5',
+                    isCurrentColor(color) ? 'scale-[1.18]' : draggingColor ? '' : 'hover:scale-[1.18]',
+                    draggingColor === color ? 'color-swatch--origin' : '',
+                    colorPickerState?.slotIndex === index ? 'color-swatch--editing' : '',
+                  ]"
+                  :data-color-slot="color"
+                  :title="colorSwatchTitle(color)"
+                  @pointerdown="onColorPointerDown($event, index)"
+                  @click="selectColor(color)"
+                  @contextmenu.prevent="openSlotEditor(index)"
                 >
                   <span
-                    class="text-white text-sm leading-none font-light"
-                    style="text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6)"
-                    >+</span
+                    class="rounded-full color-swatch-ring transition-[border-color] duration-120"
+                    :class="[
+                      showFillColorTarget ? 'w-5.5 h-5.5' : 'w-6 h-6',
+                      { 'color-swatch-ring--active': isCurrentColor(color) },
+                    ]"
+                    :style="{ backgroundColor: color }"
+                  />
+                  <span
+                    v-if="isCurrentColor(color) && draggingColor !== color"
+                    class="absolute text-[11px] font-bold pointer-events-none"
+                    :class="
+                      needsWhiteCheck(color)
+                        ? 'text-white [text-shadow:0_0_2px_rgba(0,0,0,0.5)]'
+                        : 'text-black [text-shadow:0_0_2px_rgba(255,255,255,0.5)]'
+                    "
+                    >✓</span
                   >
-                </span>
-              </label>
-            </TransitionGroup>
-            <span
-              v-if="dragGhost"
-              aria-hidden="true"
-              class="color-swatch-ghost"
-              :style="{
-                left: `${dragGhost.x}px`,
-                top: `${dragGhost.y}px`,
-                width: `${dragGhost.size}px`,
-                height: `${dragGhost.size}px`,
-                backgroundColor: dragGhost.color,
-              }"
-            />
+                </button>
+                <button
+                  key="custom-color"
+                  type="button"
+                  data-custom-color-trigger
+                  class="shrink-0 p-0 border-none rounded-full bg-transparent cursor-pointer relative flex items-center justify-center transition-transform duration-120 hover:scale-[1.18]"
+                  :class="[
+                    showFillColorTarget ? 'size-7' : 'w-7.5 h-7.5',
+                    { 'color-swatch--editing': colorPickerState && colorPickerState.slotIndex === null },
+                  ]"
+                  :title="t('panel.customColor')"
+                  :aria-label="t('panel.customColor')"
+                  :aria-expanded="colorPickerState !== null && colorPickerState.slotIndex === null"
+                  @click="toggleTempColorPicker"
+                >
+                  <span
+                    class="rounded-full color-picker-ring pointer-events-none flex items-center justify-center shadow-[inset_0_0_2px_rgba(0,0,0,0.5)]"
+                    :class="showFillColorTarget ? 'w-5.5 h-5.5' : 'w-6 h-6'"
+                    style="
+                      background: conic-gradient(
+                        from 90deg,
+                        #ff0000,
+                        #ff8000,
+                        #ffff00,
+                        #80ff00,
+                        #00ff00,
+                        #00ff80,
+                        #00ffff,
+                        #0080ff,
+                        #0000ff,
+                        #8000ff,
+                        #ff00ff,
+                        #ff0080,
+                        #ff0000
+                      );
+                    "
+                  >
+                    <span
+                      class="text-white text-sm leading-none font-light"
+                      style="text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6)"
+                      >+</span
+                    >
+                  </span>
+                </button>
+              </TransitionGroup>
+              <span
+                v-if="dragGhost"
+                aria-hidden="true"
+                class="color-swatch-ghost"
+                :style="{
+                  left: `${dragGhost.x}px`,
+                  top: `${dragGhost.y}px`,
+                  width: `${dragGhost.size}px`,
+                  height: `${dragGhost.size}px`,
+                  backgroundColor: dragGhost.color,
+                }"
+              />
+            </div>
           </div>
         </div>
+
+        <!-- Inline custom color picker (right-click swatch to edit, or + for temporary custom color) -->
+        <ColorPickerPanel
+          v-if="colorPickerState"
+          :initial-color="colorPickerState.initialColor"
+          :editing-slot-index="colorPickerState.slotIndex"
+          :recent-colors="recentColors"
+          @confirm="onColorPickerConfirm"
+          @cancel="closeColorPicker"
+        />
 
         <!-- Stroke width -->
         <div class="py-2.5 ui-divider-h" :class="showFullPanel ? 'px-3.5' : 'px-3'">
@@ -1312,6 +1501,17 @@ onUnmounted(() => {
   inset: 1px;
   border-radius: 9999px;
   border: 1.5px dashed var(--ui-text-icon);
+  pointer-events: none;
+}
+
+/* Swatch currently being edited in the inline color picker. */
+.color-swatch--editing::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  border: 1.5px solid var(--ui-accent);
+  box-shadow: 0 0 0 2px var(--ui-accent-ring);
   pointer-events: none;
 }
 

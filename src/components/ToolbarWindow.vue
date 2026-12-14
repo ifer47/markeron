@@ -28,11 +28,20 @@ import { isCopyShortcut, isPasteShortcut, isSelectAllShortcut } from '../composa
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import type { AppConfig } from '../types/app'
 import { applyTheme, watchSystemTheme, type ThemePreference } from '../composables/useAppTheme'
-import { resolveColorPalette, normalizeColorOrder, isDefaultColorOrder } from '../utils/colorOrder'
+import {
+  resolveColorPalette,
+  resolveRecentColors,
+  normalizeColorOrder,
+  isDefaultColorOrder,
+  replacePaletteColor,
+  pushRecentColor,
+} from '../utils/colorOrder'
 
 const currentTool = ref<Tool>('pen')
 const selectionMode = ref<'rect' | 'lasso'>('rect')
 const currentColor = ref('#FFCC02')
+const shapeFillColor = ref<string | null>(null)
+const hasFillableSelection = ref(false)
 const lineWidth = ref(DEFAULT_LINE_WIDTH)
 const textOutline = ref<TextOutlineStyle>(createDefaultTextOutline())
 const whiteboardMode = ref(false)
@@ -43,6 +52,7 @@ const canClear = ref(false)
 const clearShortcut = ref('')
 const zoomShortcut = ref('')
 const colorPalette = ref<string[]>(resolveColorPalette())
+const recentColors = ref<string[]>(resolveRecentColors())
 const zoomActive = ref(false)
 const toolbarVisibility = ref<ToolbarVisibility>('space')
 const toolbarPinned = computed(() => isToolbarPinned(toolbarVisibility.value))
@@ -64,6 +74,8 @@ function applyOverlayState(state: OverlayStateSync) {
   currentTool.value = state.currentTool
   selectionMode.value = state.selectionMode ?? 'rect'
   currentColor.value = state.currentColor
+  shapeFillColor.value = state.shapeFillColor ?? null
+  hasFillableSelection.value = state.hasFillableSelection ?? false
   lineWidth.value = state.lineWidth
   textOutline.value = normalizeTextOutline(state.textOutline)
   whiteboardMode.value = state.whiteboardMode
@@ -82,9 +94,27 @@ function onPointerMove(e: PointerEvent) {
 }
 
 async function onToolbarClose() {
+  toolToolbarRef.value?.closeColorPicker?.()
   await emit(TOOLBAR_DRAGGING_EVENT, false)
   await invoke('set_toolbar_popup', { visible: false, x: null, y: null })
   await emit(TOOLBAR_WINDOW_CLOSED_EVENT)
+}
+
+async function persistColorPreferences(nextPalette?: string[], nextRecent?: string[]) {
+  const prevPalette = colorPalette.value
+  const prevRecent = recentColors.value
+  if (nextPalette) colorPalette.value = nextPalette
+  if (nextRecent) recentColors.value = nextRecent
+  try {
+    await invoke('save_color_preferences', {
+      colorOrder: nextPalette ? (isDefaultColorOrder(nextPalette) ? [] : nextPalette) : null,
+      recentColors: nextRecent ?? null,
+    })
+  } catch (error) {
+    if (nextPalette && colorPalette.value === nextPalette) colorPalette.value = prevPalette
+    if (nextRecent && recentColors.value === nextRecent) recentColors.value = prevRecent
+    console.error('Failed to save color preferences:', error)
+  }
 }
 
 /**
@@ -94,25 +124,26 @@ async function onToolbarClose() {
 async function onReorderColors(order: string[]) {
   const next = normalizeColorOrder(order)
   if (next.every((color, index) => color === colorPalette.value[index])) return
-  const previous = colorPalette.value
-  colorPalette.value = next
-  const saved = isDefaultColorOrder(next) ? [] : next
-  try {
-    const cfg = await invoke<AppConfig>('get_config')
-    if (!cfg.general)
-      cfg.general = {
-        dragMode: 'off',
-        preserveDrawings: false,
-        whiteboardPreserveDrawings: true,
-        angleSnapStep: 15,
-      }
-    cfg.general.colorOrder = saved
-    await invoke('save_general', { general: cfg.general })
-  } catch (error) {
-    // Keep the toolbar and the Q / E order in sync when the write fails.
-    if (colorPalette.value === next) colorPalette.value = previous
-    console.error('Failed to save color order:', error)
-  }
+  await persistColorPreferences(next)
+}
+
+/** Replace one palette slot with a custom or restored color (issue #117). */
+async function onReplaceColor(payload: { index: number; color: string; recordRecent: boolean }) {
+  const nextPalette = replacePaletteColor(colorPalette.value, payload.index, payload.color)
+  const paletteChanged = !nextPalette.every((c, i) => c === colorPalette.value[i])
+  const nextRecent = payload.recordRecent ? pushRecentColor(recentColors.value, payload.color) : undefined
+  const recentChanged =
+    nextRecent !== undefined &&
+    (nextRecent.length !== recentColors.value.length || nextRecent.some((c, i) => c !== recentColors.value[i]))
+  if (!paletteChanged && !recentChanged) return
+  await persistColorPreferences(paletteChanged ? nextPalette : undefined, recentChanged ? nextRecent : undefined)
+}
+
+/** Remember a confirmed temporary custom color in the recent history row. */
+async function onRecordRecentColor(color: string) {
+  const nextRecent = pushRecentColor(recentColors.value, color)
+  if (nextRecent.length === recentColors.value.length && nextRecent.every((c, i) => c === recentColors.value[i])) return
+  await persistColorPreferences(undefined, nextRecent)
 }
 
 function onToolbarPointerDown() {
@@ -182,6 +213,12 @@ function onToolbarKeyDown(e: KeyboardEvent) {
     return
   }
 
+  if (e.key === 'Escape' && toolToolbarRef.value?.isColorPickerOpen?.()) {
+    e.preventDefault()
+    toolToolbarRef.value.closeColorPicker()
+    return
+  }
+
   if (e.key !== ' ' || toolbarPinned.value) return
   e.preventDefault()
   void onToolbarClose()
@@ -197,6 +234,7 @@ onMounted(async () => {
     clearShortcut.value = cfg.shortcuts.clearDrawing
     zoomShortcut.value = cfg.shortcuts.zoom ?? ''
     colorPalette.value = resolveColorPalette(cfg.general)
+    recentColors.value = resolveRecentColors(cfg.general)
     currentTheme = resolveThemePref(cfg.general)
     await applyTheme(currentTheme)
     stopThemeWatch = watchSystemTheme(() => currentTheme)
@@ -243,6 +281,7 @@ onMounted(async () => {
       clearShortcut.value = event.payload.shortcuts.clearDrawing
       zoomShortcut.value = event.payload.shortcuts.zoom ?? ''
       colorPalette.value = resolveColorPalette(event.payload.general)
+      recentColors.value = resolveRecentColors(event.payload.general)
       currentTheme = resolveThemePref(event.payload.general)
       void applyTheme(currentTheme)
     }),
@@ -255,6 +294,9 @@ onMounted(async () => {
       lastOverlayMode = mode
       // Kept-behind ink is a desktop layer, not an annotation session: no toolbar either.
       const hidden = mode === 'hidden' || mode === 'preserved'
+      if (hidden) {
+        toolToolbarRef.value?.closeColorPicker?.()
+      }
       document.body.style.visibility = hidden ? 'hidden' : 'visible'
       penetrationMode.value = mode === 'penetration'
       // Always-on: re-clamp only when entering drawing from hidden (Ctrl+Shift+D).
@@ -291,6 +333,8 @@ onUnmounted(() => {
       :current-tool="currentTool"
       :selection-mode="selectionMode"
       :current-color="currentColor"
+      :shape-fill-color="shapeFillColor"
+      :has-fillable-selection="hasFillableSelection"
       :line-width="lineWidth"
       :text-outline="textOutline"
       :whiteboard-mode="whiteboardMode"
@@ -302,13 +346,17 @@ onUnmounted(() => {
       :zoom-active="zoomActive"
       :zoom-shortcut="zoomShortcut"
       :colors="colorPalette"
+      :recent-colors="recentColors"
       :anchor-x="pointerX"
       :anchor-y="pointerY"
       :pointer-x="pointerX"
       :pointer-y="pointerY"
       @select-tool="emitToolbarAction({ type: 'selectTool', tool: $event })"
       @select-color="emitToolbarAction({ type: 'selectColor', color: $event })"
+      @select-fill-color="emitToolbarAction({ type: 'selectFillColor', color: $event })"
       @reorder-colors="onReorderColors"
+      @replace-color="onReplaceColor"
+      @record-recent-color="onRecordRecentColor"
       @update-line-width="emitToolbarAction({ type: 'updateLineWidth', width: $event })"
       @update-text-outline="emitToolbarAction({ type: 'updateTextOutline', textOutline: $event })"
       @undo="emitToolbarAction({ type: 'undo' })"

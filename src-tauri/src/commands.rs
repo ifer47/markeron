@@ -224,6 +224,45 @@ pub fn save_line_widths(
     Ok(())
 }
 
+/// Patch `colorOrder` and/or `recentColors` under the config lock so toolbar color edits
+/// cannot clobber concurrent `save_general` writes.
+#[tauri::command]
+pub fn save_color_preferences(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    color_order: Option<Vec<String>>,
+    recent_colors: Option<Vec<String>>,
+) -> AppResult<()> {
+    let next_order = color_order.map(crate::config::normalize_color_order);
+    let next_recent = recent_colors.map(crate::config::normalize_recent_colors);
+    let snapshot = {
+        let mut cfg = lock_or_recover(&state.config);
+        let mut changed = false;
+        if let Some(order) = next_order {
+            if cfg.general.color_order != order {
+                cfg.general.color_order = order;
+                changed = true;
+            }
+        }
+        if let Some(recent) = next_recent {
+            if cfg.general.recent_colors != recent {
+                cfg.general.recent_colors = recent;
+                changed = true;
+            }
+        }
+        if !changed {
+            return Ok(());
+        }
+        crate::config::save_config(&app, &cfg);
+        cfg.clone()
+    };
+    if let Err(e) = app.emit("config-changed", snapshot) {
+        warn!("Failed to emit config-changed: {}", e);
+    }
+    info!("Color preferences saved");
+    Ok(())
+}
+
 #[tauri::command]
 pub fn save_toolbar_position(
     app: AppHandle,

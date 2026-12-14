@@ -2542,6 +2542,340 @@ describe('useDrawing', () => {
     })
   })
 
+  describe('live color change while drawing', () => {
+    it('updates session color without touching committed annotations when idle', () => {
+      drawing.currentTool.value = 'rect'
+      drawing.currentColor.value = '#FF3B30'
+      drawing.startDraw({ x: 10, y: 10 })
+      drawing.draw({ x: 80, y: 60 })
+      drawing.endDraw()
+      const committed = drawing.findActionAt({ x: 10, y: 10 })!.action
+
+      drawing.setColor('#007AFF')
+      expect(drawing.currentColor.value).toBe('#007AFF')
+      expect(drawing.getActiveStrokeColor()).toBeNull()
+      expect(committed.color).toBe('#FF3B30')
+    })
+
+    it('recolors in-progress shapes without interrupting geometry or touching earlier annotations', () => {
+      drawing.currentTool.value = 'rect'
+      drawing.currentColor.value = '#FF3B30'
+      drawing.startDraw({ x: 10, y: 10 })
+      drawing.draw({ x: 60, y: 60 })
+      drawing.endDraw()
+      const prior = drawing.findActionAt({ x: 10, y: 10 })!.action
+
+      for (const tool of ['rect', 'ellipse', 'line', 'arrow'] as const) {
+        drawing.currentTool.value = tool
+        drawing.currentColor.value = '#FF3B30'
+        drawing.startDraw({ x: 120, y: 120 })
+        drawing.draw({ x: 220, y: 200 })
+
+        drawing.setColor('#34C759')
+        expect(drawing.isDrawing.value).toBe(true)
+        expect(drawing.currentColor.value).toBe('#34C759')
+        expect(drawing.getActiveStrokeColor()).toBe('#34C759')
+
+        drawing.draw({ x: 260, y: 240 })
+        drawing.endDraw()
+
+        const hitPt = tool === 'ellipse' ? { x: 190, y: 120 } : { x: 120, y: 120 }
+        const committed = drawing.findActionAt(hitPt)!.action
+        expect(committed.tool).toBe(tool)
+        expect(committed.color).toBe('#34C759')
+        expect(committed.points[0]).toMatchObject({ x: 120, y: 120 })
+        expect(committed.points[committed.points.length - 1]).toMatchObject({ x: 260, y: 240 })
+        expect(prior.color).toBe('#FF3B30')
+
+        // Single undo entry removes the newly committed shape cleanly.
+        drawing.undo()
+        expect(drawing.findActionAt(hitPt)).toBeNull()
+        expect(prior.color).toBe('#FF3B30')
+      }
+    })
+
+    it('recolors in-progress pen, highlighter, dashed pen, and hold-locked strokes', () => {
+      for (const tool of ['pen', 'highlighter'] as const) {
+        drawing.currentTool.value = tool
+        drawing.currentColor.value = '#FF3B30'
+        drawing.startDraw({ x: 20, y: 20 })
+        drawing.draw({ x: 60, y: 20 })
+        drawing.draw({ x: 100, y: 20 })
+
+        const countBefore = drawing.getActiveStrokePointCount()
+        drawing.setColor('#007AFF')
+        expect(drawing.isDrawing.value).toBe(true)
+        expect(drawing.getActiveStrokeColor()).toBe('#007AFF')
+        expect(drawing.getActiveStrokePointCount()).toBe(countBefore)
+
+        drawing.draw({ x: 140, y: 20 })
+        drawing.endDraw()
+
+        const committed = drawing.findActionAt({ x: 60, y: 20 }, 15)!.action
+        expect(committed.tool).toBe(tool)
+        expect(committed.color).toBe('#007AFF')
+        expect(committed.points.length).toBeGreaterThan(countBefore)
+        drawing.undo()
+      }
+
+      // Dashed pen mid-stroke
+      drawing.currentTool.value = 'pen'
+      drawing.currentColor.value = '#FF3B30'
+      drawing.setShapeDashStyle('dashed')
+      drawing.startDraw({ x: 20, y: 80 })
+      drawing.draw({ x: 100, y: 80 })
+      drawing.setColor('#FFCC00')
+      expect(drawing.getActiveStrokeColor()).toBe('#FFCC00')
+      drawing.draw({ x: 180, y: 80 })
+      drawing.endDraw()
+      drawing.setShapeDashStyle('solid')
+      const dashed = drawing.findActionAt({ x: 100, y: 80 }, 15)!.action
+      expect(dashed.color).toBe('#FFCC00')
+      expect(dashed.dashStyle).toBe('dashed')
+      drawing.undo()
+
+      // Hold-locked straight ink stroke mid-stroke
+      vi.useFakeTimers()
+      drawing.currentTool.value = 'pen'
+      drawing.currentColor.value = '#FF3B30'
+      drawing.startDraw({ x: 20, y: 140, pressure: 0.5, pointerType: 'pen' })
+      for (let i = 1; i <= 10; i++) {
+        drawing.draw({ x: 20 + i * 8, y: 140, pressure: 0.5, pointerType: 'pen' })
+      }
+      vi.advanceTimersByTime(500)
+      expect(drawing.isStrokeLineLocked()).toBe(true)
+      drawing.setColor('#AF52DE')
+      expect(drawing.getActiveStrokeColor()).toBe('#AF52DE')
+      drawing.draw({ x: 160, y: 140, pressure: 0.5, pointerType: 'pen' })
+      drawing.endDraw()
+      vi.useRealTimers()
+      const locked = drawing.findActionAt({ x: 90, y: 140 }, 15)!.action
+      expect(locked.color).toBe('#AF52DE')
+      expect(locked.lockedLine).toBe(true)
+    })
+
+    it('recolors an active laser stroke and leaves eraser color untouched', () => {
+      drawing.currentTool.value = 'laser'
+      drawing.currentColor.value = '#FF3B30'
+      drawing.startDraw({ x: 10, y: 10 })
+      drawing.draw({ x: 50, y: 50 })
+      drawing.setColor('#34C759')
+      expect(drawing.isDrawing.value).toBe(true)
+      expect(drawing.getActiveStrokeColor()).toBe('#34C759')
+      drawing.endDraw()
+
+      drawing.currentTool.value = 'eraser'
+      drawing.currentColor.value = '#FF3B30'
+      drawing.startDraw({ x: 10, y: 10 })
+      drawing.draw({ x: 50, y: 50 })
+      drawing.setColor('#007AFF')
+      expect(drawing.currentColor.value).toBe('#007AFF')
+      expect(drawing.getActiveStrokeColor()).toBe('rgba(0,0,0,1)')
+      drawing.endDraw()
+    })
+  })
+
+  describe('independent shape fill color', () => {
+    it('enables fill with border when setting a fill color on an outline-only shape mid-draw', () => {
+      drawing.currentTool.value = 'rect'
+      drawing.currentColor.value = '#FF3B30'
+      drawing.startDraw({ x: 20, y: 20 })
+      drawing.draw({ x: 140, y: 100 })
+
+      drawing.setShapeFillColor('#007AFF')
+      expect(drawing.isDrawing.value).toBe(true)
+      expect(drawing.shapeFillColor.value).toBe('#007AFF')
+      expect(drawing.shapeFill.value).toBe(0.25)
+      expect(drawing.shapeBorderless.value).toBe(false)
+      expect(drawing.getActiveStrokeColor()).toBe('#FF3B30')
+      expect(drawing.getActiveStrokeFillColor()).toBe('#007AFF')
+
+      drawing.endDraw()
+      const rect = drawing.findActionAt({ x: 80, y: 60 })!.action
+      expect(rect.color).toBe('#FF3B30')
+      expect(rect.fillColor).toBe('#007AFF')
+      expect(rect.fill).toBe(0.25)
+      expect(rect.borderless).toBeUndefined()
+
+      // Subsequent ellipse shares the independent fill color.
+      drawing.currentTool.value = 'ellipse'
+      drawing.startDraw({ x: 200, y: 20 })
+      drawing.draw({ x: 320, y: 100 })
+      drawing.endDraw()
+      const ellipse = drawing.findActionAt({ x: 260, y: 60 })!.action
+      expect(ellipse.color).toBe('#FF3B30')
+      expect(ellipse.fillColor).toBe('#007AFF')
+    })
+
+    it('paints outline and fill with separate colors when fillColor is set', () => {
+      const frames: (() => void)[] = []
+      let frameId = 1
+      vi.stubGlobal('requestAnimationFrame', (cb: () => void) => {
+        frames.push(cb)
+        return frameId++
+      })
+      const flush = () => {
+        const pending = frames.splice(0)
+        for (const cb of pending) cb()
+      }
+
+      try {
+        const ctx = previewCanvas.getContext('2d') as unknown as {
+          strokeStyle: string
+          fillStyle: string
+          fill: ReturnType<typeof vi.fn>
+          stroke: ReturnType<typeof vi.fn>
+        }
+        const seenFillStyles: string[] = []
+        const seenStrokeStyles: string[] = []
+        ctx.fill.mockImplementation(() => {
+          seenFillStyles.push(ctx.fillStyle)
+        })
+        ctx.stroke.mockImplementation(() => {
+          seenStrokeStyles.push(ctx.strokeStyle)
+        })
+
+        drawing.currentTool.value = 'rect'
+        drawing.currentColor.value = '#FF3B30'
+        drawing.startDraw({ x: 20, y: 20 })
+        drawing.draw({ x: 140, y: 100 })
+        flush()
+
+        seenFillStyles.length = 0
+        seenStrokeStyles.length = 0
+        drawing.setShapeFillColor('#34C759')
+        flush()
+
+        expect(seenFillStyles).toEqual(['#34C759'])
+        expect(seenStrokeStyles).toEqual(['#FF3B30'])
+        drawing.endDraw()
+      } finally {
+        vi.stubGlobal('requestAnimationFrame', syncRequestAnimationFrame)
+      }
+    })
+
+    it('resets fill color to follow stroke color when set to null', () => {
+      drawing.currentTool.value = 'rect'
+      drawing.currentColor.value = '#FF3B30'
+      drawing.setShapeFillColor('#007AFF')
+      drawing.startDraw({ x: 20, y: 20 })
+      drawing.draw({ x: 140, y: 100 })
+      drawing.setShapeFillColor(null)
+      expect(drawing.getActiveStrokeFillColor()).toBeNull()
+      drawing.endDraw()
+
+      const rect = drawing.findActionAt({ x: 80, y: 60 })!.action
+      expect(rect.color).toBe('#FF3B30')
+      expect(rect.fillColor).toBeUndefined()
+    })
+
+    it('cycles and sets fill color on selected fillable shapes with undo/redo', () => {
+      drawing.currentTool.value = 'rect'
+      drawing.currentColor.value = '#FF3B30'
+      drawing.startDraw({ x: 20, y: 20 })
+      drawing.draw({ x: 120, y: 100 })
+      drawing.endDraw()
+      const rect = drawing.findActionAt({ x: 20, y: 20 })!.action
+
+      drawing.currentTool.value = 'line'
+      drawing.startDraw({ x: 200, y: 20 })
+      drawing.draw({ x: 280, y: 20 })
+      drawing.endDraw()
+      const line = drawing.findActionAt({ x: 240, y: 20 })!.action
+
+      drawing.setSelection([line])
+      expect(drawing.cycleSelectedFillColor(1)).toBe(false)
+      expect(drawing.setSelectedFillColor('#007AFF')).toBe(false)
+
+      drawing.setSelection([rect, line])
+      expect(drawing.cycleSelectedFillColor(1)).toBe(true)
+      expect(rect.color).toBe('#FF3B30')
+      expect(rect.fillColor).toBe('#FF6B35')
+      expect(rect.fill).toBe(0.25)
+      expect(line.fillColor).toBeUndefined()
+
+      drawing.undo()
+      expect(rect.fillColor).toBeUndefined()
+      expect(rect.fill).toBeUndefined()
+
+      drawing.redo()
+      expect(rect.fillColor).toBe('#FF6B35')
+      expect(rect.fill).toBe(0.25)
+    })
+
+    it('keeps borderless shapes visually responsive when changing stroke color', () => {
+      drawing.currentTool.value = 'rect'
+      drawing.currentColor.value = '#FF3B30'
+      drawing.setShapeFill(1)
+      drawing.setShapeBorderless(true)
+      drawing.setShapeFillColor('#007AFF')
+
+      drawing.startDraw({ x: 20, y: 20 })
+      drawing.draw({ x: 120, y: 100 })
+      drawing.setColor('#34C759')
+      expect(drawing.getActiveStrokeColor()).toBe('#34C759')
+      expect(drawing.getActiveStrokeFillColor()).toBe('#34C759')
+      drawing.endDraw()
+
+      const rect = drawing.findActionAt({ x: 70, y: 60 })!.action
+      drawing.setSelection([rect])
+      drawing.setSelectedColor('#FFCC02')
+      expect(rect.color).toBe('#FFCC02')
+      expect(rect.fillColor).toBe('#FFCC02')
+
+      drawing.undo()
+      expect(rect.color).toBe('#34C759')
+      expect(rect.fillColor).toBe('#34C759')
+    })
+
+    it('applies session shapeFillColor when F enables or restores color fill mid-gesture', () => {
+      drawing.currentTool.value = 'rect'
+      drawing.currentColor.value = '#FF3B30'
+      drawing.setShapeFillColor('#007AFF')
+      // Return to outline-only while keeping the session fill color armed.
+      drawing.setShapeFill(0)
+
+      drawing.startDraw({ x: 10, y: 10 })
+      drawing.draw({ x: 100, y: 80 })
+      expect(drawing.getActiveStrokeFillColor()).toBeNull()
+
+      // Pressing F mid-drag turns on fill and picks up the armed session fill color.
+      drawing.setShapeFill(0.25)
+      expect(drawing.getActiveStrokeFillColor()).toBe('#007AFF')
+
+      // Switching to mosaic and back via F mid-drag also keeps the session fill color.
+      drawing.setShapeFillMode('mosaic')
+      drawing.setShapeFill(1)
+      expect(drawing.getActiveStrokeFillColor()).toBe('#007AFF')
+
+      drawing.endDraw()
+      const rect = drawing.findActionAt({ x: 50, y: 40 })!.action
+      expect(rect.fillColor).toBe('#007AFF')
+    })
+
+    it('cycles selected borderless shape color from its visible fillColor', () => {
+      drawing.currentTool.value = 'rect'
+      drawing.currentColor.value = '#34C759'
+      drawing.setShapeFill(1)
+      drawing.setShapeBorderless(true)
+      drawing.setShapeFillColor('#007AFF')
+
+      drawing.startDraw({ x: 20, y: 20 })
+      drawing.draw({ x: 120, y: 100 })
+      drawing.endDraw()
+
+      const rect = drawing.findActionAt({ x: 70, y: 60 })!.action
+      expect(rect.color).toBe('#34C759')
+      expect(rect.fillColor).toBe('#007AFF')
+
+      // Stepping forward from #007AFF lands on #5856D6, not #007AFF (which follows #34C759).
+      drawing.setSelection([rect])
+      expect(drawing.cycleSelectedColor(1)).toBe(true)
+      expect(rect.color).toBe('#5856D6')
+      expect(rect.fillColor).toBe('#5856D6')
+    })
+  })
+
   describe('selected line width', () => {
     function addRect(x0: number, y0: number, x1: number, y1: number) {
       drawing.currentTool.value = 'rect'
@@ -3082,12 +3416,16 @@ describe('useDrawing', () => {
       return { x: 20 + i * 3, y: 300 + Math.sin(i / 9) * 120, pressure: 0.5 }
     }
 
-    /** One pointer sample per animation frame, like a real stroke. */
-    function drawFrame(p: { x: number; y: number; pressure: number }) {
-      drawing.draw(p)
+    function flushFrames() {
       const pending = frames
       frames = []
       for (const cb of pending) cb()
+    }
+
+    /** One pointer sample per animation frame, like a real stroke. */
+    function drawFrame(p: { x: number; y: number; pressure: number }) {
+      drawing.draw(p)
+      flushFrames()
     }
 
     beforeEach(() => {
@@ -3158,6 +3496,38 @@ describe('useDrawing', () => {
       expect(curves.mock.calls.length).toBeGreaterThan(tailOnly * 2)
       drawing.endDraw()
       expect(drawing.canUndo.value).toBe(true)
+    })
+
+    it('rebuilds the live ink preview when color changes mid-stroke', () => {
+      for (const tool of ['pen', 'highlighter'] as const) {
+        drawing.currentTool.value = tool
+        drawing.currentColor.value = '#FF3B30'
+        drawing.startDraw({ ...wave(0), pointerType: 'mouse' })
+        for (let i = 1; i < 600; i++) drawFrame(wave(i))
+        const curves = vi.spyOn(Path2D.prototype, 'lineTo')
+        drawFrame(wave(600))
+        const tailOnly = curves.mock.calls.length
+        expect(tailOnly).toBeGreaterThan(0)
+
+        curves.mockClear()
+        drawing.setColor('#007AFF')
+        // Flush the scheduled re-render without needing another pointer move.
+        flushFrames()
+        // Restart re-freezes the whole prefix once at the new color.
+        expect(curves.mock.calls.length).toBeGreaterThan(tailOnly * 2)
+
+        // Subsequent pointer movement returns to bounded tail-only updates.
+        curves.mockClear()
+        drawFrame(wave(601))
+        expect(curves.mock.calls.length).toBeGreaterThan(0)
+        expect(curves.mock.calls.length).toBeLessThan(tailOnly * 2)
+
+        drawing.endDraw()
+        const committed = drawing.findActionAt(wave(300), 25)!.action
+        expect(committed.color).toBe('#007AFF')
+        drawing.undo()
+        curves.mockRestore()
+      }
     })
 
     it('updates only a local dirty rect on previewCanvas during long pen and highlighter strokes', () => {

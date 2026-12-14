@@ -51,6 +51,7 @@ import {
   toStoredLineWidths,
   nextShapeFill,
   nextStrokeDashStyle,
+  isFillableTool,
   resolveLineWidths,
   type StrokeDashStyle,
 } from '../constants/tools'
@@ -292,12 +293,14 @@ function applyColorOrderFromConfig(general?: AppConfig['general']) {
 
 function cycleColor(direction: number) {
   // A selection wins over the session color: Q / E recolors the selected shapes.
-  if (cycleSelectedColor(direction < 0 ? -1 : 1, colorPalette.value)) {
+  // Skip it while a gesture owns the canvas — right-button erase keeps the
+  // selection alive, so a mid-erase Q / E must not recolor the selected shapes.
+  if (!isDrawing.value && cycleSelectedColor(direction < 0 ? -1 : 1, colorPalette.value)) {
     showColorTip(currentColor.value)
     logActionEvent('color cycled', { reason: 'keyboard', direction, target: 'selection' })
     return
   }
-  currentColor.value = stepPaletteColor(colorPalette.value, currentColor.value, direction)
+  setColor(stepPaletteColor(colorPalette.value, currentColor.value, direction))
   showColorTip(currentColor.value)
 }
 
@@ -437,6 +440,7 @@ function onWheel(e: WheelEvent) {
 const {
   currentTool,
   currentColor,
+  setColor,
   lineWidth,
   lineWidths,
   setLineWidths,
@@ -454,6 +458,8 @@ const {
   setShapeFill,
   shapeFillMode,
   setShapeFillMode,
+  shapeFillColor,
+  setShapeFillColor,
   cycleSelectedFill,
   shapeBorderless,
   setShapeBorderless,
@@ -461,6 +467,8 @@ const {
   toggleShapeMosaic,
   setSelectedColor,
   cycleSelectedColor,
+  setSelectedFillColor,
+  cycleSelectedFillColor,
   setSelectedLineWidth,
   nudgeSelected,
   isDrawing,
@@ -2293,6 +2301,38 @@ function showShapeBorderTip(borderless: boolean) {
   showTip(borderless ? t('tools.shapeBorderOff') : t('tools.shapeBorderOn'))
 }
 
+function showShapeFillColorTip(color: string | null) {
+  if (!color) {
+    showTip(t('tools.shapeFillColorReset'))
+    return
+  }
+  const label = colorNameMap.value[color.toUpperCase()] ?? color
+  showTip(t('tools.shapeFillColorTip', { color: label }))
+}
+
+function cycleShapeFillColor(direction: 1 | -1 = 1, reason: 'keyboard' = 'keyboard') {
+  if (!isDrawing.value) {
+    if (cycleSelectedFillColor(direction, colorPalette.value)) {
+      showShapeFillColorTip(shapeFillColor.value)
+      syncOverlayStateToToolbar()
+      logActionEvent('shape fill color cycled', {
+        color: shapeFillColor.value,
+        direction,
+        reason,
+        target: 'selection',
+      })
+      return
+    }
+    // Same as F: a selection without rect / ellipse ignores the key.
+    if (selectedActions.value.length > 0) return
+  }
+  const base = shapeFillColor.value ?? currentColor.value
+  const next = stepPaletteColor(colorPalette.value, base, direction)
+  setShapeFillColor(next)
+  showShapeFillColorTip(next)
+  logActionEvent('shape fill color cycled', { color: next, direction, reason })
+}
+
 function toggleShapeBorder(reason: 'keyboard' = 'keyboard') {
   // Same precedence as F: a selection is edited directly, never mid-gesture.
   if (!isDrawing.value) {
@@ -2367,6 +2407,7 @@ const handleDrawingKeyDown = createKeyDownHandler(
     toggleShapeMosaic: () => {
       void toggleShapeMosaicFill('keyboard')
     },
+    cycleShapeFillColor,
     nudgeSelected,
     selectAll: () => {
       selectAllAnnotations('keyboard')
@@ -2610,6 +2651,7 @@ watch([toolbarPanelHovered, toolbarPanelDragging, penetrationMode], () => {
 
 function syncOverlayStateToToolbar() {
   if (!sessionActive.value) return
+  const firstFillable = selectedActions.value.find((action) => isFillableTool(action.tool))
   emitOverlayState({
     currentTool: currentTool.value,
     currentColor: currentColor.value,
@@ -2622,6 +2664,8 @@ function syncOverlayStateToToolbar() {
     canClear: canClear.value,
     zoomActive: zoomActive.value,
     selectionMode: selectionMode.value,
+    shapeFillColor: firstFillable ? (firstFillable.fillColor ?? null) : shapeFillColor.value,
+    hasFillableSelection: firstFillable !== undefined,
   })
 }
 
@@ -2642,6 +2686,9 @@ function logToolbarAction(action: ToolbarAction) {
       break
     case 'selectColor':
       logActionEvent('color selected', { reason, color: action.color })
+      break
+    case 'selectFillColor':
+      logActionEvent('shape fill color selected', { reason, color: action.color })
       break
     case 'updateLineWidth':
       logActionEvent('line width changed', { reason, width: action.width })
@@ -2735,6 +2782,15 @@ async function handleToolbarAction(action: ToolbarAction) {
       currentColor.value = action.color
       showColorTip(action.color)
       break
+    case 'selectFillColor':
+      await resumeDrawingFromToolbar()
+      if (!isDrawing.value && setSelectedFillColor(action.color)) {
+        showShapeFillColorTip(action.color)
+        break
+      }
+      setShapeFillColor(action.color)
+      showShapeFillColorTip(action.color)
+      break
     case 'updateLineWidth':
       await resumeDrawingFromToolbar()
       // A selection wins over the session width: the preset resizes the selected shapes.
@@ -2802,6 +2858,8 @@ watch(
     sessionActive,
     zoomActive,
     selectionMode,
+    shapeFillColor,
+    selectedActions,
   ],
   () => syncOverlayStateToToolbar(),
 )

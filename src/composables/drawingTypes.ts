@@ -101,6 +101,11 @@ export interface DrawAction {
    */
   fill?: number
   /**
+   * Independent interior fill color for rect / ellipse (G / Shift+G or toolbar
+   * fill target). Omitted means the fill follows `color`.
+   */
+  fillColor?: string
+  /**
    * Fill rendering (M): mosaic tiles the desktop under the shape instead of a flat color.
    * `fill` still controls the paint: F steps color fills through their opacity levels, while
    * a mosaic only has outline / solid so F just toggles those. Omitted = color.

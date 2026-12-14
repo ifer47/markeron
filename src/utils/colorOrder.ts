@@ -1,22 +1,36 @@
 import { COLOR_PALETTE } from '../constants/colors'
 
+export const MAX_RECENT_COLORS = 8
+
+const HEX_COLOR_RE = /^#[0-9A-F]{6}$/
+
+/** Normalize a 6-digit hex color string to uppercase `#RRGGBB`, or null when invalid. */
+export function normalizeHexColor(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const color = value.trim().toUpperCase()
+  return HEX_COLOR_RE.test(color) ? color : null
+}
+
 /**
- * User-defined order of the preset swatches (issue #113).
+ * User-defined 8-swatch palette for the toolbar and Q / E cycling (issues #113, #117).
  *
- * The order only permutes `COLOR_PALETTE`: unknown or duplicate entries are
- * dropped and presets missing from the saved list are appended after the saved
- * entries, so an old or hand-edited config always yields the full palette.
+ * Accepts any valid unique `#RRGGBB` colors (up to `COLOR_PALETTE.length`). Invalid or
+ * duplicate entries are dropped, and missing slots are filled with unused built-in presets
+ * so an old or hand-edited config always yields a full 8-swatch palette.
  */
 export function normalizeColorOrder(order?: readonly unknown[] | null): string[] {
   const result: string[] = []
   if (Array.isArray(order)) {
     for (const entry of order) {
-      if (typeof entry !== 'string') continue
-      const color = entry.trim().toUpperCase()
-      if (COLOR_PALETTE.includes(color) && !result.includes(color)) result.push(color)
+      const color = normalizeHexColor(entry)
+      if (color && !result.includes(color)) {
+        result.push(color)
+        if (result.length === COLOR_PALETTE.length) break
+      }
     }
   }
   for (const color of COLOR_PALETTE) {
+    if (result.length >= COLOR_PALETTE.length) break
     if (!result.includes(color)) result.push(color)
   }
   return result
@@ -39,6 +53,53 @@ export function moveColor(order: readonly string[], from: number, to: number): s
   const [color] = next.splice(from, 1)
   next.splice(to, 0, color)
   return next
+}
+
+/**
+ * Replace the swatch at `slotIndex` with `color`, keeping all 8 swatches unique.
+ * If `color` already lives in another slot, swap the two slots instead of duplicating.
+ */
+export function replacePaletteColor(palette: readonly string[], slotIndex: number, color: string): string[] {
+  const next = normalizeColorOrder(palette)
+  const normalized = normalizeHexColor(color)
+  if (!normalized || slotIndex < 0 || slotIndex >= next.length) return next
+  if (next[slotIndex] === normalized) return next
+  const existingIndex = next.indexOf(normalized)
+  if (existingIndex !== -1) {
+    const previous = next[slotIndex]
+    next[slotIndex] = normalized
+    next[existingIndex] = previous
+    return next
+  }
+  next[slotIndex] = normalized
+  return next
+}
+
+/** Most recently confirmed custom colors (unique uppercase `#RRGGBB`, newest first, max 8). */
+export function normalizeRecentColors(recent?: readonly unknown[] | null): string[] {
+  const result: string[] = []
+  if (Array.isArray(recent)) {
+    for (const entry of recent) {
+      const color = normalizeHexColor(entry)
+      if (color && !result.includes(color)) {
+        result.push(color)
+        if (result.length === MAX_RECENT_COLORS) break
+      }
+    }
+  }
+  return result
+}
+
+export function resolveRecentColors(general?: { recentColors?: readonly unknown[] | null }): string[] {
+  return normalizeRecentColors(general?.recentColors)
+}
+
+/** Insert or move `color` to the front of the recent custom color history (deduped, max 8). */
+export function pushRecentColor(recent: readonly string[], color: string): string[] {
+  const normalized = normalizeHexColor(color)
+  const base = normalizeRecentColors(recent)
+  if (!normalized) return base
+  return [normalized, ...base.filter((entry) => entry !== normalized)].slice(0, MAX_RECENT_COLORS)
 }
 
 /** Index of the slot whose center is closest to `x` (drag-to-reorder drop target). */

@@ -56,10 +56,14 @@ export interface AppConfig {
       text: number
     }
     /**
-     * Preset swatch order for the toolbar and Q / E cycling (uppercase hex).
-     * Missing or empty = built-in order; see utils/colorOrder.
+     * User 8-swatch palette for the toolbar and Q / E cycling (uppercase `#RRGGBB`).
+     * Missing or empty = built-in palette; see utils/colorOrder.
      */
     colorOrder?: string[]
+    /**
+     * Most recently confirmed custom colors (uppercase `#RRGGBB`, newest first, max 8).
+     */
+    recentColors?: string[]
     autoStart?: boolean
     theme?: 'dark' | 'light' | 'system'
   }

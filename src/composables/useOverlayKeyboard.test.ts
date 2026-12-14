@@ -61,6 +61,7 @@ function createActions(): KeyboardActions & { calls: Record<string, unknown[][]>
     cycleShapeFill: make('cycleShapeFill') as KeyboardActions['cycleShapeFill'],
     toggleShapeBorder: make('toggleShapeBorder') as KeyboardActions['toggleShapeBorder'],
     toggleShapeMosaic: make('toggleShapeMosaic') as KeyboardActions['toggleShapeMosaic'],
+    cycleShapeFillColor: make('cycleShapeFillColor') as KeyboardActions['cycleShapeFillColor'],
     nudgeSelected: make('nudgeSelected') as KeyboardActions['nudgeSelected'],
     selectAll: make('selectAll') as KeyboardActions['selectAll'],
     toggleSelectAll: make('toggleSelectAll') as KeyboardActions['toggleSelectAll'],
@@ -687,6 +688,23 @@ describe('useOverlayKeyboard', () => {
       handler(key('m', { metaKey: true }))
       handler(key('m', { altKey: true }))
       expect(actions.calls.toggleShapeMosaic).toHaveLength(0)
+    })
+  })
+
+  describe('fill color shortcut (G / Shift+G)', () => {
+    it('G cycles fill color forward and Shift+G cycles backward', () => {
+      handler(key('g'))
+      expect(actions.calls.cycleShapeFillColor[0]).toEqual([1])
+
+      handler(key('G', { shiftKey: true }))
+      expect(actions.calls.cycleShapeFillColor[1]).toEqual([-1])
+    })
+
+    it('ignores Ctrl/Cmd/Alt+G chords', () => {
+      handler(key('g', { ctrlKey: true }))
+      handler(key('g', { metaKey: true }))
+      handler(key('g', { altKey: true }))
+      expect(actions.calls.cycleShapeFillColor).toHaveLength(0)
     })
   })
 

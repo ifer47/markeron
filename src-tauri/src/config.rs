@@ -199,22 +199,40 @@ const PRESET_COLORS: [&str; 8] = [
     "#FF3B30", "#FF6B35", "#FFCC02", "#34C759", "#007AFF", "#5856D6", "#FFFFFF", "#000000",
 ];
 
-/// Canonical `colorOrder`: a full permutation of [`PRESET_COLORS`], or empty for the
-/// default order. Unknown and duplicate entries are dropped and missing presets are
-/// appended after the saved ones, matching `normalizeColorOrder` in the frontend.
-/// The toolbar writes this when the user drags a swatch.
-fn normalize_color_order(order: Vec<String>) -> Vec<String> {
+const MAX_RECENT_COLORS: usize = 8;
+
+/// Normalize a 6-digit hex color string to uppercase `#RRGGBB`.
+fn normalize_hex_color(entry: &str) -> Option<String> {
+    let trimmed = entry.trim();
+    let bytes = trimmed.as_bytes();
+    if bytes.len() != 7 || bytes[0] != b'#' || !bytes[1..].iter().all(u8::is_ascii_hexdigit) {
+        return None;
+    }
+    Some(trimmed.to_ascii_uppercase())
+}
+
+/// Canonical `colorOrder`: up to 8 unique `#RRGGBB` swatches (custom or preset), or
+/// empty for the built-in default palette. Invalid and duplicate entries are dropped and
+/// missing slots are filled with unused presets, matching `normalizeColorOrder` in the frontend.
+pub(crate) fn normalize_color_order(order: Vec<String>) -> Vec<String> {
     let mut result: Vec<String> = Vec::with_capacity(PRESET_COLORS.len());
     for entry in order {
-        let color = entry.trim().to_ascii_uppercase();
-        if PRESET_COLORS.contains(&color.as_str()) && !result.contains(&color) {
-            result.push(color);
+        if let Some(color) = normalize_hex_color(&entry) {
+            if !result.contains(&color) {
+                result.push(color);
+                if result.len() == PRESET_COLORS.len() {
+                    break;
+                }
+            }
         }
     }
     if result.is_empty() {
         return result;
     }
     for preset in PRESET_COLORS {
+        if result.len() >= PRESET_COLORS.len() {
+            break;
+        }
         if !result.iter().any(|c| c == preset) {
             result.push(preset.to_string());
         }
@@ -225,9 +243,25 @@ fn normalize_color_order(order: Vec<String>) -> Vec<String> {
     result
 }
 
-/// A malformed `colorOrder` (not an array, non-string items) must not fail the whole
-/// config; keep the string entries and let [`normalize_color_order`] validate them.
-fn de_color_order<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+/// Canonical `recentColors`: unique uppercase `#RRGGBB` strings, newest first, max 8.
+pub(crate) fn normalize_recent_colors(recent: Vec<String>) -> Vec<String> {
+    let mut result: Vec<String> = Vec::with_capacity(MAX_RECENT_COLORS);
+    for entry in recent {
+        if let Some(color) = normalize_hex_color(&entry) {
+            if !result.contains(&color) {
+                result.push(color);
+                if result.len() == MAX_RECENT_COLORS {
+                    break;
+                }
+            }
+        }
+    }
+    result
+}
+
+/// A malformed string array (not an array, non-string items) must not fail the whole
+/// config; keep the string entries and let the normalizer validate them.
+fn de_string_vec<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
@@ -550,14 +584,22 @@ pub struct GeneralConfig {
     pub ink_taper: bool,
     #[serde(default, rename = "lineWidths")]
     pub line_widths: LineWidthsConfig,
-    /// User order of the preset swatches (toolbar and Q / E). Empty = default order.
+    /// User 8-swatch palette (toolbar and Q / E). Empty = built-in palette.
     #[serde(
         default,
         rename = "colorOrder",
-        deserialize_with = "de_color_order",
+        deserialize_with = "de_string_vec",
         skip_serializing_if = "Vec::is_empty"
     )]
     pub color_order: Vec<String>,
+    /// Most recently confirmed custom colors (newest first, max 8).
+    #[serde(
+        default,
+        rename = "recentColors",
+        deserialize_with = "de_string_vec",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub recent_colors: Vec<String>,
     #[serde(default = "default_auto_start", rename = "autoStart")]
     pub auto_start: bool,
     #[serde(default, rename = "theme", deserialize_with = "de_theme_preference")]
@@ -589,6 +631,7 @@ impl Default for GeneralConfig {
             ink_taper: default_ink_taper(),
             line_widths: LineWidthsConfig::default(),
             color_order: Vec::new(),
+            recent_colors: Vec::new(),
             auto_start: default_auto_start(),
             theme: ThemePreference::Dark,
         }
@@ -661,6 +704,7 @@ impl GeneralConfig {
         self.cursor_scale = normalize_cursor_scale(f64::from(self.cursor_scale));
         self.line_widths = self.line_widths.normalized();
         self.color_order = normalize_color_order(std::mem::take(&mut self.color_order));
+        self.recent_colors = normalize_recent_colors(std::mem::take(&mut self.recent_colors));
         self
     }
 }
@@ -1454,12 +1498,34 @@ mod tests {
     }
 
     #[test]
-    fn color_order_drops_unknown_entries_and_completes_the_palette() {
+    fn color_order_keeps_custom_hex_drops_invalid_and_completes_the_palette() {
         let general = general_from_json(
-            r##"{ "colorOrder": ["#007aff", "#123456", 7, "#007AFF", " #ff3b30 "] }"##,
+            r##"{ "colorOrder": ["#007aff", "#123456", "not-hex", 7, "#007AFF", " #ff3b30 "] }"##,
         );
         assert_eq!(general.color_order.len(), PRESET_COLORS.len());
-        assert_eq!(general.color_order[..3], ["#007AFF", "#FF3B30", "#FF6B35"]);
+        assert_eq!(general.color_order[..3], ["#007AFF", "#123456", "#FF3B30"]);
+    }
+
+    #[test]
+    fn recent_colors_deduplicates_normalizes_and_caps_at_eight() {
+        let general = general_from_json(
+            r##"{ "recentColors": [" #112233 ", "bad", 99, "#112233", "#223344", "#334455", "#445566", "#556677", "#667788", "#778899", "#8899aa", "#99aabb"] }"##,
+        );
+        assert_eq!(general.recent_colors.len(), MAX_RECENT_COLORS);
+        assert_eq!(general.recent_colors[0], "#112233");
+        assert_eq!(general.recent_colors[7], "#8899AA");
+    }
+
+    #[test]
+    fn missing_or_malformed_recent_colors_defaults_empty() {
+        let empty = general_from_json("{}");
+        assert!(empty.recent_colors.is_empty());
+        let saved = serde_json::to_value(&empty).unwrap();
+        assert!(saved.get("recentColors").is_none());
+
+        let malformed = general_from_json(r#"{ "recentColors": "blue", "guideLines": true }"#);
+        assert!(malformed.recent_colors.is_empty());
+        assert!(malformed.guide_lines);
     }
 
     #[test]

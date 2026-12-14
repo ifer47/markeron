@@ -156,8 +156,8 @@ import { COLOR_PALETTE } from '../constants/colors'
 import { stepPaletteColor } from '../utils/colorOrder'
 import { shapeSampleRect, type MosaicRect } from '../utils/mosaic'
 
-/** Fill state of a rect / ellipse, restored together by F / B / M undo. */
-type ShapeFillSnapshot = Pick<DrawAction, 'fill' | 'borderless' | 'fillMode' | 'mosaic'>
+/** Fill state of a rect / ellipse, restored together by F / B / M / G undo. */
+type ShapeFillSnapshot = Pick<DrawAction, 'fill' | 'borderless' | 'fillMode' | 'mosaic' | 'fillColor'>
 
 /** `preview` reads happen mid-gesture and must not hide the overlay; `commit` may. */
 export type MosaicSampleMode = 'preview' | 'commit'
@@ -236,6 +236,8 @@ export function useDrawing(
   const shapeBorderless = ref(false)
   /** Session fill rendering (M): flat color, or mosaic tiles of the desktop under the shape. */
   const shapeFillMode = ref<ShapeFillMode>('color')
+  /** Session fill color for rect / ellipse (G / Shift+G or toolbar fill target). Null = follow `currentColor`. */
+  const shapeFillColor = ref<string | null>(null)
 
   /** Live ink buffer needs rebake (declared early for mid-gesture width sync). */
   let inkPreviewDirty = true
@@ -384,6 +386,7 @@ export function useDrawing(
       // F turns the current gesture back into a color fill even if M was pressed mid-drag.
       action.fillMode = undefined
       action.mosaic = undefined
+      action.fillColor = next > 0 ? (action.fillColor ?? shapeFillColor.value ?? undefined) : undefined
       if (next === 0) action.borderless = undefined
       else if (wasOutline) action.borderless = true
       previewDirty = true
@@ -443,6 +446,7 @@ export function useDrawing(
       borderless: action.borderless,
       fillMode: action.fillMode,
       mosaic: action.mosaic,
+      fillColor: action.fillColor,
     }
   }
 
@@ -451,6 +455,7 @@ export function useDrawing(
     action.borderless = snapshot.borderless
     action.fillMode = snapshot.fillMode
     action.mosaic = snapshot.mosaic
+    action.fillColor = snapshot.fillColor
   }
 
   /**
@@ -707,6 +712,132 @@ export function useDrawing(
   }
 
   /**
+   * Update the session color, and recolor an in-progress annotation (Q / E while
+   * drawing) without interrupting the gesture or affecting committed history.
+   */
+  function setColor(color: string) {
+    currentColor.value = color
+    const action = currentAction.value
+    if (!isDrawing.value || !action || action.tool === 'eraser') return
+    const syncBorderlessFill =
+      isFillableTool(action.tool) && action.borderless === true && action.fillMode !== 'mosaic' && !!action.fillColor
+    if (action.color === color && (!syncBorderlessFill || action.fillColor === color)) return
+    action.color = color
+    if (syncBorderlessFill) action.fillColor = color
+    pathCache.delete(action)
+    if (isInkTool(action.tool) && strokeCanvas && !isNonSolidDashStyle(action.dashStyle)) {
+      inkPreviewDirty = true
+    }
+    previewDirty = true
+    scheduleRender()
+  }
+
+  /**
+   * Set the session fill color for rect / ellipse (G / Shift+G or toolbar fill target),
+   * and apply it live to an in-progress fillable shape. Passing `null` resets the fill
+   * to follow the stroke color (`currentColor`).
+   */
+  function setShapeFillColor(color: string | null) {
+    shapeFillColor.value = color
+    if (color !== null) {
+      shapeFillMode.value = 'color'
+      if (shapeFill.value === 0) {
+        // Switching from outline-only via fill color enables a visible fill while keeping the border.
+        shapeFill.value = 0.25
+        shapeBorderless.value = false
+      }
+    }
+    const action = currentAction.value
+    if (isDrawing.value && action && isFillableTool(action.tool)) {
+      if (color !== null) {
+        action.fillColor = color
+        action.fillMode = undefined
+        action.mosaic = undefined
+        if (!isFilledShape(action)) {
+          action.fill = 0.25
+          action.borderless = undefined
+        }
+      } else {
+        action.fillColor = undefined
+      }
+      previewDirty = true
+      scheduleRender()
+    }
+  }
+
+  /**
+   * Apply an explicit fill color (or `null` to follow stroke color) to the selected
+   * rect / ellipse actions. Returns false when no fillable shape is selected.
+   */
+  function setSelectedFillColor(color: string | null): boolean {
+    const targets = selectedActions.value.filter(
+      (action) => isFillableTool(action.tool) && history.indexOf(action) !== -1,
+    )
+    if (targets.length === 0) return false
+
+    const items: { action: DrawAction; before: ShapeFillSnapshot; after: ShapeFillSnapshot }[] = []
+    for (const action of targets) {
+      const before = fillSnapshot(action)
+      if (color !== null) {
+        action.fillColor = color
+        action.fillMode = undefined
+        action.mosaic = undefined
+        if (!isFilledShape(action)) {
+          action.fill = 0.25
+          action.borderless = undefined
+        }
+      } else {
+        action.fillColor = undefined
+      }
+      const after = fillSnapshot(action)
+      if (
+        before.fill === after.fill &&
+        before.borderless === after.borderless &&
+        before.fillMode === after.fillMode &&
+        before.mosaic === after.mosaic &&
+        before.fillColor === after.fillColor
+      ) {
+        continue
+      }
+      items.push({ action, before, after })
+    }
+
+    shapeFillColor.value = color
+    if (color !== null) {
+      shapeFillMode.value = 'color'
+      if (shapeFill.value === 0) {
+        shapeFill.value = 0.25
+        shapeBorderless.value = false
+      }
+    }
+
+    if (items.length > 0) {
+      undoStack.push({ type: 'fill', items })
+      redoStack.length = 0
+      markHistoryStacksChanged()
+    }
+
+    invalidateCache()
+    previewDirty = true
+    flushRender()
+    return true
+  }
+
+  /**
+   * Cycle the fill color of the selected rect / ellipse actions (G / Shift+G).
+   * Returns false when no fillable shape is selected.
+   */
+  function cycleSelectedFillColor(direction: 1 | -1, palette: readonly string[] = COLOR_PALETTE): boolean {
+    const targets = selectedActions.value.filter(
+      (action) => isFillableTool(action.tool) && history.indexOf(action) !== -1,
+    )
+    if (targets.length === 0) return false
+
+    const base = targets[0].fillColor ?? targets[0].color
+    return setSelectedFillColor(stepPaletteColor(palette, base, direction))
+  }
+
+  /**
    * Apply an explicit color to the selected actions (toolbar swatch / color picker).
    * Returns false when nothing is selected, so the caller can fall back to the
    * session color used by the next drawing.
@@ -715,11 +846,22 @@ export function useDrawing(
     const targets = selectedActions.value.filter((action) => history.indexOf(action) !== -1)
     if (targets.length === 0) return false
 
-    const items: { action: DrawAction; before: string; after: string }[] = []
+    const items: {
+      action: DrawAction
+      before: string
+      after: string
+      beforeFillColor?: string
+      afterFillColor?: string
+    }[] = []
     for (const action of targets) {
-      if (action.color === color) continue
-      items.push({ action, before: action.color, after: color })
+      const syncBorderlessFill =
+        isFillableTool(action.tool) && action.borderless === true && action.fillMode !== 'mosaic' && !!action.fillColor
+      if (action.color === color && (!syncBorderlessFill || action.fillColor === color)) continue
+      const beforeFillColor = action.fillColor
+      const afterFillColor = syncBorderlessFill ? color : action.fillColor
+      items.push({ action, before: action.color, after: color, beforeFillColor, afterFillColor })
       action.color = color
+      if (syncBorderlessFill) action.fillColor = color
       pathCache.delete(action)
     }
 
@@ -748,7 +890,12 @@ export function useDrawing(
     const targets = selectedActions.value.filter((action) => history.indexOf(action) !== -1)
     if (targets.length === 0) return false
 
-    return setSelectedColor(stepPaletteColor(palette, targets[0].color, direction))
+    const first = targets[0]
+    const base =
+      isFillableTool(first.tool) && first.borderless === true && first.fillMode !== 'mosaic' && first.fillColor
+        ? first.fillColor
+        : first.color
+    return setSelectedColor(stepPaletteColor(palette, base, direction))
   }
 
   /** Text / stamp font size for a width preset (mirrors new-text sizing). */
@@ -958,7 +1105,13 @@ export function useDrawing(
       }
     | {
         type: 'color'
-        items: { action: DrawAction; before: string; after: string }[]
+        items: {
+          action: DrawAction
+          before: string
+          after: string
+          beforeFillColor?: string
+          afterFillColor?: string
+        }[]
       }
     | {
         type: 'lineWidth'
@@ -2397,7 +2550,7 @@ export function useDrawing(
 
     const dpr = getEffectiveDpr()
     const taperFlag = isInkTaperEnabled() ? 1 : 0
-    const key = `${action.lineWidth}|${action.pointerType ?? ''}|${taperFlag}|${dpr}|${strokeCanvas.width}x${strokeCanvas.height}`
+    const key = `${action.color}|${action.lineWidth}|${action.pointerType ?? ''}|${taperFlag}|${dpr}|${strokeCanvas.width}x${strokeCanvas.height}`
     if (action !== inkLiveAction || key !== inkLiveKey || inkChunkStart > pts.length) {
       clearStrokeCanvas()
       inkLiveAction = action
@@ -3058,6 +3211,12 @@ export function useDrawing(
       pointerType: point.pointerType ?? 'mouse',
       ...(dashNow ? { dashStyle: dashNow } : {}),
       ...(shapeFill.value > 0 && isFillableTool(currentTool.value) ? { fill: shapeFill.value } : {}),
+      ...(shapeFillColor.value &&
+      shapeFillMode.value !== 'mosaic' &&
+      shapeFill.value > 0 &&
+      isFillableTool(currentTool.value)
+        ? { fillColor: shapeFillColor.value }
+        : {}),
       // M arms the mosaic for the *next* shape too, so the committed action has to carry
       // the mode; the surface itself is sampled when the shape is final (endDraw).
       ...(shapeFillMode.value === 'mosaic' && shapeFill.value > 0 && isFillableTool(currentTool.value)
@@ -4208,6 +4367,7 @@ export function useDrawing(
     } else if (entry.type === 'color') {
       for (const item of entry.items) {
         item.action.color = item.before
+        if ('beforeFillColor' in item) item.action.fillColor = item.beforeFillColor
         pathCache.delete(item.action)
       }
     } else if (entry.type === 'lineWidth') {
@@ -4327,6 +4487,7 @@ export function useDrawing(
     } else if (entry.type === 'color') {
       for (const item of entry.items) {
         item.action.color = item.after
+        if ('afterFillColor' in item) item.action.fillColor = item.afterFillColor
         pathCache.delete(item.action)
       }
     } else if (entry.type === 'lineWidth') {
@@ -4774,6 +4935,7 @@ export function useDrawing(
   return {
     currentTool,
     currentColor,
+    setColor,
     lineWidth,
     lineWidths,
     setLineWidths,
@@ -4794,9 +4956,13 @@ export function useDrawing(
     toggleSelectedBorder,
     shapeFillMode,
     setShapeFillMode,
+    shapeFillColor,
+    setShapeFillColor,
     toggleShapeMosaic,
     setSelectedColor,
     cycleSelectedColor,
+    setSelectedFillColor,
+    cycleSelectedFillColor,
     setSelectedLineWidth,
     nudgeSelected,
     isDrawing,
@@ -4804,6 +4970,8 @@ export function useDrawing(
     isStrokeLineLocked: () => strokeLineLocked,
     /** Active stroke width (for tests / diagnostics); null when not drawing. */
     getActiveStrokeLineWidth: () => currentAction.value?.lineWidth ?? null,
+    getActiveStrokeColor: () => currentAction.value?.color ?? null,
+    getActiveStrokeFillColor: () => currentAction.value?.fillColor ?? null,
     getActiveStrokePointerType: () => currentAction.value?.pointerType ?? null,
     getActiveStrokeFirstPoint: () => {
       const pts = currentAction.value?.points

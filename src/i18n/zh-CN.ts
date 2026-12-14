@@ -29,6 +29,8 @@ export default {
     shapeBorderNeedsFill: '先按 F 添加填充',
     shapeMosaicOn: '马赛克打码',
     shapeMosaicUnsupported: '无法读取屏幕，马赛克不可用',
+    shapeFillColorTip: '填充 {color}',
+    shapeFillColorReset: '填充跟随边框',
   },
   toolDesc: {
     select:
@@ -37,9 +39,9 @@ export default {
     highlighter: '半透明高亮',
     laser: '临时笔迹，逐渐淡出；再按 8 切换十字准星 / 圆点光标',
     arrow: '带箭头指示线；再按 3 切换十字准星 / 圆点光标；选中后拖中点可弯曲；D 循环线型',
-    rect: '矩形；再按 4 切换十字准星 / 圆点光标；D 循环线型；F / Shift+F 切换填充透明度（马赛克下按 F 切回颜色填充）；M 改为马赛克打码',
+    rect: '矩形；再按 4 切换十字准星 / 圆点光标；D 循环线型；F / Shift+F 切换填充透明度（马赛克下按 F 切回颜色填充）；G / Shift+G 切换填充颜色；M 改为马赛克打码',
     ellipse:
-      '椭圆；再按 5 切换十字准星 / 圆点光标；D 循环线型；F / Shift+F 切换填充透明度（马赛克下按 F 切回颜色填充）；M 改为马赛克打码',
+      '椭圆；再按 5 切换十字准星 / 圆点光标；D 循环线型；F / Shift+F 切换填充透明度（马赛克下按 F 切回颜色填充）；G / Shift+G 切换填充颜色；M 改为马赛克打码',
     line: '直线段；再按 6 切换十字准星 / 圆点光标；选中后拖中点可弯曲；D 循环线型',
     eraser: '轨迹 / 对象擦除；再按 7 切换模式',
     text: '双击放置，滚轮调字号',
@@ -96,6 +98,15 @@ export default {
     textOutlineCustom: '自定义',
     colorSwitch: 'Q ← 切换 → E',
     colorReorder: '拖动排序',
+    colorEditHint: '右键编辑',
+    editSwatch: '编辑色块',
+    applyColor: '应用',
+    cancelColor: '取消',
+    recentColors: '最近使用',
+    restoreDefaultColor: '恢复默认',
+    strokeColorTarget: '边框颜色',
+    fillColorTarget: '填充颜色',
+    fillColorTargetHint: '填充颜色（G / Shift+G · 右键恢复跟随边框）',
   },
   overlay: {
     copiedToClipboard: '已复制到剪贴板',

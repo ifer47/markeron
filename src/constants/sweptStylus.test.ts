@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Point } from '../composables/drawingTypes'
 import {
   buildSweptPath,
@@ -386,6 +386,27 @@ describe('buildSweptPath', () => {
   it('places every ellipse sample at the tip radius', () => {
     for (const p of ellipsePoints({ x: 3, y: -2, r: 5 }, 16)) {
       expect(Math.hypot(p.x - 3, p.y + 2)).toBeCloseTo(5, 5)
+    }
+  })
+
+  it('skips redundant interior discs on straight runs while keeping endpoints and sharp corners', () => {
+    const beziers = vi.spyOn(Path2D.prototype, 'bezierCurveTo')
+    try {
+      // 40 collinear nodes: only the 2 end caps need 4-bezier discs (8 bezierCurveTo calls).
+      const straight: StylusNode[] = Array.from({ length: 40 }, (_, i) => ({ x: i * 4, y: 0, r: 4 }))
+      buildSweptPath(straight)
+      expect(beziers).toHaveBeenCalledTimes(8)
+
+      // 90-degree corner: both endpoints plus the corner node get discs (12 bezierCurveTo calls).
+      beziers.mockClear()
+      buildSweptPath([
+        { x: 0, y: 0, r: 6 },
+        { x: 40, y: 0, r: 6 },
+        { x: 40, y: 40, r: 6 },
+      ])
+      expect(beziers).toHaveBeenCalledTimes(12)
+    } finally {
+      beziers.mockRestore()
     }
   })
 })

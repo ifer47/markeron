@@ -1087,18 +1087,22 @@ export function connectingQuadPoints(a: StylusNode, b: StylusNode): { x: number;
  */
 export function buildSweptPath(nodes: StylusNode[], discs: StylusNode[] = nodes): Path2D {
   const path = new Path2D()
-  const quads: { x: number; y: number }[][] = []
+  const quads: Array<{ x: number; y: number }[] | null> = []
+  let quadCount = 0
   for (let i = 1; i < nodes.length; i++) {
     const quad = connectingQuadPoints(nodes[i - 1], nodes[i])
-    if (quad) quads.push(quad)
+    quads.push(quad)
+    if (quad) quadCount++
   }
 
-  if (quads.length > 0) {
+  if (quadCount > 0) {
     const forward: { x: number; y: number }[] = []
     const backward: { x: number; y: number }[] = []
-    for (const [aPlus, bPlus, bMinus, aMinus] of quads) {
-      forward.push(aPlus, bPlus)
-      backward.push(aMinus, bMinus)
+    for (let i = 0; i < quads.length; i++) {
+      const quad = quads[i]
+      if (!quad) continue
+      forward.push(quad[0], quad[1])
+      backward.push(quad[3], quad[2])
     }
     const ribbon = forward.concat(backward.reverse())
     // 非零填充要求色带与圆盘同向，方向取决于笔画走向
@@ -1108,7 +1112,38 @@ export function buildSweptPath(nodes: StylusNode[], discs: StylusNode[] = nodes)
     path.closePath()
   }
 
-  for (const disc of discs) addEllipse(path, disc)
+  if (discs === nodes) {
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i]
+      if (i === 0 || i === nodes.length - 1) {
+        addEllipse(path, node)
+        continue
+      }
+      const qPrev = quads[i - 1]
+      const qNext = quads[i]
+      if (!qPrev || !qNext) {
+        addEllipse(path, node)
+        continue
+      }
+      // Consecutive tangent hulls bridge this node's disc along chords
+      // (qPrev[1] -> qNext[0]) and (qPrev[2] -> qNext[3]). When both sides have
+      // arc sagitta <= 0.05 px (chord^2 / (8*r) <= 0.05), the ribbon already
+      // matches the circle to sub-pixel precision; skip the redundant 4-bezier disc.
+      const dxPlus = qNext[0].x - qPrev[1].x
+      const dyPlus = qNext[0].y - qPrev[1].y
+      const dPlusSq = dxPlus * dxPlus + dyPlus * dyPlus
+      const dxMinus = qNext[3].x - qPrev[2].x
+      const dyMinus = qNext[3].y - qPrev[2].y
+      const dMinusSq = dxMinus * dxMinus + dyMinus * dyMinus
+      const maxChordSq = dPlusSq > dMinusSq ? dPlusSq : dMinusSq
+      const r = node.r
+      if (maxChordSq > Math.min(0.4 * r, r * r)) {
+        addEllipse(path, node)
+      }
+    }
+  } else {
+    for (const disc of discs) addEllipse(path, disc)
+  }
   return path
 }
 

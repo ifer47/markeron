@@ -70,6 +70,7 @@ import {
 } from '../constants/sweptStylus'
 import { collapseStrokeToLine, STROKE_LINE_LOCK_HOLD_MS, strokeLineLockStillDistSq } from '../utils/strokeLineLock'
 import { buildEraserFootprint, type EraserFootprint } from '../utils/eraserFootprint'
+import { cssBoundsToPixelRect, stylusNodesPixelRect, unionPixelRect, type PixelRect } from '../utils/dirtyRect'
 
 export type { Tool, Point, DrawAction, SelectionMode, ShapeFillMode } from './drawingTypes'
 export type { InputPointLike } from './drawingTypes'
@@ -1271,13 +1272,17 @@ export function useDrawing(
   let cacheValid = false
   let rafId: number | null = null
   let historyDirty = true
+  let historyDirtyRect: PixelRect | null = null
   let previewDirty = true
+  let prevPreviewDirtyRect: PixelRect | null = null
+  let previewCanvasBlank = true
 
   // Live ink preview: settled stroke points are rasterized once into strokeCanvas as
   // overlapping chunks at full opacity; only the tail behind the tip is re-outlined per
   // frame, so cost stays flat as the stroke grows. Opacity is applied when compositing.
   let strokeCanvas: HTMLCanvasElement | null = null
   let strokeCtx: CanvasRenderingContext2D | null = null
+  let strokeDirtyRect: PixelRect | null = null
   let inkComposeCanvas: HTMLCanvasElement | null = null
   let inkComposeCtx: CanvasRenderingContext2D | null = null
   let inkLiveAction: DrawAction | null = null
@@ -1288,6 +1293,10 @@ export function useDrawing(
   let inkSamples: SweptSampleCache | null = null
   let inkHasFrozen = false
   let inkTailPath: Path2D | null = null
+  let inkPreviewIncremental = false
+  let inkPrevTailRect: PixelRect | null = null
+  let inkCurTailRect: PixelRect | null = null
+  let inkNewlyFrozenRect: PixelRect | null = null
 
   // Pre-rendered drag element canvas (avoids per-frame path reconstruction)
   let dragCanvas: HTMLCanvasElement | null = null
@@ -1512,9 +1521,9 @@ export function useDrawing(
     hitGridDirty = false
   }
 
-  function ensureCache() {
+  function ensureCache(): boolean {
     const canvas = historyCanvasRef.value
-    if (!canvas) return
+    if (!canvas) return false
 
     if (!cacheCanvas) {
       cacheCanvas = document.createElement('canvas')
@@ -1534,7 +1543,7 @@ export function useDrawing(
       cacheValid = false
     }
 
-    if (!cacheCtx) return
+    if (!cacheCtx) return false
 
     cacheCtx.setTransform(dpr, 0, 0, dpr, 0, 0)
 
@@ -1547,12 +1556,57 @@ export function useDrawing(
         drawActionOn(cacheCtx, history[i])
       }
       cacheValid = true
+      return true
     }
+    return false
   }
 
   function invalidateCache() {
     cacheValid = false
     historyDirty = true
+    historyDirtyRect = null
+  }
+
+  function resetPreviewDirtyState() {
+    prevPreviewDirtyRect = null
+    previewCanvasBlank = false
+    inkPreviewIncremental = false
+    inkPrevTailRect = null
+    inkCurTailRect = null
+    inkNewlyFrozenRect = null
+  }
+
+  function markHistoryAppendDirty(action: DrawAction, cacheRebuilt: boolean) {
+    if (cacheRebuilt || (historyDirty && historyDirtyRect === null)) {
+      historyDirty = true
+      historyDirtyRect = null
+      return
+    }
+    const canvas = historyCanvasRef.value
+    const bbox = action.bbox
+    if (!canvas || !bbox) {
+      historyDirty = true
+      historyDirtyRect = null
+      return
+    }
+    const extraPad =
+      action.tool === 'arrow'
+        ? Math.max(8, action.lineWidth * 2.5)
+        : action.tool === 'pen' || action.tool === 'highlighter'
+          ? Math.max(8, action.lineWidth * 0.5)
+          : 4
+    const rect = cssBoundsToPixelRect(
+      bbox.x1,
+      bbox.y1,
+      bbox.x2,
+      bbox.y2,
+      extraPad,
+      getEffectiveDpr(),
+      canvas.width,
+      canvas.height,
+    )
+    historyDirty = true
+    historyDirtyRect = rect ? unionPixelRect(historyDirtyRect, rect) : null
   }
 
   function initStrokeCanvas() {
@@ -1564,6 +1618,7 @@ export function useDrawing(
       strokeCanvas.width = canvas.width
       strokeCanvas.height = canvas.height
       strokeCtx = strokeCanvas.getContext('2d')
+      strokeDirtyRect = null
     }
     clearStrokeCanvas()
   }
@@ -1571,14 +1626,23 @@ export function useDrawing(
   function clearStrokeCanvas() {
     if (strokeCtx && strokeCanvas) {
       strokeCtx.setTransform(1, 0, 0, 1, 0, 0)
-      strokeCtx.clearRect(0, 0, strokeCanvas.width, strokeCanvas.height)
+      if (strokeDirtyRect) {
+        strokeCtx.clearRect(strokeDirtyRect.x, strokeDirtyRect.y, strokeDirtyRect.w, strokeDirtyRect.h)
+      } else if (inkHasFrozen) {
+        strokeCtx.clearRect(0, 0, strokeCanvas.width, strokeCanvas.height)
+      }
     }
+    strokeDirtyRect = null
     inkLiveAction = null
     inkLiveKey = ''
     inkChunkStart = 0
     inkSamples = null
     inkHasFrozen = false
     inkTailPath = null
+    inkPreviewIncremental = false
+    inkPrevTailRect = null
+    inkCurTailRect = null
+    inkNewlyFrozenRect = null
     inkPreviewDirty = true
   }
 
@@ -2332,24 +2396,37 @@ export function useDrawing(
     // the committed path. Only the lifted tip gets a 锋: a frozen chunk's end is covered
     // by the live tail, and a ramp there would leave an unpainted notch mid-stroke.
     const strokeLength = cache.length(pts)
-    const pathFor = (from: number, to: number): Path2D => {
+    const pathFor = (from: number, to: number): { path: Path2D; rect: PixelRect | null } => {
       const nodes = cache.nodes(pts, from, to)
       const pruned = pruneNodes(nodes, SWEPT_STYLE)
-      return buildSweptPath(
-        taperNodes(pruned, action.lineWidth, strokeLength, taper, {
-          taperStart: from === 0,
-          taperEnd: to === pts.length - 1,
-          metrics: taperMetrics(nodes),
-        }),
-      )
+      const tapered = taperNodes(pruned, action.lineWidth, strokeLength, taper, {
+        taperStart: from === 0,
+        taperEnd: to === pts.length - 1,
+        metrics: taperMetrics(nodes),
+      })
+      return {
+        path: buildSweptPath(tapered),
+        rect: stylusNodesPixelRect(tapered, dpr, strokeCanvas!.width, strokeCanvas!.height),
+      }
     }
 
     if (pts.length === 1) {
       // A tap uses the same pressure-aware radius as the committed path
       // (`drawActionDirect`), so the dot does not jump on pointer up.
+      const radius = dotRadius(pts[0], action.lineWidth, SWEPT_STYLE, action.pointerType)
       const path = new Path2D()
-      path.arc(pts[0].x, pts[0].y, dotRadius(pts[0], action.lineWidth, SWEPT_STYLE, action.pointerType), 0, Math.PI * 2)
+      path.arc(pts[0].x, pts[0].y, radius, 0, Math.PI * 2)
       inkTailPath = path
+      inkCurTailRect = cssBoundsToPixelRect(
+        pts[0].x - radius,
+        pts[0].y - radius,
+        pts[0].x + radius,
+        pts[0].y + radius,
+        4,
+        dpr,
+        strokeCanvas.width,
+        strokeCanvas.height,
+      )
       inkPreviewDirty = false
       return
     }
@@ -2362,13 +2439,18 @@ export function useDrawing(
       strokeCtx.fillStyle = action.color
     }
     while (plan) {
-      strokeCtx.fill(pathFor(inkChunkStart, plan.end))
+      const chunk = pathFor(inkChunkStart, plan.end)
+      strokeCtx.fill(chunk.path)
       inkHasFrozen = true
+      strokeDirtyRect = unionPixelRect(strokeDirtyRect, chunk.rect)
+      inkNewlyFrozenRect = unionPixelRect(inkNewlyFrozenRect, chunk.rect)
       inkChunkStart = plan.nextStart
       plan = planSweptFreeze(pts.length, inkChunkStart)
     }
 
-    inkTailPath = pathFor(inkChunkStart, pts.length - 1)
+    const tail = pathFor(inkChunkStart, pts.length - 1)
+    inkTailPath = tail.path
+    inkCurTailRect = tail.rect
     inkPreviewDirty = false
   }
 
@@ -2406,20 +2488,77 @@ export function useDrawing(
     ctx.restore()
   }
 
+  /** Dirty-rect version of `drawLiveInk`: only clears and composites the changed pixels. */
+  function drawLiveInkInRect(ctx: CanvasRenderingContext2D, action: DrawAction, dpr: number, dirty: PixelRect) {
+    if (!strokeCanvas || !inkTailPath) return
+    ctx.save()
+    ctx.globalCompositeOperation = 'source-over'
+    if (action.opacity >= 1 || !inkHasFrozen) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0)
+      ctx.clearRect(dirty.x, dirty.y, dirty.w, dirty.h)
+      if (inkHasFrozen) {
+        ctx.globalAlpha = 1
+        ctx.drawImage(strokeCanvas, dirty.x, dirty.y, dirty.w, dirty.h, dirty.x, dirty.y, dirty.w, dirty.h)
+      }
+      ctx.beginPath()
+      ctx.rect(dirty.x, dirty.y, dirty.w, dirty.h)
+      ctx.clip()
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      ctx.globalAlpha = action.opacity
+      ctx.fillStyle = action.color
+      ctx.fill(inkTailPath)
+    } else {
+      const compose = getInkComposeCtx()
+      if (compose && inkComposeCanvas) {
+        compose.save()
+        compose.setTransform(1, 0, 0, 1, 0, 0)
+        compose.globalCompositeOperation = 'source-over'
+        compose.globalAlpha = 1
+        compose.clearRect(dirty.x, dirty.y, dirty.w, dirty.h)
+        compose.drawImage(strokeCanvas, dirty.x, dirty.y, dirty.w, dirty.h, dirty.x, dirty.y, dirty.w, dirty.h)
+        compose.beginPath()
+        compose.rect(dirty.x, dirty.y, dirty.w, dirty.h)
+        compose.clip()
+        compose.setTransform(dpr, 0, 0, dpr, 0, 0)
+        compose.fillStyle = action.color
+        compose.fill(inkTailPath)
+        compose.restore()
+
+        ctx.setTransform(1, 0, 0, 1, 0, 0)
+        ctx.clearRect(dirty.x, dirty.y, dirty.w, dirty.h)
+        ctx.globalAlpha = action.opacity
+        ctx.drawImage(inkComposeCanvas, dirty.x, dirty.y, dirty.w, dirty.h, dirty.x, dirty.y, dirty.w, dirty.h)
+      }
+    }
+    ctx.restore()
+  }
+
   function renderHistoryFrame() {
     const ctx = getHistoryCtx()
     const canvas = historyCanvasRef.value
     if (!ctx || !canvas) return
 
-    ensureCache()
+    const rebuilt = ensureCache()
+    const action = currentAction.value
+    const strokeErasing = !!(
+      action &&
+      action.tool === 'eraser' &&
+      eraserMode.value === 'stroke' &&
+      action.points.length > 0
+    )
 
     ctx.save()
     ctx.setTransform(1, 0, 0, 1, 0, 0)
-    ctx.clearRect(0, 0, canvas.width, canvas.height)
-    if (cacheCanvas) ctx.drawImage(cacheCanvas, 0, 0)
+    const dirty = !rebuilt && !strokeErasing ? historyDirtyRect : null
+    if (dirty && cacheCanvas) {
+      ctx.clearRect(dirty.x, dirty.y, dirty.w, dirty.h)
+      ctx.drawImage(cacheCanvas, dirty.x, dirty.y, dirty.w, dirty.h, dirty.x, dirty.y, dirty.w, dirty.h)
+    } else {
+      ctx.clearRect(0, 0, canvas.width, canvas.height)
+      if (cacheCanvas) ctx.drawImage(cacheCanvas, 0, 0)
+    }
 
-    const action = currentAction.value
-    if (action && action.tool === 'eraser' && eraserMode.value === 'stroke' && action.points.length > 0) {
+    if (strokeErasing && action) {
       const dpr = getEffectiveDpr()
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       drawActionDirect(ctx, action, pathCache)
@@ -2427,6 +2566,7 @@ export function useDrawing(
 
     ctx.restore()
     historyDirty = false
+    historyDirtyRect = null
   }
 
   function renderPreviewFrame() {
@@ -2437,10 +2577,127 @@ export function useDrawing(
     const action = currentAction.value
     const preview = previewAction.value
     const dpr = getEffectiveDpr()
+    const hasSelectionOverlay =
+      selectedActions.value.length > 0 ||
+      marqueeRect.value != null ||
+      lassoPath.value != null ||
+      lassoHits.value.length > 0
+    const simplePreview = !preview && laserStrokes.length === 0 && !hasSelectionOverlay
 
+    // Fast path: nothing left to show on previewCanvas — clear only the previous dirty rect.
+    if (simplePreview && (!action || action.tool === 'eraser')) {
+      if (!previewCanvasBlank) {
+        ctx.save()
+        ctx.setTransform(1, 0, 0, 1, 0, 0)
+        if (prevPreviewDirtyRect) {
+          ctx.clearRect(prevPreviewDirtyRect.x, prevPreviewDirtyRect.y, prevPreviewDirtyRect.w, prevPreviewDirtyRect.h)
+        } else {
+          ctx.clearRect(0, 0, canvas.width, canvas.height)
+        }
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+        ctx.restore()
+        previewCanvasBlank = true
+      }
+      prevPreviewDirtyRect = null
+      inkPreviewIncremental = false
+      inkPrevTailRect = null
+      inkNewlyFrozenRect = null
+      previewDirty = false
+      return
+    }
+
+    // Fast path: live solid pen / highlighter ink — clear and composite only the moving tip region.
+    if (simplePreview && action && isInkTool(action.tool) && strokeCanvas && !isNonSolidDashStyle(action.dashStyle)) {
+      if (inkPreviewDirty) bakeIncrementalStroke(action)
+
+      if (!inkHasFrozen) {
+        if (!previewCanvasBlank && prevPreviewDirtyRect === null) {
+          ctx.save()
+          ctx.setTransform(1, 0, 0, 1, 0, 0)
+          ctx.clearRect(0, 0, canvas.width, canvas.height)
+          ctx.restore()
+          previewCanvasBlank = true
+        }
+        const dirty = unionPixelRect(previewCanvasBlank ? null : prevPreviewDirtyRect, inkCurTailRect)
+        if (dirty) drawLiveInkInRect(ctx, action, dpr, dirty)
+        prevPreviewDirtyRect = inkCurTailRect
+        previewCanvasBlank = inkCurTailRect === null
+        inkPrevTailRect = inkCurTailRect
+        inkNewlyFrozenRect = null
+        inkPreviewIncremental = false
+      } else if (inkPreviewIncremental) {
+        const dirty = unionPixelRect(unionPixelRect(inkPrevTailRect, inkCurTailRect), inkNewlyFrozenRect)
+        if (dirty) drawLiveInkInRect(ctx, action, dpr, dirty)
+        prevPreviewDirtyRect = unionPixelRect(prevPreviewDirtyRect, dirty)
+        previewCanvasBlank = prevPreviewDirtyRect === null
+        inkPrevTailRect = inkCurTailRect
+        inkNewlyFrozenRect = null
+      } else {
+        if (!previewCanvasBlank && prevPreviewDirtyRect === null) {
+          ctx.save()
+          ctx.setTransform(1, 0, 0, 1, 0, 0)
+          ctx.clearRect(0, 0, canvas.width, canvas.height)
+          ctx.restore()
+          previewCanvasBlank = true
+        }
+        const fullStrokeRect = unionPixelRect(strokeDirtyRect, inkCurTailRect)
+        const dirty = unionPixelRect(previewCanvasBlank ? null : prevPreviewDirtyRect, fullStrokeRect)
+        if (dirty) drawLiveInkInRect(ctx, action, dpr, dirty)
+        prevPreviewDirtyRect = fullStrokeRect
+        previewCanvasBlank = fullStrokeRect === null
+        inkPrevTailRect = inkCurTailRect
+        inkNewlyFrozenRect = null
+        inkPreviewIncremental = true
+      }
+
+      previewDirty = false
+      return
+    }
+
+    // Fast path: single active shape / dashed pen / locked ink — clear only the previous bbox.
+    if (simplePreview && action && action.tool !== 'laser') {
+      const pad = Math.max(24, action.lineWidth * 3 + 12)
+      const bbox = computeBbox(action, pad)
+      const curRect = bbox
+        ? cssBoundsToPixelRect(bbox.x1, bbox.y1, bbox.x2, bbox.y2, 0, dpr, canvas.width, canvas.height)
+        : null
+      if (curRect) {
+        ctx.save()
+        ctx.setTransform(1, 0, 0, 1, 0, 0)
+        if (!previewCanvasBlank) {
+          if (prevPreviewDirtyRect) {
+            ctx.clearRect(
+              prevPreviewDirtyRect.x,
+              prevPreviewDirtyRect.y,
+              prevPreviewDirtyRect.w,
+              prevPreviewDirtyRect.h,
+            )
+          } else {
+            ctx.clearRect(0, 0, canvas.width, canvas.height)
+          }
+        }
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+        drawActionOn(ctx, action)
+        ctx.restore()
+        prevPreviewDirtyRect = curRect
+        previewCanvasBlank = false
+        inkPreviewIncremental = false
+        inkPrevTailRect = null
+        inkNewlyFrozenRect = null
+        previewDirty = false
+        return
+      }
+    }
+
+    // Full-canvas fallback (lasers, selection overlay, drag/reshape preview, or unbounded action).
     ctx.save()
     ctx.setTransform(1, 0, 0, 1, 0, 0)
     ctx.clearRect(0, 0, canvas.width, canvas.height)
+    prevPreviewDirtyRect = null
+    previewCanvasBlank = false
+    inkPreviewIncremental = false
+    inkPrevTailRect = null
+    inkNewlyFrozenRect = null
 
     if (preview && useDragCanvas && dragCanvas) {
       const drawX = Math.round((dragBboxX + dragOffsetX) * dpr)
@@ -2566,13 +2823,13 @@ export function useDrawing(
     }
 
     redoStack.length = 0
-    ensureCache()
+    const cacheRebuilt = ensureCache()
     if (cacheCtx) drawActionOn(cacheCtx, action)
     history.push(action)
     trackHistoryPush(action)
     undoStack.push({ type: 'add', action })
     appendActionToHitGrid(action)
-    historyDirty = true
+    markHistoryAppendDirty(action, cacheRebuilt)
     previewDirty = true
     markHistoryStacksChanged()
     flushRender()
@@ -2592,13 +2849,13 @@ export function useDrawing(
     action.bbox = computeStampBbox(action)
 
     redoStack.length = 0
-    ensureCache()
+    const cacheRebuilt = ensureCache()
     if (cacheCtx) drawActionOn(cacheCtx, action)
     history.push(action)
     trackHistoryPush(action)
     undoStack.push({ type: 'add', action })
     appendActionToHitGrid(action)
-    historyDirty = true
+    markHistoryAppendDirty(action, cacheRebuilt)
     previewDirty = true
     markHistoryStacksChanged()
     flushRender()
@@ -2781,6 +3038,7 @@ export function useDrawing(
         objectEraserLastProcessedPt = 0
       } else {
         historyDirty = true
+        historyDirtyRect = null
       }
     }
     if (currentTool.value === 'pen' || currentTool.value === 'highlighter') {
@@ -2852,12 +3110,12 @@ export function useDrawing(
         pts.push(nextPoint)
         last = nextPoint
         appended = true
-        if (action.tool === 'pen' || action.tool === 'highlighter') {
-          noteLineLockPointerActivity(nextPoint.x, nextPoint.y)
-        }
       }
 
       if (!appended) return
+      if (action.tool === 'pen' || action.tool === 'highlighter') {
+        noteLineLockPointerActivity(last.x, last.y)
+      }
       if (action.tool === 'laser') {
         ensureLaserAnimation()
       } else if (isInkTool(action.tool)) {
@@ -2921,7 +3179,10 @@ export function useDrawing(
     }
 
     previewDirty = true
-    if (action.tool === 'eraser' && eraserMode.value === 'stroke') historyDirty = true
+    if (action.tool === 'eraser' && eraserMode.value === 'stroke') {
+      historyDirty = true
+      historyDirtyRect = null
+    }
     scheduleRender()
     sampleMosaicPreview()
   }
@@ -3001,13 +3262,13 @@ export function useDrawing(
       }
       invalidateCache()
     } else {
-      ensureCache()
+      const cacheRebuilt = ensureCache()
       if (cacheCtx) drawActionOn(cacheCtx, action)
       history.push(action)
       trackHistoryPush(action)
       undoStack.push({ type: 'add', action })
       appendActionToHitGrid(action)
-      historyDirty = true
+      markHistoryAppendDirty(action, cacheRebuilt)
       markHistoryStacksChanged()
       // The desktop can only be read for the final box at the commit, so the preview patch
       // (a mid-drag sample) is replaced here. Until it lands — or if it is refused — the
@@ -3107,6 +3368,7 @@ export function useDrawing(
 
   function redrawAll() {
     invalidateCache()
+    resetPreviewDirtyState()
     // resizeCanvas() clears bitmap state; keep the live ink buffer matched so
     // preview→history commit after a late DPI/geometry pass does not jump.
     const action = currentAction.value
@@ -4077,6 +4339,7 @@ export function useDrawing(
     undoStack.push(entry)
 
     invalidateCache()
+    resetPreviewDirtyState()
     currentAction.value = null
     previewAction.value = null
     previewDirty = true
@@ -4246,6 +4509,7 @@ export function useDrawing(
     clearGroupReshapeState()
     clearReshapeState()
     invalidateCache()
+    resetPreviewDirtyState()
     currentAction.value = null
     previewAction.value = null
     useDragCanvas = false
@@ -4370,10 +4634,18 @@ export function useDrawing(
     previewCtx = null
     strokeCanvas = null
     strokeCtx = null
+    strokeDirtyRect = null
     inkComposeCanvas = null
     inkComposeCtx = null
     inkLiveAction = null
     inkTailPath = null
+    historyDirtyRect = null
+    prevPreviewDirtyRect = null
+    previewCanvasBlank = true
+    inkPreviewIncremental = false
+    inkPrevTailRect = null
+    inkCurTailRect = null
+    inkNewlyFrozenRect = null
     dragCanvas = null
     dragCtx = null
     tempCanvas = null

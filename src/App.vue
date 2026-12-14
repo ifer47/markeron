@@ -150,6 +150,8 @@ onMounted(async () => {
     // Recover mid-session after a full reload; do not use the poll for rising edge.
     await syncCaptureActiveFromBackend({ allowStart: true })
     captureSyncTimer = setInterval(() => {
+      // Only poll to recover a stale active capture UI; when idle, polling cannot start capture.
+      if (!captureActive.value) return
       void syncCaptureActiveFromBackend()
     }, 500)
   }

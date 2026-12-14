@@ -13,10 +13,8 @@ import {
   TOOLBAR_WINDOW_CLOSED_EVENT,
   TOOLBAR_PANEL_HOVER_EVENT,
   TOOLBAR_POINTER_UP_EVENT,
-  OVERLAY_POINTER_SCREEN_EVENT,
   emitToolbarAction,
   type OverlayStateSync,
-  type OverlayPointerScreen,
 } from '../composables/overlayBridge'
 import { isToolbarPinned, resolveToolbarVisibility, type ToolbarVisibility } from '../utils/toolbarSettings'
 import {
@@ -247,12 +245,6 @@ onMounted(async () => {
       colorPalette.value = resolveColorPalette(event.payload.general)
       currentTheme = resolveThemePref(event.payload.general)
       void applyTheme(currentTheme)
-    }),
-  )
-
-  unlisteners.push(
-    await listen<OverlayPointerScreen>(OVERLAY_POINTER_SCREEN_EVENT, (event) => {
-      toolToolbarRef.value?.probePanelHoverAtScreen?.(event.payload.x, event.payload.y)
     }),
   )
 

@@ -1,3 +1,5 @@
+use std::sync::{mpsc, OnceLock};
+
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
@@ -5,6 +7,88 @@ use tracing::{info, warn};
 
 use crate::config::{lock_or_recover, AppState};
 use crate::diagnostics::log_backend_event;
+
+type MainThreadTask = Box<dyn FnOnce() + Send + 'static>;
+
+/// Serializes global-shortcut actions off the `on_shortcut` callback stack.
+///
+/// `tauri-plugin-global-shortcut` holds its internal `shortcuts` mutex while
+/// invoking `on_shortcut` synchronously inside Windows `WM_HOTKEY`. Running
+/// `WebviewWindowBuilder::build()` (which pumps Win32 messages via
+/// `webview2_com::wait_with_pump`) on that stack lets a second `WM_HOTKEY`
+/// re-enter the plugin on the same main thread and self-deadlock on the mutex.
+///
+/// Calling `app.run_on_main_thread(...)` directly from the main thread runs
+/// inline in `tauri-runtime-wry`, so it does not unwind the lock. Routing
+/// through a dedicated FIFO worker thread ensures:
+/// 1. `on_shortcut` returns immediately and releases the plugin's mutex.
+/// 2. `run_on_main_thread` always posts to the top-level event loop queue.
+/// 3. Task N finishes on the main thread before task N+1 is posted, preventing
+///    re-entrant shortcut execution during a nested WebView2 message pump.
+struct ActionQueue<Ctx> {
+    tx: mpsc::Sender<(Ctx, MainThreadTask)>,
+}
+
+impl<Ctx: Send + 'static> ActionQueue<Ctx> {
+    fn spawn<F>(name: &str, schedule: F) -> Self
+    where
+        F: Fn(Ctx, MainThreadTask) -> bool + Send + 'static,
+    {
+        let (tx, rx) = mpsc::channel::<(Ctx, MainThreadTask)>();
+        let spawn_result = std::thread::Builder::new()
+            .name(name.into())
+            .spawn(move || {
+                while let Ok((ctx, action)) = rx.recv() {
+                    let (done_tx, done_rx) = mpsc::sync_channel::<()>(1);
+                    let scheduled = schedule(
+                        ctx,
+                        Box::new(move || {
+                            struct DoneGuard(mpsc::SyncSender<()>);
+                            impl Drop for DoneGuard {
+                                fn drop(&mut self) {
+                                    let _ = self.0.try_send(());
+                                }
+                            }
+                            let _guard = DoneGuard(done_tx);
+                            action();
+                        }),
+                    );
+                    if scheduled {
+                        let _ = done_rx.recv();
+                    }
+                }
+            });
+        if let Err(err) = spawn_result {
+            warn!("Failed to spawn {name} thread: {err}");
+        }
+        Self { tx }
+    }
+
+    fn enqueue(&self, ctx: Ctx, action: impl FnOnce() + Send + 'static) -> bool {
+        self.tx.send((ctx, Box::new(action))).is_ok()
+    }
+}
+
+fn shortcut_dispatcher() -> &'static ActionQueue<AppHandle> {
+    static DISPATCHER: OnceLock<ActionQueue<AppHandle>> = OnceLock::new();
+    DISPATCHER.get_or_init(|| {
+        ActionQueue::spawn("markeron-shortcut-dispatch", |app: AppHandle, task| {
+            app.run_on_main_thread(task).is_ok()
+        })
+    })
+}
+
+/// Queue a global-shortcut action to run on the main thread after the plugin
+/// releases its shortcut-map lock.
+pub(crate) fn dispatch_shortcut_action(
+    app: &AppHandle,
+    action: impl FnOnce(&AppHandle) + Send + 'static,
+) {
+    let app_for_action = app.clone();
+    if !shortcut_dispatcher().enqueue(app.clone(), move || action(&app_for_action)) {
+        warn!("Shortcut dispatcher channel closed; dropping shortcut action");
+    }
+}
 
 pub fn parse_shortcut(accel: &str) -> Option<Shortcut> {
     accel.parse::<Shortcut>().ok()
@@ -37,15 +121,17 @@ pub fn register_shortcuts(app: &AppHandle) {
             app.global_shortcut()
                 .on_shortcut(shortcut, move |_app, _shortcut, event| {
                     if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
-                        let state = h.state::<AppState>();
-                        log_backend_event(
-                            &state,
-                            "session",
-                            "toggle drawing requested",
-                            Some(serde_json::json!({ "reason": "global-shortcut" })),
-                            "info",
-                        );
-                        crate::toggle_drawing(&h);
+                        dispatch_shortcut_action(&h, |app_handle| {
+                            let state = app_handle.state::<AppState>();
+                            log_backend_event(
+                                &state,
+                                "session",
+                                "toggle drawing requested",
+                                Some(serde_json::json!({ "reason": "global-shortcut" })),
+                                "info",
+                            );
+                            crate::toggle_drawing(app_handle);
+                        });
                     }
                 })
         {
@@ -63,15 +149,17 @@ pub fn register_shortcuts(app: &AppHandle) {
             .global_shortcut()
             .on_shortcut(shortcut, move |app, _shortcut, event| {
                 if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
-                    let state = app.state::<crate::config::AppState>();
-                    log_backend_event(
-                        &state,
-                        "action",
-                        "canvas cleared",
-                        Some(serde_json::json!({ "reason": "global-shortcut" })),
-                        "info",
-                    );
-                    crate::clear_drawing(app, &state);
+                    dispatch_shortcut_action(app, |app_handle| {
+                        let state = app_handle.state::<crate::config::AppState>();
+                        log_backend_event(
+                            &state,
+                            "action",
+                            "canvas cleared",
+                            Some(serde_json::json!({ "reason": "global-shortcut" })),
+                            "info",
+                        );
+                        crate::clear_drawing(app_handle, &state);
+                    });
                 }
             })
         {
@@ -84,15 +172,17 @@ pub fn register_shortcuts(app: &AppHandle) {
             .global_shortcut()
             .on_shortcut(shortcut, move |app, _shortcut, event| {
                 if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
-                    let state = app.state::<crate::config::AppState>();
-                    log_backend_event(
-                        &state,
-                        "action",
-                        "toggle penetration requested",
-                        Some(serde_json::json!({ "reason": "global-shortcut" })),
-                        "info",
-                    );
-                    crate::toggle_penetration_mode(app, &state);
+                    dispatch_shortcut_action(app, |app_handle| {
+                        let state = app_handle.state::<crate::config::AppState>();
+                        log_backend_event(
+                            &state,
+                            "action",
+                            "toggle penetration requested",
+                            Some(serde_json::json!({ "reason": "global-shortcut" })),
+                            "info",
+                        );
+                        crate::toggle_penetration_mode(app_handle, &state);
+                    });
                 }
             })
         {
@@ -111,17 +201,19 @@ pub fn register_shortcuts(app: &AppHandle) {
             app.global_shortcut()
                 .on_shortcut(shortcut, move |_app, _shortcut, event| {
                     if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
-                        let state = app_handle.state::<AppState>();
-                        log_backend_event(
-                            &state,
-                            "action",
-                            "screenshot requested",
-                            Some(serde_json::json!({ "reason": "global-shortcut" })),
-                            "info",
-                        );
-                        if let Err(err) = crate::capture::start_capture(&app_handle) {
-                            warn!("Screenshot shortcut failed: {}", err);
-                        }
+                        dispatch_shortcut_action(&app_handle, |h| {
+                            let state = h.state::<AppState>();
+                            log_backend_event(
+                                &state,
+                                "action",
+                                "screenshot requested",
+                                Some(serde_json::json!({ "reason": "global-shortcut" })),
+                                "info",
+                            );
+                            if let Err(err) = crate::capture::start_capture(h) {
+                                warn!("Screenshot shortcut failed: {}", err);
+                            }
+                        });
                     }
                 })
         {
@@ -140,40 +232,41 @@ pub fn register_shortcuts(app: &AppHandle) {
             app.global_shortcut()
                 .on_shortcut(shortcut, move |_app, _shortcut, event| {
                     if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
-                        // During a capture Alt+D pins the current selection, the
-                        // same as the toolbar button; the overlay owns that action.
-                        if let Some(generation) = crate::capture::active_generation(&app_handle) {
-                            let _ = app_handle.emit_to(
-                                crate::capture::OVERLAY_LABEL,
-                                "capture-pin-request",
-                                generation,
-                            );
-                            // DOM fallback when Tauri listen callbacks were dropped (HMR).
-                            if let Some(overlay) =
-                                app_handle.get_webview_window(crate::capture::OVERLAY_LABEL)
-                            {
-                                let _ = overlay.eval(format!(
-                                    "window.dispatchEvent(new CustomEvent('markeron-capture-pin', {{ detail: {generation} }}))"
-                                ));
-                            }
-                            return;
-                        }
-                        if let Err(err) = crate::pin::pin_from_clipboard(&app_handle) {
-                            // No image on the clipboard: Alt+D is simply a no-op.
-                            if err == crate::pin::NO_CLIPBOARD_IMAGE {
-                                tracing::debug!("Pin from clipboard: no clipboard image");
+                        dispatch_shortcut_action(&app_handle, |h| {
+                            // During a capture Alt+D pins the current selection, the
+                            // same as the toolbar button; the overlay owns that action.
+                            if let Some(generation) = crate::capture::active_generation(h) {
+                                let _ = h.emit_to(
+                                    crate::capture::OVERLAY_LABEL,
+                                    "capture-pin-request",
+                                    generation,
+                                );
+                                // DOM fallback when Tauri listen callbacks were dropped (HMR).
+                                if let Some(overlay) =
+                                    h.get_webview_window(crate::capture::OVERLAY_LABEL)
+                                {
+                                    let _ = overlay.eval(format!(
+                                        "window.dispatchEvent(new CustomEvent('markeron-capture-pin', {{ detail: {generation} }}))"
+                                    ));
+                                }
                                 return;
                             }
-                            warn!("Pin from clipboard failed: {}", err);
-                            let s = crate::i18n::strings();
-                            // Never block the main thread here: this handler runs on
-                            // the thread that owns the event loop and the tray menu.
-                            app_handle
-                                .dialog()
-                                .message(&err)
-                                .title(s.pin_failed)
-                                .show(|_| {});
-                        }
+                            if let Err(err) = crate::pin::pin_from_clipboard(h) {
+                                // No image on the clipboard: Alt+D is simply a no-op.
+                                if err == crate::pin::NO_CLIPBOARD_IMAGE {
+                                    tracing::debug!("Pin from clipboard: no clipboard image");
+                                    return;
+                                }
+                                warn!("Pin from clipboard failed: {}", err);
+                                let s = crate::i18n::strings();
+                                // Never block the main thread here: this handler runs on
+                                // the thread that owns the event loop and the tray menu.
+                                h.dialog()
+                                    .message(&err)
+                                    .title(s.pin_failed)
+                                    .show(|_| {});
+                            }
+                        });
                     }
                 })
         {
@@ -192,15 +285,17 @@ pub fn register_shortcuts(app: &AppHandle) {
             app.global_shortcut()
                 .on_shortcut(shortcut, move |_app, _shortcut, event| {
                     if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
-                        let state = app_handle.state::<AppState>();
-                        log_backend_event(
-                            &state,
-                            "action",
-                            "zoom toggle requested",
-                            Some(serde_json::json!({ "reason": "global-shortcut" })),
-                            "info",
-                        );
-                        crate::zoom::toggle(&app_handle);
+                        dispatch_shortcut_action(&app_handle, |h| {
+                            let state = h.state::<AppState>();
+                            log_backend_event(
+                                &state,
+                                "action",
+                                "zoom toggle requested",
+                                Some(serde_json::json!({ "reason": "global-shortcut" })),
+                                "info",
+                            );
+                            crate::zoom::toggle(h);
+                        });
                     }
                 })
         {
@@ -284,5 +379,158 @@ mod tests {
                 "zoom default collides with {other}"
             );
         }
+    }
+
+    #[test]
+    fn action_queue_enqueues_without_blocking_caller_lock() {
+        use std::sync::{Arc, Mutex};
+        use std::time::Duration;
+
+        // Simulates `tauri-plugin-global-shortcut` holding its mutex during `on_shortcut`.
+        let plugin_lock = Arc::new(Mutex::new(()));
+        let (done_tx, done_rx) = mpsc::channel();
+        let queue = ActionQueue::spawn("test-shortcut-lock", |(), task| {
+            std::thread::spawn(task);
+            true
+        });
+
+        let lock_for_action = plugin_lock.clone();
+        {
+            let _held = plugin_lock.lock().unwrap();
+            assert!(queue.enqueue((), move || {
+                let _reacquired = lock_for_action.lock().unwrap();
+                let _ = done_tx.send(());
+            }));
+        }
+
+        done_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("action should complete after caller releases plugin lock");
+    }
+
+    #[test]
+    fn action_queue_serializes_fifo_without_reentrancy() {
+        use std::sync::{Arc, Mutex};
+        use std::time::Duration;
+
+        let (main_tx, main_rx) = mpsc::channel::<MainThreadTask>();
+        let main_runner = std::thread::spawn(move || {
+            while let Ok(task) = main_rx.recv() {
+                task();
+            }
+        });
+
+        let queue = ActionQueue::spawn("test-shortcut-fifo", move |(), task| {
+            main_tx.send(task).is_ok()
+        });
+
+        let events = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let (all_done_tx, all_done_rx) = mpsc::channel();
+
+        let e1 = events.clone();
+        assert!(queue.enqueue((), move || {
+            e1.lock().unwrap().push("start-1");
+            let _ = started_tx.send(());
+            let _ = release_rx.recv_timeout(Duration::from_secs(2));
+            e1.lock().unwrap().push("end-1");
+        }));
+
+        started_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("first action should start");
+
+        // Enqueue actions 2 and 3 while action 1 is still active (simulating a
+        // nested WebView2 pump receiving more WM_HOTKEY presses).
+        let e2 = events.clone();
+        assert!(queue.enqueue((), move || {
+            e2.lock().unwrap().push("start-2");
+            e2.lock().unwrap().push("end-2");
+        }));
+        let e3 = events.clone();
+        assert!(queue.enqueue((), move || {
+            e3.lock().unwrap().push("start-3");
+            e3.lock().unwrap().push("end-3");
+            let _ = all_done_tx.send(());
+        }));
+
+        std::thread::sleep(Duration::from_millis(30));
+        assert_eq!(
+            *events.lock().unwrap(),
+            vec!["start-1"],
+            "subsequent actions must wait until action 1 finishes"
+        );
+
+        let _ = release_tx.send(());
+        all_done_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("all queued actions should finish in order");
+        drop(queue);
+        let _ = main_runner.join();
+
+        assert_eq!(
+            *events.lock().unwrap(),
+            vec!["start-1", "end-1", "start-2", "end-2", "start-3", "end-3"]
+        );
+    }
+
+    #[test]
+    fn action_queue_recovers_when_scheduler_rejects_or_drops_task() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let calls_for_sched = calls.clone();
+        let queue = ActionQueue::spawn("test-shortcut-failures", move |(), task| {
+            match calls_for_sched.fetch_add(1, Ordering::SeqCst) {
+                0 => false, // scheduler rejected task
+                1 => {
+                    drop(task); // scheduler accepted then dropped without running
+                    true
+                }
+                _ => {
+                    std::thread::spawn(task);
+                    true
+                }
+            }
+        });
+
+        let (done_tx, done_rx) = mpsc::channel();
+        assert!(queue.enqueue((), || {}));
+        assert!(queue.enqueue((), || {}));
+        assert!(queue.enqueue((), move || {
+            let _ = done_tx.send(());
+        }));
+
+        done_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("queue must not wedge after rejected or dropped tasks");
+    }
+
+    #[test]
+    fn action_queue_recovers_after_panicking_action() {
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+        use std::time::Duration;
+
+        let queue = ActionQueue::spawn("test-shortcut-panic", |(), task| {
+            std::thread::spawn(move || {
+                let _ = catch_unwind(AssertUnwindSafe(task));
+            });
+            true
+        });
+
+        let (done_tx, done_rx) = mpsc::channel();
+        assert!(queue.enqueue((), || {
+            panic!("simulated action panic");
+        }));
+        assert!(queue.enqueue((), move || {
+            let _ = done_tx.send(());
+        }));
+
+        done_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("queue must continue running after a panicking action");
     }
 }

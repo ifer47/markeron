@@ -26,6 +26,10 @@ const HIDE_SETTLE_MS: u64 = 48;
 const INK_WAIT_MS: u64 = 450;
 /// Extra window after BitBlt joins in case submit lands just after the first wait.
 const INK_GRACE_MS: u64 = 150;
+/// Magnified static-zoom frames transfer a full-monitor raw RGBA buffer (20-33MB on
+/// 2.8K/4K displays) after GPU readback; allow enough time so Alt+S never times out
+/// and replaces the magnified view with the unzoomed desktop.
+const ZOOM_FRAME_WAIT_MS: u64 = 3000;
 const CAPTURE_WAIT_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(crate) type MonitorRect = (i32, i32, u32, u32);
@@ -163,7 +167,18 @@ struct PendingInk {
     layer: Option<InkLayer>,
 }
 
+/// Result of waiting for the drawing overlay to submit its ink or zoom frame.
+#[derive(Debug)]
+enum InkWaitOutcome {
+    Layer(InkLayer),
+    /// Frontend explicitly reported an empty drawing canvas.
+    Empty,
+    /// Deadline elapsed or the capture session ended / was replaced.
+    TimedOut,
+}
+
 /// Cropped (or full) ink layer placed at a physical-pixel offset on the desktop.
+#[derive(Debug)]
 struct InkLayer {
     image: RgbaImage,
     offset_x: u32,
@@ -293,22 +308,30 @@ impl CaptureState {
     }
 
     /// Wait until the drawing overlay submits ink for `generation`, or timeout.
-    fn wait_ink_overlay(&self, generation: u64, timeout: Duration) -> Option<InkLayer> {
+    fn wait_ink_overlay(&self, generation: u64, timeout: Duration) -> InkWaitOutcome {
         let Ok(mut slot) = self.ink_overlay.0.lock() else {
-            return None;
+            return InkWaitOutcome::TimedOut;
         };
         let deadline = Instant::now() + timeout;
         loop {
             match slot.as_ref() {
                 Some(pending) if pending.generation == generation => {
-                    return slot.take().and_then(|p| p.layer);
+                    return match slot.take().and_then(|p| p.layer) {
+                        Some(layer) => InkWaitOutcome::Layer(layer),
+                        None => InkWaitOutcome::Empty,
+                    };
                 }
-                Some(pending) if pending.generation > generation => return None,
+                Some(pending) if pending.generation > generation => {
+                    return InkWaitOutcome::TimedOut;
+                }
                 _ => {}
+            }
+            if !self.matches_generation(generation) {
+                return InkWaitOutcome::TimedOut;
             }
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
-                return None;
+                return InkWaitOutcome::TimedOut;
             }
             match self.ink_overlay.1.wait_timeout(slot, remaining) {
                 Ok((guard, wait)) => {
@@ -317,12 +340,17 @@ impl CaptureState {
                         break;
                     }
                 }
-                Err(_) => return None,
+                Err(_) => return InkWaitOutcome::TimedOut,
             }
         }
         match slot.as_ref() {
-            Some(pending) if pending.generation == generation => slot.take().and_then(|p| p.layer),
-            _ => None,
+            Some(pending) if pending.generation == generation => {
+                match slot.take().and_then(|p| p.layer) {
+                    Some(layer) => InkWaitOutcome::Layer(layer),
+                    None => InkWaitOutcome::Empty,
+                }
+            }
+            _ => InkWaitOutcome::TimedOut,
         }
     }
 }
@@ -589,6 +617,7 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
         .ok_or_else(|| "Overlay window is missing".to_string())?;
     let mode = crate::overlay::current_mode(&app.state::<crate::config::AppState>());
     let include_ink = mode != OverlayMode::Hidden;
+    let expect_zoom_frame = include_ink && crate::zoom::zoom_view_up();
     #[cfg(target_os = "macos")]
     let resume_bounds_scale = overlay.scale_factor().unwrap_or(1.0).max(1.0);
     let resume_overlay = if include_ink {
@@ -705,7 +734,9 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
     // 2004-22H2 can still return the excluded area as black to BitBlt (#103), so
     // there the overlay is hidden for the read and the selection UI is revealed
     // only after the desktop bitmap is in hand. Pins stay visible and capturable.
-    let defer_reveal = !exclude_overlay_from_capture(&overlay);
+    // Static zoom submits an opaque full frame directly, so never flash-hide it.
+    let exclusion_applied = exclude_overlay_from_capture(&overlay);
+    let defer_reveal = !expect_zoom_frame && !exclusion_applied;
 
     let (full_width, full_height) = overlay_css_size(rect, window_scale);
     let default_selection = work_area_selection(
@@ -767,9 +798,9 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
         .name("markeron-capture".into())
         .spawn(move || {
             // Overlap desktop BitBlt with the FE ink export so bake-ink Alt+S
-            // is not "wait for PNG, then capture" end-to-end. The hide fallback
-            // must read the desktop after the overlay is gone, so it runs inline.
-            let desktop_join = if include_ink && !defer_reveal {
+            // is not "wait for PNG, then capture" end-to-end. Static zoom submits an
+            // opaque full frame that replaces the desktop, so skip speculative BitBlt.
+            let desktop_join = if include_ink && !defer_reveal && !expect_zoom_frame {
                 Some(std::thread::spawn(move || capture_monitor_image(rect)))
             } else {
                 None
@@ -816,14 +847,56 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
                 None
             };
 
-            let mut ink = if include_ink {
+            let initial_wait_ms = if expect_zoom_frame {
+                ZOOM_FRAME_WAIT_MS
+            } else {
+                INK_WAIT_MS
+            };
+            let mut ink_outcome = if include_ink {
                 ink_state.wait_ink_overlay(
                     capture_generation,
-                    Duration::from_millis(INK_WAIT_MS),
+                    Duration::from_millis(initial_wait_ms),
                 )
             } else {
-                None
+                InkWaitOutcome::Empty
             };
+
+            if expect_zoom_frame {
+                if !capture_session_still_live(&app_for_capture, capture_generation) {
+                    return;
+                }
+                match ink_outcome {
+                    InkWaitOutcome::Layer(layer) if layer.opaque => {
+                        let image = fit_opaque_frame(layer.image, (rect.2, rect.3));
+                        publish_capture_frame(
+                            &app_for_capture,
+                            &capture_image,
+                            capture_generation,
+                            image,
+                        );
+                        return;
+                    }
+                    InkWaitOutcome::TimedOut => {
+                        // Never fall back to the unzoomed desktop while static zoom
+                        // is active: publishing it replaces the magnified preview with
+                        // a 1x desktop and exports the wrong image.
+                        tracing::warn!(
+                            "zoom capture gen={capture_generation} timed out waiting for magnified frame"
+                        );
+                        capture_image.publish(Err("Zoom capture timed out".into()));
+                        let app_for_cancel = app_for_capture.clone();
+                        let _ = app_for_capture.run_on_main_thread(move || {
+                            finish_capture(&app_for_cancel, capture_generation, true);
+                        });
+                        return;
+                    }
+                    InkWaitOutcome::Empty | InkWaitOutcome::Layer(_) => {
+                        // Rare race: zoom exited on the frontend just before
+                        // `zoom_release_pins` landed, so it submitted regular ink.
+                        // Fall through to the normal desktop + ink capture path.
+                    }
+                }
+            }
 
             if defer_reveal {
                 // `show_capture_window` acks only after Vue mounted the capture
@@ -882,18 +955,23 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
             };
 
             // Late FE submit often lands during BitBlt; give it one more chance
-            // before publishing a pin/copy buffer without ink.
-            if include_ink && ink.is_none() {
-                ink = ink_state.wait_ink_overlay(
+            // before publishing a pin/copy buffer without ink. Skip the grace wait
+            // when the frontend already confirmed an empty canvas.
+            if include_ink && matches!(ink_outcome, InkWaitOutcome::TimedOut) {
+                ink_outcome = ink_state.wait_ink_overlay(
                     capture_generation,
                     Duration::from_millis(INK_GRACE_MS),
                 );
             }
-            if include_ink && ink.is_none() {
+            if include_ink && matches!(ink_outcome, InkWaitOutcome::TimedOut) {
                 tracing::warn!(
                     "bake-ink capture gen={capture_generation} published without drawing pixels"
                 );
             }
+            let ink = match ink_outcome {
+                InkWaitOutcome::Layer(layer) => Some(layer),
+                InkWaitOutcome::Empty | InkWaitOutcome::TimedOut => None,
+            };
 
             match captured {
                 Ok(mut image) => {
@@ -924,50 +1002,12 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
                     if !capture_session_still_live(&app_for_capture, capture_generation) {
                         return;
                     }
-                    // Publish before encoding the CSS preview so Alt+D can crop
-                    // as soon as ink is baked — preview encoding is display-only.
-                    let image = Arc::new(image);
-                    capture_image.publish(Ok(CaptureResult {
-                        image: image.clone(),
-                        preview_path: None,
-                    }));
-                    if capture_session_still_live(&app_for_capture, capture_generation) {
-                        if let Some(overlay) =
-                            app_for_capture.get_webview_window(OVERLAY_LABEL)
-                        {
-                            let _ = overlay.eval(format!(
-                                "window.dispatchEvent(new CustomEvent('marketon-capture-buffer-ready', {{ detail: {{ generation: {capture_generation} }} }}))"
-                            ));
-                        }
-                        let _ = app_for_capture.emit_to(
-                            OVERLAY_LABEL,
-                            "capture-buffer-ready",
-                            capture_generation,
-                        );
-                    }
-                    if capture_session_still_live(&app_for_capture, capture_generation) {
-                        match write_preview_png(&image) {
-                            Ok(path) => {
-                                if capture_session_still_live(
-                                    &app_for_capture,
-                                    capture_generation,
-                                ) {
-                                    capture_image.set_preview_path(path.clone());
-                                    let _ = app_for_capture.emit_to(
-                                        OVERLAY_LABEL,
-                                        "capture-preview-ready",
-                                        CapturePreviewPayload {
-                                            path,
-                                            generation: capture_generation,
-                                        },
-                                    );
-                                }
-                            }
-                            Err(err) => {
-                                tracing::warn!("capture preview write failed: {err}");
-                            }
-                        }
-                    }
+                    publish_capture_frame(
+                        &app_for_capture,
+                        &capture_image,
+                        capture_generation,
+                        image,
+                    );
                 }
                 Err(err) => {
                     if capture_session_still_live(&app_for_capture, capture_generation) {
@@ -1059,14 +1099,67 @@ fn dispatch_capture_started(app: &AppHandle, generation: u64, bake_ink: bool) {
     let _ = app.emit_to(OVERLAY_LABEL, "capture-started", payload);
 }
 
+/// Publish the final capture frame for copy/save/pin and write the display PNG.
+fn publish_capture_frame(
+    app: &AppHandle,
+    capture_image: &CaptureImage,
+    capture_generation: u64,
+    image: RgbaImage,
+) {
+    // Publish before encoding the CSS preview so Alt+D can crop
+    // as soon as ink is baked — preview encoding is display-only.
+    let image = Arc::new(image);
+    capture_image.publish(Ok(CaptureResult {
+        image: image.clone(),
+        preview_path: None,
+    }));
+    if capture_session_still_live(app, capture_generation) {
+        if let Some(overlay) = app.get_webview_window(OVERLAY_LABEL) {
+            let _ = overlay.eval(format!(
+                "window.dispatchEvent(new CustomEvent('marketon-capture-buffer-ready', {{ detail: {{ generation: {capture_generation} }} }}))"
+            ));
+        }
+        let _ = app.emit_to(OVERLAY_LABEL, "capture-buffer-ready", capture_generation);
+    }
+    if capture_session_still_live(app, capture_generation) {
+        match write_preview_png(&image) {
+            Ok(path) => {
+                if capture_session_still_live(app, capture_generation) {
+                    capture_image.set_preview_path(path.clone());
+                    let _ = app.emit_to(
+                        OVERLAY_LABEL,
+                        "capture-preview-ready",
+                        CapturePreviewPayload {
+                            path,
+                            generation: capture_generation,
+                        },
+                    );
+                }
+            }
+            Err(err) => {
+                tracing::warn!("capture preview write failed: {err}");
+            }
+        }
+    }
+}
+
+/// Fit an opaque full-frame layer (static zoom) to the monitor's capture dimensions
+/// without alpha-blending over the desktop.
+fn fit_opaque_frame(image: RgbaImage, target: (u32, u32)) -> RgbaImage {
+    if image.dimensions() == target || target.0 == 0 || target.1 == 0 {
+        return image;
+    }
+    imageops::resize(&image, target.0, target.1, imageops::FilterType::Triangle)
+}
+
 /// Bake a drawing layer into the desktop freeze frame.
 ///
 /// An opaque full-frame layer (static zoom) covers every desktop pixel, so it simply
 /// becomes the frame: blending 8M+ pixels of a 4K frame only to discard the desktop
 /// was the slowest step between Alt+S and the freeze preview.
 fn bake_ink_layer(mut desktop: RgbaImage, layer: InkLayer) -> RgbaImage {
-    if layer.opaque && layer.image.dimensions() == desktop.dimensions() {
-        return layer.image;
+    if layer.opaque {
+        return fit_opaque_frame(layer.image, desktop.dimensions());
     }
     composite_ink_layer_onto_desktop(&mut desktop, &layer);
     desktop
@@ -1643,6 +1736,7 @@ fn finish_capture(app: &AppHandle, ending_generation: u64, cancelled: bool) {
         // new pin merge its label under the *next* generation, so the old pins
         // were never clickable again.
         state.set_active(false);
+        state.clear_ink_overlay();
     }
     restore_capture_ui(
         app,
@@ -2769,6 +2863,75 @@ mod tests {
         );
         assert_eq!(baked.dimensions(), (4, 4));
         assert_eq!(*baked.get_pixel(3, 3), Rgba([200, 0, 0, 255]));
+    }
+
+    #[test]
+    fn wait_ink_overlay_distinguishes_empty_submit_from_timeout() {
+        let state = CaptureState::default();
+        let gen = state.next_generation();
+        state.set_active(true);
+
+        // Explicit empty submit must resolve as Empty rather than TimedOut.
+        state.submit_ink_overlay(gen, None);
+        assert!(matches!(
+            state.wait_ink_overlay(gen, Duration::from_millis(50)),
+            InkWaitOutcome::Empty
+        ));
+
+        // No submission before deadline resolves as TimedOut.
+        assert!(matches!(
+            state.wait_ink_overlay(gen, Duration::from_millis(10)),
+            InkWaitOutcome::TimedOut
+        ));
+
+        // Opaque zoom frame resolves as Layer with opaque=true.
+        state.submit_ink_overlay(
+            gen,
+            Some(InkLayer {
+                image: RgbaImage::from_pixel(2, 2, Rgba([1, 2, 3, 255])),
+                offset_x: 0,
+                offset_y: 0,
+                opaque: true,
+            }),
+        );
+        match state.wait_ink_overlay(gen, Duration::from_millis(50)) {
+            InkWaitOutcome::Layer(layer) => {
+                assert!(layer.opaque);
+                assert_eq!(layer.image.dimensions(), (2, 2));
+            }
+            other => panic!("expected opaque layer, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn wait_ink_overlay_wakes_immediately_when_capture_is_cancelled() {
+        let state = CaptureState::default();
+        let gen = state.next_generation();
+        state.set_active(true);
+
+        let canceller = state.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            canceller.set_active(false);
+            canceller.clear_ink_overlay();
+        });
+
+        let started = Instant::now();
+        let outcome = state.wait_ink_overlay(gen, Duration::from_secs(3));
+        assert!(matches!(outcome, InkWaitOutcome::TimedOut));
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "cancel should wake wait_ink_overlay without waiting for full timeout"
+        );
+    }
+
+    #[test]
+    fn fit_opaque_frame_resizes_drawing_height_shortfall_to_monitor_size() {
+        // Windows drawing overlay sits 1px short of the monitor height (H-1).
+        let zoom = RgbaImage::from_pixel(4, 3, Rgba([40, 80, 120, 255]));
+        let fitted = fit_opaque_frame(zoom, (4, 4));
+        assert_eq!(fitted.dimensions(), (4, 4));
+        assert_eq!(*fitted.get_pixel(0, 3), Rgba([40, 80, 120, 255]));
     }
 
     #[test]

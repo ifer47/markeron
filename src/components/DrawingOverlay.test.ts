@@ -735,6 +735,37 @@ describe('pen hover after lift', () => {
     expect(strokeEndPointCounts()).toEqual([1])
     expect(native.state?.canClear).toBe(true)
   })
+
+  it('starts drawing immediately without waiting for raise_toolbar IPC and skips it when toolbar is hidden', async () => {
+    native.config.general.toolbarVisibility = 'always'
+    let release!: () => void
+    native.raiseToolbarBarrier = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    await activatePen()
+
+    // Even with a pinned toolbar whose raise_toolbar IPC is still pending, early moves are captured.
+    previewCanvas().dispatchEvent(pointerEvent('pointerdown', { clientX: 20, clientY: 20 }))
+    await nextTick()
+    previewCanvas().dispatchEvent(pointerEvent('pointermove', { clientX: 80, clientY: 80 }))
+    previewCanvas().dispatchEvent(pointerEvent('pointerup', { clientX: 120, clientY: 120 }))
+    release()
+    native.raiseToolbarBarrier = null
+    await settle()
+
+    expect(strokeEndPointCounts()[0]).toBeGreaterThanOrEqual(2)
+    expect(native.calls.some((call) => call.command === 'raise_toolbar')).toBe(true)
+
+    // With toolbar hidden (space mode), pointerdown must not invoke raise_toolbar at all.
+    native.config.general.toolbarVisibility = 'space'
+    await sendEvent('config-changed', native.config)
+    native.calls.length = 0
+    await pointerDown({ clientX: 10, clientY: 10 })
+    await pointerMove({ clientX: 40, clientY: 40 })
+    await pointerUp({ clientX: 60, clientY: 60 })
+    expect(native.calls.some((call) => call.command === 'raise_toolbar')).toBe(false)
+    expect(native.calls.some((call) => call.command === 'plugin:event|emit')).toBe(false)
+  })
 })
 
 describe('static zoom (issue #92)', () => {
@@ -1230,6 +1261,104 @@ describe('static zoom (issue #92)', () => {
 
     expect(zoomLayer()).toBeNull()
     expect(native.state?.canClear).toBe(true)
+  })
+
+  it('shows zoom-in directly without flashing the pen cursor or guide lines while entering zoom from hidden', async () => {
+    native.config.general.guideLines = true
+    let resolveCapture!: (frame: ArrayBuffer) => void
+    native.zoomCapture = () =>
+      new Promise<ArrayBuffer>((resolve) => {
+        resolveCapture = resolve
+      })
+
+    await mountOverlay()
+    await sendEvent('zoom-toggle', { restoreMode: 'hidden' })
+    await sendEvent('overlay-mode-changed', 'drawing')
+
+    const canvas = inputCanvas() as HTMLElement
+    const cursor = canvas.nextElementSibling as HTMLElement
+    const guideH = host.querySelector('.overlay-guide-line--h') as HTMLElement
+    const guideV = host.querySelector('.overlay-guide-line--v') as HTMLElement
+
+    // While zoom_capture is still reading the screen, the pen cursor and guide lines stay hidden.
+    expect(zoomLayer()).toBeNull()
+    expect(cursor.style.display).toBe('none')
+    expect(guideH.style.display).toBe('none')
+    expect(guideV.style.display).toBe('none')
+    expect(canvas.style.cursor).toBe('zoom-in')
+
+    resolveCapture(zoomFrame(4, 4))
+    await settle()
+
+    expect(zoomLayer()?.classList.contains('zoom-layer--pan')).toBe(true)
+    expect(cursor.style.display).toBe('none')
+
+    // Locking the zoomed view enters draw phase, where the pen cursor belongs.
+    await lockZoomView()
+    expect(cursor.style.display).not.toBe('none')
+  })
+
+  it('replaces the pen cursor with zoom-in immediately when starting zoom from drawing mode', async () => {
+    let resolveCapture!: (frame: ArrayBuffer) => void
+    native.zoomCapture = () =>
+      new Promise<ArrayBuffer>((resolve) => {
+        resolveCapture = resolve
+      })
+
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    const canvas = inputCanvas() as HTMLElement
+    const cursor = canvas.nextElementSibling as HTMLElement
+    expect(cursor.style.display).not.toBe('none')
+
+    await sendEvent('zoom-toggle', { restoreMode: 'drawing' })
+    expect(zoomLayer()).toBeNull()
+    expect(cursor.style.display).toBe('none')
+    expect(canvas.style.cursor).toBe('zoom-in')
+
+    resolveCapture(zoomFrame(4, 4))
+    await settle()
+    expect(zoomLayer()?.classList.contains('zoom-layer--pan')).toBe(true)
+
+    // Returning to the original drawing session restores the pen cursor.
+    await key({ key: 'Escape' })
+    expect(zoomLayer()).toBeNull()
+    expect(cursor.style.display).not.toBe('none')
+  })
+
+  it('does not flash the pen cursor while exiting zoom back to hidden', async () => {
+    await mountOverlay()
+    await sendEvent('zoom-toggle', { restoreMode: 'hidden' })
+    await sendEvent('overlay-mode-changed', 'drawing')
+    expect(zoomLayer()).not.toBeNull()
+
+    await key({ key: 'Escape' })
+    const canvas = inputCanvas() as HTMLElement
+    const cursor = canvas.nextElementSibling as HTMLElement
+
+    // Before Rust emits overlay-mode-changed('hidden'), the pen cursor must not flash back.
+    expect(zoomLayer()).toBeNull()
+    expect(cursor.style.display).toBe('none')
+    expect(canvas.style.cursor).toBe('default')
+
+    // Once the mode settles, a later normal drawing session shows the pen cursor again.
+    await sendEvent('overlay-mode-changed', 'hidden')
+    await sendEvent('overlay-mode-changed', 'drawing')
+    expect(cursor.style.display).not.toBe('none')
+  })
+
+  it('does not flash the pen cursor when zoom capture fails for a hidden session', async () => {
+    native.zoomCapture = () => new ArrayBuffer(3)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await mountOverlay()
+    await sendEvent('zoom-toggle', { restoreMode: 'hidden' })
+    await sendEvent('overlay-mode-changed', 'drawing')
+
+    const canvas = inputCanvas() as HTMLElement
+    const cursor = canvas.nextElementSibling as HTMLElement
+    expect(zoomLayer()).toBeNull()
+    expect(cursor.style.display).toBe('none')
+    expect(callsOf('zoom_finish').map((call) => call.payload)).toEqual([{ restoreMode: 'hidden' }])
   })
 })
 

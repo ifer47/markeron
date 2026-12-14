@@ -11,17 +11,10 @@ export interface PinHover {
   hovered: boolean
 }
 export const TOOLBAR_DRAGGING_EVENT = 'toolbar-dragging'
-/** Screen-space pointer position from overlay — used to probe toolbar hover across windows. */
-export const OVERLAY_POINTER_SCREEN_EVENT = 'overlay-pointer-screen'
 /** Raised when the pointer is released over the toolbar window (overlay may miss pointerup). */
 export const TOOLBAR_POINTER_UP_EVENT = 'toolbar-pointer-up'
 /** Measured standalone panel height — toolbar webview → overlay (separate JS heaps). */
 export const TOOLBAR_PANEL_HEIGHT_EVENT = 'toolbar-panel-height'
-
-export interface OverlayPointerScreen {
-  x: number
-  y: number
-}
 
 export interface OverlayStateSync {
   currentTool: Tool

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, shallowRef, onMounted, onUnmounted, nextTick, computed, watch } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
-import { listen, emit, type UnlistenFn } from '@tauri-apps/api/event'
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import {
   useDrawing,
@@ -34,7 +34,6 @@ import {
   type PinHover,
   TOOLBAR_POINTER_UP_EVENT,
   TOOLBAR_PANEL_HEIGHT_EVENT,
-  OVERLAY_POINTER_SCREEN_EVENT,
   emitOverlayState,
   type ToolbarAction,
 } from '../composables/overlayBridge'
@@ -195,7 +194,9 @@ let zoomScene: DrawingSceneSnapshot | null = null
 /** Overlay mode before the zoom shortcut, handed back to Rust on exit. */
 let zoomRestoreMode: ZoomRestoreMode = 'drawing'
 /** Between the zoom shortcut and the frozen frame landing (the fresh session skips whiteboard entry). */
-let zoomEntryPending = false
+const zoomEntryPending = ref(false)
+/** Leaving zoom back to a non-drawing mode; keeps the drawing cursor hidden until Rust finishes the mode change. */
+const zoomExitRestoring = ref(false)
 /** Bumped to cancel an in-flight zoom start (or exit animation). */
 let zoomStartToken = 0
 /** The zoom-out animation is running; input waits for it. */
@@ -544,7 +545,7 @@ function applyToolbarFromConfig(general?: AppConfig['general']) {
     showToolbarPopup.value = false
     toolbarPanelDragging.value = false
     // The magnified view owns the screen; the zoom exit puts the panel back.
-    if (sessionActive.value && !zoomActive.value && !zoomEntryPending) {
+    if (sessionActive.value && !zoomActive.value && !zoomEntryPending.value) {
       void invoke('set_toolbar_visible', { visible: true })
     }
   } else if (sessionActive.value) {
@@ -641,7 +642,7 @@ function restoreToolbarAfterZoom(): void {
   if (!toolbarHiddenForZoom) return
   // A zoom that is still up (or a capture that discarded only the pending entry) keeps
   // the panel away; the zoom exit / capture end that actually ends it restores it.
-  if (zoomActive.value || zoomEntryPending) return
+  if (zoomActive.value || zoomEntryPending.value) return
   toolbarHiddenForZoom = false
   if (toolbarPinned.value && sessionActive.value && !hideUiForCapture.value) {
     void invoke('set_toolbar_visible', { visible: true })
@@ -663,7 +664,7 @@ async function toggleToolbarPin() {
 }
 
 async function syncOpenToolbarPopupWindow() {
-  if (toolbarPinned.value || !showToolbarPopup.value || zoomActive.value || zoomEntryPending) return
+  if (toolbarPinned.value || !showToolbarPopup.value || zoomActive.value || zoomEntryPending.value) return
   await openToolbarPopupAtPointer()
 }
 
@@ -943,11 +944,6 @@ function cancelSelectGestures() {
   return cancelled
 }
 
-function emitPointerScreenForToolbar() {
-  if (!pointerScreenKnown) return
-  void emit(OVERLAY_POINTER_SCREEN_EVENT, { x: lastScreenX, y: lastScreenY })
-}
-
 /** macOS transparent overlay may not receive pointermove until click — poll OS cursor via Rust. */
 let macPointerPollRafId: number | null = null
 let macPointerPollBusy = false
@@ -1012,15 +1008,6 @@ function startMacPointerPoll() {
   scheduleMacPointerPollFrame()
 }
 
-let pointerScreenRafId: number | null = null
-function scheduleEmitPointerScreenForToolbar() {
-  if (pointerScreenRafId !== null) return
-  pointerScreenRafId = requestAnimationFrame(() => {
-    pointerScreenRafId = null
-    emitPointerScreenForToolbar()
-  })
-}
-
 async function seedPointerPosition() {
   try {
     const pos = await invoke<{
@@ -1053,23 +1040,27 @@ function onGlobalPointerUp(e: PointerEvent) {
 function onGlobalPointerMove(e: PointerEvent) {
   // A real overlay event proves the pointer returned, even if a pin was
   // destroyed without sending leave. An OS cursor poll does not prove that.
-  hoveredPin.value = null
+  if (hoveredPin.value !== null) hoveredPin.value = null
   lastPointerX = e.clientX
   lastPointerY = e.clientY
   lastScreenX = e.screenX
   lastScreenY = e.screenY
   pointerScreenKnown = true
-  mousePos.value = { x: e.clientX, y: e.clientY }
   // Cross-window: leaving the toolbar webview may not fire pointerleave; clear stale
   // hover so the custom pen cursor is not suppressed while drawing on the overlay.
-  if (!isMacOS() && active.value && !penetrationMode.value) {
+  if (!isMacOS() && active.value && !penetrationMode.value && toolbarPanelHovered.value) {
     toolbarPanelHovered.value = false
   }
   if (isMacOS()) return
-  if (sessionActive.value && !penetrationMode.value) {
-    scheduleEmitPointerScreenForToolbar()
-  }
-  if (active.value && !penetrationMode.value && !toolbarPanelHovered.value && !toolbarPanelDragging.value) {
+  // Events targeting previewCanvas already updated the cursor in onPointerMove; avoid
+  // duplicate style writes on every raw pointer sample during drawing.
+  if (
+    e.target !== previewCanvasRef.value &&
+    active.value &&
+    !penetrationMode.value &&
+    !toolbarPanelHovered.value &&
+    !toolbarPanelDragging.value
+  ) {
     updateCursorEl(e.clientX, e.clientY)
   }
 }
@@ -1494,7 +1485,7 @@ function finishMarqueeSelection(clientX: number, clientY: number) {
 }
 
 function onDoubleClick(e: MouseEvent) {
-  if (zoomEntryPending) return
+  if (zoomEntryPending.value) return
   if (e.button !== 0) return
   if (penetrationMode.value || showQuickColors.value) return
 
@@ -1660,7 +1651,7 @@ function finishActivePointerInteraction() {
 async function onPointerDown(e: PointerEvent) {
   // The zoom shortcut is still swapping the scene: ignore presses that would land on
   // the outgoing canvas and then be swallowed into the stashed pre-zoom scene.
-  if (zoomEntryPending) return
+  if (zoomEntryPending.value) return
   if (e.button === 2) {
     await onRmbPointerDown(e)
     return
@@ -1694,7 +1685,11 @@ async function onPointerDown(e: PointerEvent) {
     capturePointer(e)
   }
 
-  await ensureToolbarAboveOverlay()
+  // Keep a pinned toolbar (or an un-dismissed text-mode popup) above the overlay without
+  // blocking stroke start on IPC. Other tools immediately dismiss the space popup below.
+  if (toolbarPinned.value || (showToolbarPopup.value && currentTool.value === 'text')) {
+    void ensureToolbarAboveOverlay()
+  }
 
   // Select tool: click/marquee select, reshape handles, drag selected group (ignores dragMode).
   // Priority: reshape handle → stroke/bbox drag → marquee.
@@ -2488,6 +2483,8 @@ const wantsCustomCursor = computed(
     active.value &&
     customCursorPositionReady.value &&
     zoomPhase.value !== 'pan' &&
+    !zoomEntryPending.value &&
+    !zoomExitRestoring.value &&
     !penetrationMode.value &&
     !textBoxPos.value &&
     !hideUiForCapture.value &&
@@ -2503,6 +2500,8 @@ const wantsCustomCursor = computed(
 // Use system cursor as fallback whenever the SVG overlay cursor is suppressed.
 const canvasCursor = computed(() => {
   if (pointerThrough.value) return 'default'
+  if (zoomPhase.value === 'pan' || zoomEntryPending.value) return 'zoom-in'
+  if (zoomExitRestoring.value) return 'default'
   if (isReshaping.value || pointerOverReshapeHandle.value) {
     return isReshaping.value && reshapeHandleCursor.value === 'grab' ? 'grabbing' : reshapeHandleCursor.value
   }
@@ -2532,6 +2531,8 @@ const showGuideLines = computed(() =>
       !active.value ||
       !customCursorPositionReady.value ||
       zoomPhase.value === 'pan' ||
+      zoomEntryPending.value ||
+      zoomExitRestoring.value ||
       penetrationMode.value ||
       !!props.captureActive ||
       hideUiForCapture.value ||
@@ -2992,7 +2993,7 @@ onMounted(async () => {
       // Never let a previous capture's zoom frame stand in for this one.
       clearLocalCaptureFrame()
       // A zoom still waiting for its frame cannot be shown in the screenshot; drop it.
-      if (zoomEntryPending && !zoomActive.value) discardZoom('capture')
+      if (zoomEntryPending.value && !zoomActive.value) discardZoom('capture')
       hideUiForCapture.value = true
       commitCurrentTextBox()
       // Finish (do not drop) an in-progress stroke so Alt+D includes it.
@@ -3062,6 +3063,7 @@ onMounted(async () => {
   unlisteners.push(
     await listen('capture-ended', () => {
       hideUiForCapture.value = false
+      zoomExitRestoring.value = false
       clearLocalCaptureFrame()
       // Alt+S can end a pending zoom entry; the session continues without the zoom,
       // so the panel it hid has to come back. A capture taken *inside* the zoom leaves
@@ -3075,9 +3077,10 @@ onMounted(async () => {
       const mode = event.payload as OverlaySessionMode
       const previousMode = lastOverlayMode
       lastOverlayMode = mode
+      zoomExitRestoring.value = false
       // Leaving the drawing session in any way (Esc, toolbar exit, click-through, global
       // shortcut) ends zoom first, so the hide / preserve logic below sees the real scene.
-      if (mode !== 'drawing' && (zoomActive.value || zoomEntryPending)) {
+      if (mode !== 'drawing' && (zoomActive.value || zoomEntryPending.value)) {
         discardZoom('mode-change')
         // Click-through keeps the session on screen, so the pinned panel comes back;
         // hidden / preserved take both away and wait for the next drawing entry.
@@ -3141,14 +3144,13 @@ onMounted(async () => {
             currentTool.value = entryTool
           }
           // A session opened by the zoom shortcut magnifies the screen, never the whiteboard.
-          if (!zoomEntryPending) applyDefaultEntryOnActivate()
+          if (!zoomEntryPending.value) applyDefaultEntryOnActivate()
         }
         void (async () => {
           await scheduleOverlayResize()
           await seedPointerPosition()
           customCursorPositionReady.value = true
           await refreshCustomCursorPosition()
-          emitPointerScreenForToolbar()
           // Keep the open space-popup where it is when toggling click-through.
           if (previousMode !== 'penetration') {
             await syncOpenToolbarPopupWindow()
@@ -3191,7 +3193,7 @@ onMounted(async () => {
 
   unlisteners.push(
     await listen<{ restoreMode?: string }>('zoom-toggle', (event) => {
-      if (zoomActive.value || zoomEntryPending) {
+      if (zoomActive.value || zoomEntryPending.value) {
         logActionEvent('zoom exit requested', { reason: 'global-shortcut' })
         void exitZoom('shortcut')
         return
@@ -3273,10 +3275,6 @@ onUnmounted(() => {
   if (hoverRafId !== null) {
     cancelAnimationFrame(hoverRafId)
     hoverRafId = null
-  }
-  if (pointerScreenRafId !== null) {
-    cancelAnimationFrame(pointerScreenRafId)
-    pointerScreenRafId = null
   }
   stopMacPointerPoll()
   setMacOverlaySystemCursorHidden(false)
@@ -3664,7 +3662,8 @@ function settleUiForZoomSwap() {
 
 async function startZoom(restoreMode: ZoomRestoreMode) {
   const token = ++zoomStartToken
-  zoomEntryPending = true
+  zoomExitRestoring.value = false
+  zoomEntryPending.value = true
   zoomRestoreMode = restoreMode
   try {
     // The panel would sit on the frozen screen and in the frame the zoom reads.
@@ -3691,12 +3690,13 @@ async function startZoom(restoreMode: ZoomRestoreMode) {
     if (token !== zoomStartToken) return
     console.error('Zoom failed:', err)
     logDiagnostic('zoom', 'zoom start failed', { error: String(err) }, 'error')
+    if (zoomRestoreMode !== 'drawing') zoomExitRestoring.value = true
     discardZoom('start-failed')
     finishZoomSession()
     // After the discard: it settles the UI and would clear a tip shown before it.
     showTip(t('overlay.zoomFailed'))
   } finally {
-    if (token === zoomStartToken) zoomEntryPending = false
+    if (token === zoomStartToken) zoomEntryPending.value = false
   }
 }
 
@@ -3759,7 +3759,7 @@ function onZoomChange(change: { scale: number; limit: 'max' | 'min' | null }) {
 /** Drop the zoom (temporary scene included) and bring back the annotations from before. */
 function discardZoom(reason: string) {
   zoomStartToken++
-  zoomEntryPending = false
+  zoomEntryPending.value = false
   zoomExiting = false
   // The frame capture hid the real pins (they are in the frozen frame). Bring them back
   // on every way out, including a start that was cancelled after the capture.
@@ -3787,6 +3787,7 @@ function finishZoomSession() {
   zoomRestoreMode = 'drawing'
   // Called for 'drawing' too: Rust also puts the pins back above the overlay.
   invoke('zoom_finish', { restoreMode: mode }).catch((err) => {
+    zoomExitRestoring.value = false
     console.error('Failed to restore overlay mode after zoom:', err)
   })
   // Drawing / click-through keep the session on screen, where a pinned panel belongs;
@@ -3811,6 +3812,7 @@ async function exitZoom(reason: 'keyboard' | 'shortcut') {
     if (token !== zoomStartToken) return
   }
   const droppedDrawings = zoomHadDrawings || (zoomPhase.value === 'draw' && canClear.value)
+  if (zoomRestoreMode !== 'drawing') zoomExitRestoring.value = true
   discardZoom(reason)
   finishZoomSession()
   if (droppedDrawings) showTip(t('overlay.zoomDrawingsDiscarded'))
@@ -3831,7 +3833,7 @@ function exitDrawing(reason: 'keyboard' | 'toolbar' | 'unknown' = 'unknown') {
     class="fixed top-0 left-0 w-screen h-screen z-99999"
     :class="[active ? 'pointer-events-auto' : 'pointer-events-none']"
     :style="[
-      active ? { cursor: canvasCursor } : undefined,
+      active || zoomEntryPending ? { cursor: canvasCursor } : undefined,
       whiteboardMode ? { backgroundColor: whiteboardBgColor } : undefined,
     ]"
   >

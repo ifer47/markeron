@@ -3159,6 +3159,51 @@ describe('useDrawing', () => {
       drawing.endDraw()
       expect(drawing.canUndo.value).toBe(true)
     })
+
+    it('updates only a local dirty rect on previewCanvas during long pen and highlighter strokes', () => {
+      const ctx = previewCanvas.getContext('2d') as unknown as {
+        clearRect: ReturnType<typeof vi.fn>
+        drawImage: ReturnType<typeof vi.fn>
+      }
+      for (const tool of ['pen', 'highlighter'] as const) {
+        drawing.currentTool.value = tool
+        drawing.startDraw({ ...wave(0), pointerType: 'mouse' })
+        for (let i = 1; i < 300; i++) drawFrame(wave(i))
+
+        ctx.clearRect.mockClear()
+        ctx.drawImage.mockClear()
+        drawFrame(wave(300))
+
+        expect(ctx.clearRect).toHaveBeenCalledTimes(1)
+        const [, , cw, ch] = ctx.clearRect.mock.calls[0] as [number, number, number, number]
+        // Steady-state frame must clear a small region around the moving tip, not 1920×1080.
+        expect(cw * ch).toBeLessThan(1920 * 1080 * 0.25)
+
+        expect(ctx.drawImage).toHaveBeenCalledTimes(1)
+        // 9-arg sub-rect drawImage rather than 3-arg full-canvas blit.
+        expect(ctx.drawImage.mock.calls[0]).toHaveLength(9)
+        const [, , , sw, sh] = ctx.drawImage.mock.calls[0] as number[]
+        expect(sw * sh).toBeLessThan(1920 * 1080 * 0.25)
+
+        drawing.endDraw()
+      }
+    })
+
+    it('clears only the previous shape bounds on previewCanvas when dragging a shape', () => {
+      const ctx = previewCanvas.getContext('2d') as unknown as {
+        clearRect: ReturnType<typeof vi.fn>
+      }
+      drawing.currentTool.value = 'rect'
+      drawing.startDraw({ x: 100, y: 100 })
+      drawFrame({ x: 150, y: 150, pressure: 0.5 })
+      ctx.clearRect.mockClear()
+
+      drawFrame({ x: 180, y: 170, pressure: 0.5 })
+      expect(ctx.clearRect).toHaveBeenCalledTimes(1)
+      const [, , cw, ch] = ctx.clearRect.mock.calls[0] as [number, number, number, number]
+      expect(cw * ch).toBeLessThan(1920 * 1080 * 0.1)
+      drawing.endDraw()
+    })
   })
 
   describe('ink sample timestamps', () => {

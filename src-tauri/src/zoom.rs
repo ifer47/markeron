@@ -83,7 +83,9 @@ pub fn toggle(app: &AppHandle) {
         return;
     }
     match previous {
-        OverlayMode::Hidden | OverlayMode::Preserved => overlay::activate_drawing(app, &state),
+        OverlayMode::Hidden | OverlayMode::Preserved => {
+            overlay::activate_drawing_for_zoom(app, &state)
+        }
         OverlayMode::Penetration => overlay::exit_penetration_mode(app, &state),
         OverlayMode::Drawing => {}
     }

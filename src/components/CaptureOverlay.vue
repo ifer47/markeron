@@ -1350,6 +1350,12 @@ let previewInDataUrl = false
 function showPreview(path: string, generation?: number) {
   if (!path) return
   if (generation !== undefined && generation !== captureUiGeneration) return
+  if (localCaptureFrame.value) {
+    // Static zoom already painted the magnified frame onto `localFrameCanvas`;
+    // never cover it with a backend preview <img>, and unblock any queued output.
+    markBufferReady()
+    return
+  }
   // The start query and the event often deliver the same path. Re-arming the
   // <img> would hide the already-painted freeze for a frame.
   if (path === previewPath && previewUrl.value) return
@@ -1774,7 +1780,7 @@ onUnmounted(() => {
   >
     <canvas v-if="localCaptureFrame" ref="localFrameCanvas" class="capture-frame" />
     <img
-      v-if="previewUrl"
+      v-else-if="previewUrl"
       ref="previewImgRef"
       class="capture-frame"
       :class="{ 'capture-frame--pending': !previewVisible }"

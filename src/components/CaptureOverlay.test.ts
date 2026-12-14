@@ -602,6 +602,27 @@ describe('static zoom freeze frame (issue #92)', () => {
     expect(host.querySelector('canvas.capture-frame')).toBeNull()
     expect(onFrameReady).not.toHaveBeenCalled()
   })
+
+  it('keeps the magnified local canvas when a preview-ready event arrives later', async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
+      () => ({ drawImage: vi.fn() }) as unknown as CanvasRenderingContext2D,
+    )
+    const frame = document.createElement('canvas')
+    frame.width = 1280
+    frame.height = 800
+    localCaptureFrame.value = frame
+
+    app = createApp(CaptureOverlay, { expectFreeze: true })
+    app.mount(host)
+    await flush()
+
+    await emit('capture-preview-ready', { path: 'capture-preview-1.png', generation: 1 })
+    await flush()
+
+    // A late preview PNG must never mount an <img> above the magnified canvas.
+    expect(host.querySelector('canvas.capture-frame')).not.toBeNull()
+    expect(host.querySelector('img.capture-frame')).toBeNull()
+  })
 })
 
 describe('inline capture annotation toolbar and save action', () => {

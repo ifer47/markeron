@@ -6,8 +6,12 @@ use crate::config::{lock_or_recover, AppState, ToolbarVisibility};
 use crate::diagnostics::log_backend_event;
 use crate::monitor;
 #[cfg(windows)]
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::AtomicIsize;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+
+/// Prevents stacking duplicate deferred toolbar prewarm workers.
+static TOOLBAR_PREWARM_SCHEDULED: AtomicBool = AtomicBool::new(false);
 
 /// HWND of the fullscreen app the current drawing session covers (0 = none).
 #[cfg(windows)]
@@ -519,7 +523,9 @@ fn clamp_toolbar_to_overlay_monitor(app: &AppHandle) {
 }
 
 pub fn set_toolbar_window_visible(app: &AppHandle, visible: bool) {
-    create_toolbar_window(app);
+    if visible {
+        create_toolbar_window(app);
+    }
     if let Some(window) = app.get_webview_window("toolbar") {
         if visible {
             window.show().ok();
@@ -658,8 +664,71 @@ pub fn set_toolbar_popup(
     }
 }
 
+/// Pre-create the hidden toolbar webview on a later main-thread turn so first
+/// drawing activation (`toolbarVisibility == Space`) does not stall on cold
+/// WebView2 initialization before showing and focusing the overlay.
+fn prewarm_toolbar_window_deferred(app: &AppHandle) {
+    if app.get_webview_window("toolbar").is_some() {
+        return;
+    }
+    if TOOLBAR_PREWARM_SCHEDULED
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    let app = app.clone();
+    let spawned = std::thread::Builder::new()
+        .name("markeron-toolbar-prewarm".into())
+        .spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            let app_for_main = app.clone();
+            let scheduled = app.run_on_main_thread(move || {
+                TOOLBAR_PREWARM_SCHEDULED.store(false, Ordering::Release);
+                if app_for_main.get_webview_window("toolbar").is_none()
+                    && !crate::capture::is_capture_active(&app_for_main)
+                {
+                    let state = app_for_main.state::<AppState>();
+                    let restore_overlay_focus = current_mode(&state) == OverlayMode::Drawing
+                        && app_for_main
+                            .get_webview_window("overlay")
+                            .is_some_and(|w| w.is_focused().unwrap_or(false));
+                    if restore_overlay_focus {
+                        // Guard against a transient focus dip while WebView2 initializes.
+                        suppress_penetration_for(&state, 600);
+                    }
+                    create_toolbar_window(&app_for_main);
+                    // Creating a hidden WebView2 window can nudge Explorer's taskbar
+                    // above the fullscreen drawing overlay or steal focus from it;
+                    // re-assert overlay stacking, focus (only if it owned focus before),
+                    // and keep pinned screenshots above the overlay.
+                    raise_drawing_overlay_above_chrome(&app_for_main);
+                    if restore_overlay_focus && current_mode(&state) == OverlayMode::Drawing {
+                        if let Some(overlay) = app_for_main.get_webview_window("overlay") {
+                            if !overlay.is_focused().unwrap_or(false) {
+                                focus_overlay(&overlay).ok();
+                            }
+                        }
+                    }
+                    crate::pin::raise_visible_pins(&app_for_main);
+                }
+            });
+            if scheduled.is_err() {
+                TOOLBAR_PREWARM_SCHEDULED.store(false, Ordering::Release);
+            }
+        });
+    if spawned.is_err() {
+        TOOLBAR_PREWARM_SCHEDULED.store(false, Ordering::Release);
+    }
+}
+
 pub fn ensure_toolbar_window(app: &AppHandle, state: &AppState) {
-    set_toolbar_window_visible(app, toolbar_always_visible(state));
+    if toolbar_always_visible(state) {
+        set_toolbar_window_visible(app, true);
+    } else {
+        set_toolbar_window_visible(app, false);
+        prewarm_toolbar_window_deferred(app);
+    }
 }
 
 pub fn hide_toolbar_window(app: &AppHandle) {
@@ -761,45 +830,47 @@ fn register_preserved_escape(app: &AppHandle) {
         if event.state != ShortcutState::Pressed {
             return;
         }
-        // The plugin holds its shortcut-map lock while invoking this handler, so only
-        // spawn/branch from here; `sync_preserved_escape` never touches that lock inline.
-        let state = handle.state::<AppState>();
-        // A stale binding can fire just as settings takes focus; let settings keep its own
-        // Esc and reconcile the binding instead of collapsing the ink underneath it.
-        if is_settings_focused(&handle) {
-            sync_preserved_escape(&handle);
-            return;
-        }
-        // Focus may have reached a pin before the global binding was released.
-        // The OS swallowed this press, so perform the pin's normal local Esc.
-        if let Some(pin) = focused_pin(&handle) {
-            crate::pin::pin_close(handle.clone(), pin);
-            return;
-        }
-        let capture = handle.state::<crate::capture::CaptureState>();
-        if capture.is_active() {
-            crate::capture::cancel_capture(&handle, &capture);
-            return;
-        }
-        if current_mode(&state) == OverlayMode::Penetration {
-            exit_penetration_mode(&handle, &state);
-            return;
-        }
-        if current_mode(&state) == OverlayMode::Preserved {
-            log_backend_event(
-                &state,
-                "session",
-                "preserved layer dismissed",
-                Some(serde_json::json!({ "reason": "global-shortcut", "shortcut": "escape" })),
-                "info",
-            );
-            deactivate_drawing(&handle, &state);
-            return;
-        }
-        // A stale binding can outlive the preserved layer for a few ms. Never re-implement
-        // drawing-mode Esc semantics here (cancel text box, clear selection, exit whiteboard);
-        // release the binding and let the focused webview handle the next press.
-        sync_preserved_escape(&handle);
+        // Dispatch off the `on_shortcut` callback so the plugin releases its
+        // shortcut-map mutex before we mutate windows or shortcut bindings.
+        crate::shortcuts::dispatch_shortcut_action(&handle, |handle| {
+            let state = handle.state::<AppState>();
+            // A stale binding can fire just as settings takes focus; let settings keep its own
+            // Esc and reconcile the binding instead of collapsing the ink underneath it.
+            if is_settings_focused(handle) {
+                sync_preserved_escape(handle);
+                return;
+            }
+            // Focus may have reached a pin before the global binding was released.
+            // The OS swallowed this press, so perform the pin's normal local Esc.
+            if let Some(pin) = focused_pin(handle) {
+                crate::pin::pin_close(handle.clone(), pin);
+                return;
+            }
+            let capture = handle.state::<crate::capture::CaptureState>();
+            if capture.is_active() {
+                crate::capture::cancel_capture(handle, &capture);
+                return;
+            }
+            if current_mode(&state) == OverlayMode::Penetration {
+                exit_penetration_mode(handle, &state);
+                return;
+            }
+            if current_mode(&state) == OverlayMode::Preserved {
+                log_backend_event(
+                    &state,
+                    "session",
+                    "preserved layer dismissed",
+                    Some(serde_json::json!({ "reason": "global-shortcut", "shortcut": "escape" })),
+                    "info",
+                );
+                deactivate_drawing(handle, &state);
+                return;
+            }
+            // A stale binding can outlive the preserved layer for a few ms. Never re-implement
+            // drawing-mode Esc semantics here (cancel text box, clear selection, exit whiteboard);
+            // release the binding and let the focused webview handle the next press.
+            sync_preserved_escape(handle);
+        });
     }) {
         warn!("Failed to register preserved-layer Esc shortcut: {}", e);
     }
@@ -916,6 +987,18 @@ pub fn sync_hidden_after_capture(app: &AppHandle, state: &AppState) {
 }
 
 pub fn activate_drawing(app: &AppHandle, state: &AppState) {
+    activate_drawing_inner(app, state, true);
+}
+
+/// Activate the drawing overlay for a zoom session opened outside drawing mode.
+///
+/// Skips showing the pinned toolbar so it never flashes onto the screen before
+/// `zoom_capture` hides it for the frozen frame.
+pub(crate) fn activate_drawing_for_zoom(app: &AppHandle, state: &AppState) {
+    activate_drawing_inner(app, state, false);
+}
+
+fn activate_drawing_inner(app: &AppHandle, state: &AppState, show_toolbar: bool) {
     if crate::capture::is_capture_active(app) {
         return;
     }
@@ -959,14 +1042,18 @@ pub fn activate_drawing(app: &AppHandle, state: &AppState) {
         notify_overlay_geometry_changed(app);
     }
 
-    ensure_toolbar_window(app, state);
+    if show_toolbar {
+        ensure_toolbar_window(app, state);
+    }
 
     // A pin shown before this activation can leave the taskbar above the overlay.
     raise_drawing_overlay_above_chrome(app);
     if let Some(window) = app.get_webview_window("overlay") {
         focus_overlay(&window).ok();
     }
-    raise_toolbar_above_overlay(app);
+    if show_toolbar {
+        raise_toolbar_above_overlay(app);
+    }
 
     monitor::remember_and_clip_drawing_monitor(app);
     emit_mode(app, OverlayMode::Drawing);

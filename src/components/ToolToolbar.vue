@@ -49,7 +49,6 @@ import {
   TOOLBAR_PANEL_WIDTH,
 } from '../utils/toolbarWindow'
 import type { MonitorLogicalBounds } from '../utils/toolbarPosition'
-import { isPointerOverPanelRect } from '../utils/toolbarPanelHover'
 import { resolvePointerScreenCss } from '../utils/toolbarDragScreen'
 import { LogicalPosition } from '@tauri-apps/api/dpi'
 import { invoke } from '@tauri-apps/api/core'
@@ -374,18 +373,6 @@ function emitPanelHover(hovering: boolean) {
   emit('panelHover', hovering)
 }
 
-function probePanelHoverAtScreen(screenX: number, screenY: number) {
-  if (!props.standaloneWindow || !panelRef.value || !positioned.value) return
-  // Standalone toolbar: screen-space probe disagrees with pointer enter/leave on
-  // multi-monitor / mixed-DPI setups and spuriously hides the overlay pen cursor.
-  // Hover is driven by pointer enter/leave on the panel; the overlay clears stale
-  // hover when the pointer moves on the canvas (see DrawingOverlay).
-  if (props.standaloneWindow) return
-  const r = panelRef.value.getBoundingClientRect()
-  const origin = getToolbarWindowScreenOrigin()
-  emitPanelHover(isPointerOverPanelRect(screenX, screenY, origin.x, origin.y, r))
-}
-
 let dprMediaQuery: MediaQueryList | null = null
 
 function unwatchDevicePixelRatio() {
@@ -660,7 +647,7 @@ function stopDragOnBlur() {
   stopColorDrag()
 }
 
-defineExpose({ syncPanelHover, syncStandaloneWindowSize, probePanelHoverAtScreen })
+defineExpose({ syncPanelHover, syncStandaloneWindowSize })
 
 watch(
   () => [props.pinned, props.standaloneWindow] as const,

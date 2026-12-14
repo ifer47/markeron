@@ -161,6 +161,12 @@ export default {
       diagnostics: '应用诊断',
       about: '关于',
     },
+    windowControls: {
+      minimize: '最小化',
+      maximize: '最大化',
+      restore: '向下还原',
+      close: '关闭',
+    },
     sidebarOpenSource: '开源',
     sidebarSponsors: '致谢',
     sidebarOpenReleases: '打开最新版本说明（v{version}）',

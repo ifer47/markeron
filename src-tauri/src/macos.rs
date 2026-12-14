@@ -601,7 +601,8 @@ pub fn style_settings_builder(
     builder: tauri::WebviewWindowBuilder<'_, tauri::Wry, AppHandle>,
 ) -> tauri::WebviewWindowBuilder<'_, tauri::Wry, AppHandle> {
     builder
-        .title_bar_style(TitleBarStyle::Transparent)
+        .title_bar_style(TitleBarStyle::Overlay)
+        .hidden_title(true)
         .theme(Some(Theme::Dark))
         .background_color(SETTINGS_BG_DARK)
 }

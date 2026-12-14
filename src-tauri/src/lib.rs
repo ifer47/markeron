@@ -321,6 +321,9 @@ fn open_settings_tab(app: &AppHandle, tab: Option<&str>) {
         .center()
         .visible(false);
 
+    #[cfg(target_os = "windows")]
+    let builder = builder.decorations(false);
+
     #[cfg(target_os = "macos")]
     let builder = macos::style_settings_builder(builder);
 

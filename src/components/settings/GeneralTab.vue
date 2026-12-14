@@ -511,7 +511,7 @@ async function commitAngleSnapStep(step: number) {
 </script>
 
 <template>
-  <div class="flex-1 flex flex-col px-7 py-6 overflow-y-auto settings-scroll">
+  <div class="flex-1 flex flex-col px-7 pt-2 pb-6 overflow-y-auto settings-scroll">
     <h2 class="font-semibold settings-text-title mb-4">{{ t('settings.generalTitle') }}</h2>
 
     <div class="flex flex-col gap-2">

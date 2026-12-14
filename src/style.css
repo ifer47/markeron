@@ -1762,7 +1762,11 @@ html.settings .ui-select {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 16px 16px 12px;
+  padding: 16px 16px 16px;
+}
+
+.settings-sidebar-brand--macos {
+  padding-top: 38px;
 }
 
 .settings-sidebar-brand__mark {
@@ -1778,6 +1782,62 @@ html.settings .ui-select {
   font-weight: 600;
   letter-spacing: 0.03em;
   line-height: 1.2;
+}
+
+.settings-titlebar {
+  display: flex;
+  align-items: stretch;
+  height: 32px;
+  flex-shrink: 0;
+}
+
+.settings-titlebar--macos {
+  height: 28px;
+}
+
+.settings-titlebar__drag {
+  flex: 1;
+  min-width: 0;
+}
+
+.settings-win-controls {
+  display: flex;
+  align-items: stretch;
+  flex-shrink: 0;
+}
+
+.settings-win-btn {
+  width: 42px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--ui-text-muted);
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
+}
+
+.settings-win-btn:hover {
+  background: var(--ui-nav-bg-hover);
+  color: var(--ui-nav-text-active);
+}
+
+.settings-win-btn:active {
+  background: var(--ui-nav-bg-active);
+}
+
+.settings-win-btn--close:hover {
+  background: #e81123;
+  color: #ffffff;
+}
+
+.settings-win-btn--close:active {
+  background: #c50f1f;
+  color: #ffffff;
 }
 
 .settings-sidebar {

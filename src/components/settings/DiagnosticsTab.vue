@@ -100,7 +100,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="flex-1 flex flex-col px-7 py-6 overflow-y-auto settings-scroll">
+  <div class="flex-1 flex flex-col px-7 pt-2 pb-6 overflow-y-auto settings-scroll">
     <h2 class="font-semibold settings-text-title mb-1">{{ t('diagnostics.title') }}</h2>
     <div class="mb-5">
       <p class="settings-text-body leading-[1.7] m-0">{{ t('diagnostics.intro') }}</p>

@@ -162,6 +162,12 @@ export default {
       diagnostics: 'Diagnostics',
       about: 'About',
     },
+    windowControls: {
+      minimize: 'Minimize',
+      maximize: 'Maximize',
+      restore: 'Restore',
+      close: 'Close',
+    },
     sidebarOpenSource: 'OSS',
     sidebarSponsors: 'Credits',
     sidebarOpenReleases: 'Open latest release notes (v{version})',

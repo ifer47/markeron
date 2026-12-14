@@ -2,6 +2,7 @@
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 import type { AppConfig, ShortcutIssue, ShortcutSaveResult } from '../types/app'
 import {
   evaluateShortcut,
@@ -30,6 +31,43 @@ import SettingsSidebarFooter from './settings/SettingsSidebarFooter.vue'
 import HelpRow from './settings/HelpRow.vue'
 
 const { t } = useI18n()
+
+const isMac = isMacOS()
+const isMaximized = ref(false)
+let disposed = false
+let unlistenResized: (() => void) | null = null
+
+async function syncMaximizedState() {
+  try {
+    const maximized = await getCurrentWindow().isMaximized()
+    if (!disposed) isMaximized.value = maximized
+  } catch {
+    // Non-Tauri environment (e.g. unit tests / Vite dev preview)
+  }
+}
+
+function minimizeWindow() {
+  void getCurrentWindow()
+    .minimize()
+    .catch(() => {})
+}
+
+async function toggleMaximizeWindow() {
+  try {
+    const win = getCurrentWindow()
+    await win.toggleMaximize()
+    const maximized = await win.isMaximized()
+    if (!disposed) isMaximized.value = maximized
+  } catch {
+    // Ignore outside Tauri runtime
+  }
+}
+
+function closeWindow() {
+  void getCurrentWindow()
+    .close()
+    .catch(() => {})
+}
 
 const modLabel = computed(() => (isMacOS() ? 'Command' : 'Ctrl'))
 const helpMod = computed(() => (isMacOS() ? '⌘' : 'Ctrl'))
@@ -568,6 +606,22 @@ onMounted(async () => {
     activeTab.value = e.payload
   })
 
+  if (!isMac && !disposed) {
+    void syncMaximizedState()
+    try {
+      const unlisten = await getCurrentWindow().onResized(() => {
+        void syncMaximizedState()
+      })
+      if (disposed) {
+        unlisten()
+      } else {
+        unlistenResized = unlisten
+      }
+    } catch {
+      // Non-Tauri environment
+    }
+  }
+
   unlistenConfigChanged = await listen<AppConfig>('config-changed', (event) => {
     const general = event.payload.general
     autoStartEnabled.value = resolveAutoStart(general)
@@ -609,9 +663,11 @@ async function reconcileAutoStartWithOs(cfg: AppConfig) {
 }
 
 onUnmounted(() => {
+  disposed = true
   window.removeEventListener('keydown', onKeyDown, true)
   unlistenSwitchTab?.()
   unlistenConfigChanged?.()
+  unlistenResized?.()
   stopThemeWatch?.()
 })
 </script>
@@ -620,9 +676,9 @@ onUnmounted(() => {
   <div class="flex h-full w-full font-text select-none overflow-hidden settings-text-label">
     <!-- Sidebar -->
     <div class="relative z-10 w-41 shrink-0 settings-sidebar flex flex-col ui-divider-v">
-      <div class="settings-sidebar-brand">
+      <div class="settings-sidebar-brand" :class="{ 'settings-sidebar-brand--macos': isMac }" data-tauri-drag-region>
         <svg
-          class="settings-sidebar-brand__mark"
+          class="settings-sidebar-brand__mark pointer-events-none"
           viewBox="0 0 1024 1024"
           xmlns="http://www.w3.org/2000/svg"
           aria-hidden="true"
@@ -632,7 +688,7 @@ onUnmounted(() => {
             fill="currentColor"
           />
         </svg>
-        <span class="settings-sidebar-brand__name">MarkerOn</span>
+        <span class="settings-sidebar-brand__name pointer-events-none">MarkerOn</span>
       </div>
 
       <nav role="tablist" aria-orientation="vertical" class="flex flex-col gap-0.5 px-2">
@@ -731,7 +787,58 @@ onUnmounted(() => {
 
     <!-- Content -->
     <div class="flex-1 flex flex-col overflow-hidden" style="background: var(--ui-bg)">
-      <div v-if="activeTab === 'shortcuts'" class="flex-1 flex flex-col px-7 py-6 overflow-y-auto settings-scroll">
+      <div class="settings-titlebar" :class="{ 'settings-titlebar--macos': isMac }">
+        <div class="settings-titlebar__drag" data-tauri-drag-region></div>
+        <div v-if="!isMac" class="settings-win-controls">
+          <button
+            type="button"
+            class="settings-win-btn"
+            :aria-label="t('settings.windowControls.minimize')"
+            :title="t('settings.windowControls.minimize')"
+            @click="minimizeWindow"
+          >
+            <svg class="w-2.5 h-2.5" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2">
+              <line x1="2" y1="6" x2="10" y2="6" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            class="settings-win-btn"
+            :aria-label="isMaximized ? t('settings.windowControls.restore') : t('settings.windowControls.maximize')"
+            :title="isMaximized ? t('settings.windowControls.restore') : t('settings.windowControls.maximize')"
+            @click="toggleMaximizeWindow"
+          >
+            <svg
+              v-if="isMaximized"
+              class="w-2.5 h-2.5"
+              viewBox="0 0 12 12"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.2"
+            >
+              <rect x="2" y="3.5" width="6.5" height="6.5" rx="0.8" />
+              <path d="M4 3.5V2.8A.8.8 0 0 1 4.8 2h4.4a.8.8 0 0 1 .8.8v4.4a.8.8 0 0 1-.8.8H8.5" />
+            </svg>
+            <svg v-else class="w-2.5 h-2.5" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2">
+              <rect x="2" y="2" width="8" height="8" rx="0.8" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            class="settings-win-btn settings-win-btn--close"
+            :aria-label="t('settings.windowControls.close')"
+            :title="t('settings.windowControls.close')"
+            @click="closeWindow"
+          >
+            <svg class="w-2.5 h-2.5" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2">
+              <line x1="2.5" y1="2.5" x2="9.5" y2="9.5" />
+              <line x1="9.5" y1="2.5" x2="2.5" y2="9.5" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div v-if="activeTab === 'shortcuts'" class="flex-1 flex flex-col px-7 pt-2 pb-6 overflow-y-auto settings-scroll">
         <div class="flex items-center gap-2 mb-4">
           <h2 class="font-semibold settings-text-title">{{ t('settings.shortcutsTitle') }}</h2>
           <div class="group relative flex items-center">
@@ -889,7 +996,7 @@ onUnmounted(() => {
         @update:angle-snap-step="angleSnapStep = $event"
       />
 
-      <div v-else-if="activeTab === 'help'" class="flex-1 flex flex-col px-7 py-6 overflow-y-auto help-scroll">
+      <div v-else-if="activeTab === 'help'" class="flex-1 flex flex-col px-7 pt-2 pb-6 overflow-y-auto help-scroll">
         <div class="flex items-center justify-between gap-3 mb-3">
           <h2 class="font-semibold settings-text-title m-0">{{ t('help.basicUsage') }}</h2>
           <button

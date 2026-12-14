@@ -165,4 +165,17 @@ describe('useI18n', () => {
       }
     })
   })
+
+  describe('settings titlebar labels', () => {
+    it('exposes window control labels in both locales', () => {
+      const { locale, t } = useI18n()
+      for (const code of ['en', 'zh-CN'] as const) {
+        locale.locale = code
+        expect(t('settings.windowControls.minimize')).not.toBe('settings.windowControls.minimize')
+        expect(t('settings.windowControls.maximize')).not.toBe('settings.windowControls.maximize')
+        expect(t('settings.windowControls.restore')).not.toBe('settings.windowControls.restore')
+        expect(t('settings.windowControls.close')).not.toBe('settings.windowControls.close')
+      }
+    })
+  })
 })

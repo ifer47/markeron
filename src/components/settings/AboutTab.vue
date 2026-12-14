@@ -104,7 +104,7 @@ async function copyContactEmail() {
 </script>
 
 <template>
-  <div class="flex-1 flex flex-col min-h-0 overflow-hidden items-center px-7 py-8 w-full">
+  <div class="flex-1 flex flex-col min-h-0 overflow-hidden items-center px-7 pt-4 pb-8 w-full">
     <div class="shrink-0 flex flex-col items-center w-full max-w-85">
       <div
         class="settings-app-icon w-16 h-16 rounded-2xl flex items-center justify-center"

@@ -99,6 +99,7 @@ import {
 } from '../utils/toolbarWindow'
 import { nextEraserMode, resolveEraserMode, type EraserMode } from '../utils/eraserMode'
 import { resolveSelectionMode } from '../utils/selectionMode'
+import { resolveDrawingStyle } from '../utils/drawingStyle'
 import { resolveLaserMode } from '../utils/laserMode'
 import { nextPenCursorStyle, resolvePenCursorStyle, type PenCursorStyle } from '../utils/penCursor'
 import {
@@ -297,11 +298,13 @@ function cycleColor(direction: number) {
   // selection alive, so a mid-erase Q / E must not recolor the selected shapes.
   if (!isDrawing.value && cycleSelectedColor(direction < 0 ? -1 : 1, colorPalette.value)) {
     showColorTip(currentColor.value)
+    schedulePersistDrawingStyle()
     logActionEvent('color cycled', { reason: 'keyboard', direction, target: 'selection' })
     return
   }
   setColor(stepPaletteColor(colorPalette.value, currentColor.value, direction))
   showColorTip(currentColor.value)
+  schedulePersistDrawingStyle()
 }
 
 async function onRmbPointerDown(e: PointerEvent) {
@@ -767,6 +770,48 @@ async function persistLineWidths() {
     await invoke('save_line_widths', { lineWidths: toStoredLineWidths(lineWidths.value) })
   } catch (error) {
     console.error('Failed to save line widths:', error)
+  }
+}
+
+function applyDrawingStyleFromConfig(general?: AppConfig['general']) {
+  const style = resolveDrawingStyle(general)
+  if (style.drawingColor) setColor(style.drawingColor)
+  // Apply fill color before fill opacity: setShapeFillColor bumps 0 -> 0.25,
+  // so calling setShapeFill second preserves an explicit 0 (outline-only) with a saved fill color.
+  setShapeFillColor(style.shapeFillColor)
+  setShapeFill(style.shapeFill)
+}
+
+let persistDrawingStyleTimer: ReturnType<typeof setTimeout> | null = null
+
+function schedulePersistDrawingStyle() {
+  if (persistDrawingStyleTimer !== null) clearTimeout(persistDrawingStyleTimer)
+  persistDrawingStyleTimer = setTimeout(() => {
+    persistDrawingStyleTimer = null
+    void persistDrawingStyle()
+  }, 250)
+}
+
+/** Cancel debounce and persist immediately (exit drawing / unmount). */
+function flushPersistDrawingStyle() {
+  if (persistDrawingStyleTimer === null) return
+  clearTimeout(persistDrawingStyleTimer)
+  persistDrawingStyleTimer = null
+  void persistDrawingStyle()
+}
+
+async function persistDrawingStyle() {
+  try {
+    // Dedicated IPC patches only drawing style fields under the Rust config lock —
+    // avoids read-modify-write races with settings `save_general`.
+    await invoke('save_drawing_style', {
+      drawingColor: currentColor.value,
+      shapeFillColor: shapeFillColor.value,
+      // Mosaic mode temporarily forces shapeFill to 1; leave the persisted opacity alone.
+      shapeFill: shapeFillMode.value === 'mosaic' ? null : shapeFill.value,
+    })
+  } catch (error) {
+    console.error('Failed to save drawing style:', error)
   }
 }
 
@@ -2283,6 +2328,7 @@ function cycleShapeFill(direction: 1 | -1 = 1, reason: 'keyboard' = 'keyboard') 
   if (!isDrawing.value) {
     if (cycleSelectedFill(direction)) {
       showShapeFillTip()
+      schedulePersistDrawingStyle()
       logActionEvent('shape fill cycled', { fill: shapeFill.value, direction, reason, target: 'selection' })
       return
     }
@@ -2295,6 +2341,7 @@ function cycleShapeFill(direction: 1 | -1 = 1, reason: 'keyboard' = 'keyboard') 
   if (shapeFillMode.value === 'mosaic') {
     setShapeFill(1)
     showShapeFillTip()
+    schedulePersistDrawingStyle()
     logActionEvent('shape fill cycled', { fill: shapeFill.value, direction, reason, target: 'mosaic' })
     return
   }
@@ -2302,6 +2349,7 @@ function cycleShapeFill(direction: 1 | -1 = 1, reason: 'keyboard' = 'keyboard') 
   // rect / ellipse from every drawing tool.
   setShapeFill(nextShapeFill(shapeFill.value, direction))
   showShapeFillTip()
+  schedulePersistDrawingStyle()
   logActionEvent('shape fill cycled', { fill: shapeFill.value, direction, reason })
 }
 
@@ -2322,6 +2370,7 @@ function cycleShapeFillColor(direction: 1 | -1 = 1, reason: 'keyboard' = 'keyboa
   if (!isDrawing.value) {
     if (cycleSelectedFillColor(direction, colorPalette.value)) {
       showShapeFillColorTip(shapeFillColor.value)
+      schedulePersistDrawingStyle()
       syncOverlayStateToToolbar()
       logActionEvent('shape fill color cycled', {
         color: shapeFillColor.value,
@@ -2338,6 +2387,7 @@ function cycleShapeFillColor(direction: 1 | -1 = 1, reason: 'keyboard' = 'keyboa
   const next = stepPaletteColor(colorPalette.value, base, direction)
   setShapeFillColor(next)
   showShapeFillColorTip(next)
+  schedulePersistDrawingStyle()
   logActionEvent('shape fill color cycled', { color: next, direction, reason })
 }
 
@@ -2789,15 +2839,18 @@ async function handleToolbarAction(action: ToolbarAction) {
       setSelectedColor(action.color)
       currentColor.value = action.color
       showColorTip(action.color)
+      schedulePersistDrawingStyle()
       break
     case 'selectFillColor':
       await resumeDrawingFromToolbar()
       if (!isDrawing.value && setSelectedFillColor(action.color)) {
         showShapeFillColorTip(action.color)
+        schedulePersistDrawingStyle()
         break
       }
       setShapeFillColor(action.color)
       showShapeFillColorTip(action.color)
+      schedulePersistDrawingStyle()
       break
     case 'updateLineWidth':
       await resumeDrawingFromToolbar()
@@ -3004,6 +3057,7 @@ onMounted(async () => {
     applyAutoRevertToPenFromConfig(cfg.general)
     applyInkTaperFromConfig(cfg.general)
     applyLineWidthsFromConfig(cfg.general)
+    applyDrawingStyleFromConfig(cfg.general)
     preserveDrawings.value = cfg.general?.preserveDrawings ?? false
     whiteboardPreserveDrawings.value = cfg.general?.whiteboardPreserveDrawings ?? true
     setAngleSnapStep(cfg.general?.angleSnapStep ?? 15)
@@ -3032,7 +3086,7 @@ onMounted(async () => {
       applyColorOrderFromConfig(event.payload.general)
       applyAutoRevertToPenFromConfig(event.payload.general)
       applyInkTaperFromConfig(event.payload.general)
-      // lineWidths: overlay is the sole writer; skip echo from our own save_general
+      // lineWidths & drawing style: overlay is the sole writer; skip echo from our own saves
       preserveDrawings.value = event.payload.general?.preserveDrawings ?? false
       whiteboardPreserveDrawings.value = event.payload.general?.whiteboardPreserveDrawings ?? true
       setAngleSnapStep(event.payload.general?.angleSnapStep ?? 15)
@@ -3181,6 +3235,7 @@ onMounted(async () => {
         abortActivePointerInteraction()
         resetSelectAllPress()
         flushPersistLineWidths()
+        flushPersistDrawingStyle()
         whiteboardMode.value = false
         void syncWhiteboardMode(false)
         toolbarPanelHovered.value = false
@@ -3334,6 +3389,7 @@ onUnmounted(() => {
     resizeTimer = null
   }
   flushPersistLineWidths()
+  flushPersistDrawingStyle()
   dprMediaQuery?.removeEventListener('change', onDprChange)
   dprMediaQuery = null
   window.removeEventListener('keydown', onKeyDown)

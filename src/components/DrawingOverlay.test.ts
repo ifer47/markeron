@@ -163,6 +163,9 @@ beforeEach(async () => {
   native.config.general.guideLines = false
   native.config.general.toolbarVisibility = 'space'
   native.config.general.selectionMode = 'rect'
+  delete native.config.general.drawingColor
+  delete native.config.general.shapeFillColor
+  delete native.config.general.shapeFill
   // Keep the overlay, drawing composable and event bridge real; replace only
   // native IPC and browser APIs unavailable in jsdom.
   mockWindows('overlay')
@@ -1567,5 +1570,68 @@ describe('select mode cursor (issue #122)', () => {
     expect(canvas.style.cursor).toBe('none')
 
     await pointerUp({ clientX: 160, clientY: 140 })
+  })
+
+  it('restores drawing color, fill color, and fill opacity from config on startup', async () => {
+    native.config.general.drawingColor = '#007AFF'
+    native.config.general.shapeFillColor = '#34C759'
+    native.config.general.shapeFill = 0.25
+
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+
+    expect(native.state?.currentColor).toBe('#007AFF')
+    expect(native.state?.shapeFillColor).toBe('#34C759')
+
+    // Pressing F once should advance from restored 0.25 to 0.50 (not 0 -> 0.25).
+    await pressKey({ key: 'f' })
+    await vi.advanceTimersByTimeAsync(300)
+    const saves = native.calls.filter((call) => call.command === 'save_drawing_style')
+    expect(saves.at(-1)?.payload).toEqual({
+      drawingColor: '#007AFF',
+      shapeFillColor: '#34C759',
+      shapeFill: 0.5,
+    })
+  })
+
+  it('preserves outline-only fill opacity when config has a saved fill color with shapeFill 0', async () => {
+    native.config.general.drawingColor = '#007AFF'
+    native.config.general.shapeFillColor = '#34C759'
+    native.config.general.shapeFill = 0
+
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+
+    expect(native.state?.shapeFillColor).toBe('#34C759')
+
+    // Pressing F once should advance from 0 to 0.25 (proving 0 was not bumped to 0.25 on load).
+    await pressKey({ key: 'f' })
+    await vi.advanceTimersByTimeAsync(300)
+    const saves = native.calls.filter((call) => call.command === 'save_drawing_style')
+    expect(saves.at(-1)?.payload).toEqual({
+      drawingColor: '#007AFF',
+      shapeFillColor: '#34C759',
+      shapeFill: 0.25,
+    })
+  })
+
+  it('persists drawing color, fill color, and fill opacity changes and flushes on exit', async () => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+
+    await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'selectColor', color: '#007AFF' })
+    await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'selectFillColor', color: '#FFCC02' })
+    await pressKey({ key: 'f' })
+
+    // Exiting before the 250ms debounce flushes immediately.
+    await sendEvent('overlay-mode-changed', 'hidden')
+
+    const saves = native.calls.filter((call) => call.command === 'save_drawing_style')
+    expect(saves.length).toBeGreaterThan(0)
+    expect(saves.at(-1)?.payload).toEqual({
+      drawingColor: '#007AFF',
+      shapeFillColor: '#FFCC02',
+      shapeFill: 0.5,
+    })
   })
 })

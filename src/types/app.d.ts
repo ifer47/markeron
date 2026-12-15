@@ -64,6 +64,18 @@ export interface AppConfig {
      * Most recently confirmed custom colors (uppercase `#RRGGBB`, newest first, max 8).
      */
     recentColors?: string[]
+    /**
+     * Last selected drawing color (uppercase `#RRGGBB`). Missing = built-in default.
+     */
+    drawingColor?: string
+    /**
+     * Last selected shape fill color (uppercase `#RRGGBB`). Missing / null = follow outline color.
+     */
+    shapeFillColor?: string | null
+    /**
+     * Last selected shape fill opacity (`0` / `0.25` / `0.5` / `0.75` / `1`). Default `0` (outline only).
+     */
+    shapeFill?: number
     autoStart?: boolean
     theme?: 'dark' | 'light' | 'system'
   }

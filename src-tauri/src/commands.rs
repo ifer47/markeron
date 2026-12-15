@@ -263,6 +263,57 @@ pub fn save_color_preferences(
     Ok(())
 }
 
+/// Patch `drawingColor`, `shapeFillColor`, and optionally `shapeFill` under the config lock
+/// so overlay color/fill updates cannot clobber concurrent `save_general` writes.
+/// Passing `shape_fill: None` leaves the persisted fill opacity untouched (e.g. while mosaic
+/// mode temporarily forces `shapeFill` to 1.0).
+#[tauri::command]
+pub fn save_drawing_style(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    drawing_color: Option<String>,
+    shape_fill_color: Option<String>,
+    shape_fill: Option<f64>,
+) -> AppResult<()> {
+    let next_drawing_color = drawing_color
+        .as_deref()
+        .and_then(crate::config::normalize_hex_color);
+    let next_fill_color = shape_fill_color
+        .as_deref()
+        .and_then(crate::config::normalize_hex_color);
+    let next_shape_fill = shape_fill.map(crate::config::normalize_shape_fill);
+    let snapshot = {
+        let mut cfg = lock_or_recover(&state.config);
+        let mut changed = false;
+        if let Some(color) = next_drawing_color {
+            if cfg.general.drawing_color.as_deref() != Some(color.as_str()) {
+                cfg.general.drawing_color = Some(color);
+                changed = true;
+            }
+        }
+        if cfg.general.shape_fill_color != next_fill_color {
+            cfg.general.shape_fill_color = next_fill_color;
+            changed = true;
+        }
+        if let Some(fill) = next_shape_fill {
+            if cfg.general.shape_fill != fill {
+                cfg.general.shape_fill = fill;
+                changed = true;
+            }
+        }
+        if !changed {
+            return Ok(());
+        }
+        crate::config::save_config(&app, &cfg);
+        cfg.clone()
+    };
+    if let Err(e) = app.emit("config-changed", snapshot) {
+        warn!("Failed to emit config-changed: {}", e);
+    }
+    info!("Drawing style saved");
+    Ok(())
+}
+
 #[tauri::command]
 pub fn save_toolbar_position(
     app: AppHandle,

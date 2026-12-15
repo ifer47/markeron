@@ -202,13 +202,55 @@ const PRESET_COLORS: [&str; 8] = [
 const MAX_RECENT_COLORS: usize = 8;
 
 /// Normalize a 6-digit hex color string to uppercase `#RRGGBB`.
-fn normalize_hex_color(entry: &str) -> Option<String> {
+pub(crate) fn normalize_hex_color(entry: &str) -> Option<String> {
     let trimmed = entry.trim();
     let bytes = trimmed.as_bytes();
     if bytes.len() != 7 || bytes[0] != b'#' || !bytes[1..].iter().all(u8::is_ascii_hexdigit) {
         return None;
     }
     Some(trimmed.to_ascii_uppercase())
+}
+
+/// Fill opacity steps for rect / ellipse. Mirrors `SHAPE_FILL_LEVELS` in `src/constants/tools.ts`.
+const SHAPE_FILL_LEVELS: [f64; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
+
+pub(crate) fn normalize_shape_fill(value: f64) -> f64 {
+    if !value.is_finite() || value <= 0.0 {
+        return 0.0;
+    }
+    SHAPE_FILL_LEVELS
+        .iter()
+        .copied()
+        .min_by(|a, b| {
+            let da = (*a - value).abs();
+            let db = (*b - value).abs();
+            da.total_cmp(&db)
+        })
+        .unwrap_or(0.0)
+}
+
+fn is_zero_f64(value: &f64) -> bool {
+    *value == 0.0
+}
+
+fn de_opt_hex_color<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(value.as_str().and_then(normalize_hex_color))
+}
+
+fn de_shape_fill<'de, D>(deserializer: D) -> Result<f64, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(match value {
+        serde_json::Value::Bool(true) => 1.0,
+        serde_json::Value::Number(n) => n.as_f64().map(normalize_shape_fill).unwrap_or(0.0),
+        _ => 0.0,
+    })
 }
 
 /// Canonical `colorOrder`: up to 8 unique `#RRGGBB` swatches (custom or preset), or
@@ -600,6 +642,30 @@ pub struct GeneralConfig {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub recent_colors: Vec<String>,
+    /// Last selected drawing color (uppercase `#RRGGBB`). None = built-in default.
+    #[serde(
+        default,
+        rename = "drawingColor",
+        deserialize_with = "de_opt_hex_color",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub drawing_color: Option<String>,
+    /// Last selected shape fill color (uppercase `#RRGGBB`). None = follow outline color.
+    #[serde(
+        default,
+        rename = "shapeFillColor",
+        deserialize_with = "de_opt_hex_color",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub shape_fill_color: Option<String>,
+    /// Last selected shape fill opacity (`0.0` / `0.25` / `0.5` / `0.75` / `1.0`).
+    #[serde(
+        default,
+        rename = "shapeFill",
+        deserialize_with = "de_shape_fill",
+        skip_serializing_if = "is_zero_f64"
+    )]
+    pub shape_fill: f64,
     #[serde(default = "default_auto_start", rename = "autoStart")]
     pub auto_start: bool,
     #[serde(default, rename = "theme", deserialize_with = "de_theme_preference")]
@@ -632,6 +698,9 @@ impl Default for GeneralConfig {
             line_widths: LineWidthsConfig::default(),
             color_order: Vec::new(),
             recent_colors: Vec::new(),
+            drawing_color: None,
+            shape_fill_color: None,
+            shape_fill: 0.0,
             auto_start: default_auto_start(),
             theme: ThemePreference::Dark,
         }
@@ -705,6 +774,12 @@ impl GeneralConfig {
         self.line_widths = self.line_widths.normalized();
         self.color_order = normalize_color_order(std::mem::take(&mut self.color_order));
         self.recent_colors = normalize_recent_colors(std::mem::take(&mut self.recent_colors));
+        self.drawing_color = self.drawing_color.as_deref().and_then(normalize_hex_color);
+        self.shape_fill_color = self
+            .shape_fill_color
+            .as_deref()
+            .and_then(normalize_hex_color);
+        self.shape_fill = normalize_shape_fill(self.shape_fill);
         self
     }
 }
@@ -2384,5 +2459,68 @@ mod tests {
         assert_eq!(loaded.general.theme, ThemePreference::Dark);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn drawing_style_defaults_are_omitted_on_serialize() {
+        let cfg = AppConfig::default();
+        assert_eq!(cfg.general.drawing_color, None);
+        assert_eq!(cfg.general.shape_fill_color, None);
+        assert_eq!(cfg.general.shape_fill, 0.0);
+
+        let value = serde_json::to_value(&cfg).unwrap();
+        let general = value.get("general").unwrap().as_object().unwrap();
+        assert!(!general.contains_key("drawingColor"));
+        assert!(!general.contains_key("shapeFillColor"));
+        assert!(!general.contains_key("shapeFill"));
+    }
+
+    #[test]
+    fn drawing_style_round_trips_and_normalizes_values() {
+        let json = r##"{
+            "general": {
+                "drawingColor": " #007aff ",
+                "shapeFillColor": "#34c759",
+                "shapeFill": 0.3
+            }
+        }"##;
+        let cfg: AppConfig = serde_json::from_str(json).unwrap();
+        let cfg = cfg.migrated();
+        assert_eq!(cfg.general.drawing_color.as_deref(), Some("#007AFF"));
+        assert_eq!(cfg.general.shape_fill_color.as_deref(), Some("#34C759"));
+        assert_eq!(cfg.general.shape_fill, 0.25);
+
+        let serialized = serde_json::to_string(&cfg).unwrap();
+        let reloaded: AppConfig = serde_json::from_str(&serialized).unwrap();
+        assert_eq!(reloaded.general.drawing_color.as_deref(), Some("#007AFF"));
+        assert_eq!(
+            reloaded.general.shape_fill_color.as_deref(),
+            Some("#34C759")
+        );
+        assert_eq!(reloaded.general.shape_fill, 0.25);
+    }
+
+    #[test]
+    fn drawing_style_handles_malformed_and_legacy_values() {
+        let json = r##"{
+            "general": {
+                "drawingColor": "not-a-color",
+                "shapeFillColor": 123,
+                "shapeFill": true
+            }
+        }"##;
+        let cfg: AppConfig = serde_json::from_str(json).unwrap();
+        let cfg = cfg.migrated();
+        assert_eq!(cfg.general.drawing_color, None);
+        assert_eq!(cfg.general.shape_fill_color, None);
+        assert_eq!(cfg.general.shape_fill, 1.0);
+
+        let negative = r##"{ "general": { "shapeFill": -0.5 } }"##;
+        let cfg: AppConfig = serde_json::from_str(negative).unwrap();
+        assert_eq!(cfg.migrated().general.shape_fill, 0.0);
+
+        let bad_fill = r##"{ "general": { "shapeFill": "50%" } }"##;
+        let cfg: AppConfig = serde_json::from_str(bad_fill).unwrap();
+        assert_eq!(cfg.migrated().general.shape_fill, 0.0);
     }
 }

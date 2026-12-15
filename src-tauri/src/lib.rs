@@ -394,6 +394,7 @@ pub fn run() {
             commands::save_general,
             commands::save_line_widths,
             commands::save_color_preferences,
+            commands::save_drawing_style,
             commands::save_toolbar_position,
             commands::save_locale,
             commands::apply_app_theme,

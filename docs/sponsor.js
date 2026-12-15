@@ -5,6 +5,7 @@
 
   const COPY = {
     en: {
+      heading: 'Support MarkerOn',
       title: 'WeChat / Alipay QR',
       close: 'Close',
       businessTitle: 'Company / exclusive sponsor',
@@ -21,6 +22,7 @@
       tiersNote: 'Tiers only change the badge in the in-app credits list. Amounts are guidelines.',
     },
     'zh-CN': {
+      heading: '赞助 MarkerOn',
       title: '微信 / 支付宝收款码',
       close: '关闭',
       businessTitle: '企业赞助 / 独家冠名',
@@ -68,7 +70,8 @@
     modal.innerHTML =
       '<div class="sponsor-modal__backdrop" data-sponsor-close></div>' +
       '<div class="sponsor-modal__panel" role="dialog" aria-modal="true">' +
-      '<button type="button" class="sponsor-modal__close" data-sponsor-close aria-label=""></button>' +
+      '<header class="sponsor-modal__header"><h2 data-sponsor-heading></h2>' +
+      '<button type="button" class="sponsor-modal__close" data-sponsor-close aria-label=""></button></header>' +
       '<div class="sponsor-modal__scroll">' +
       '<img class="sponsor-modal__img" src="' +
       IMG_SRC +
@@ -127,7 +130,8 @@
     const tiersTitle = modal.querySelector('[data-tier-title]')
     const tierList = modal.querySelector('[data-tier-list]')
     const tiersNote = modal.querySelector('[data-tier-note]')
-    if (dialog) dialog.setAttribute('aria-label', text.title)
+    dialog.setAttribute('aria-label', text.heading)
+    dialog.querySelector('[data-sponsor-heading]').textContent = text.heading
     if (closeBtn) {
       closeBtn.setAttribute('aria-label', text.close)
       closeBtn.textContent = '×'
@@ -165,7 +169,10 @@
     // Always start collapsed so the QR stays the focus of the dialog.
     const tierDetails = root.querySelector('.sponsor-modal__tier-details')
     if (tierDetails) tierDetails.open = false
-    previouslyFocused = document.activeElement
+    previouslyFocused = document.querySelector('.nav-links.is-open .nav-sponsor:focus')
+      ? document.querySelector('.nav-toggle')
+      : document.activeElement
+    root.querySelector('.sponsor-modal__scroll').scrollTop = 0
     root.hidden = false
     requestAnimationFrame(() => {
       root.classList.add('is-open')
@@ -201,7 +208,16 @@
   }
 
   function onKeydown(event) {
-    if (event.key === 'Escape' && modal && !modal.hidden) {
+    if (!modal || modal.hidden) return
+    if (event.key === 'Tab') {
+      const first = modal.querySelector('.sponsor-modal__close')
+      const last = modal.querySelector('summary')
+      if (document.activeElement === (event.shiftKey ? first : last)) {
+        event.preventDefault()
+        ;(event.shiftKey ? last : first).focus()
+      }
+    }
+    if (event.key === 'Escape') {
       event.preventDefault()
       closeModal()
     }

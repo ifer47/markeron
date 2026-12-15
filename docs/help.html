@@ -53,10 +53,9 @@
 
     <div class="sponsor-banner" role="region" data-i18n-aria="sponsorBanner.aria">
       <div class="content-wrap sponsor-banner__inner">
-        <span class="sponsor-banner__badge" data-i18n="sponsorBanner.badge">Sponsors wanted</span>
+        <span class="sponsor-banner__badge" data-i18n="sponsorBanner.badge">Seeking a sponsor</span>
         <p class="sponsor-banner__text" data-i18n="sponsorBanner.text">
-          Exclusive sponsor wanted: your logo on the website, GitHub README, and in-app credits. Individual tips welcome
-          too.
+          Show your logo on our site, GitHub README, and in-app credits. Personal tips are welcome too.
         </p>
         <button type="button" class="sponsor-banner__cta" data-sponsor-open data-i18n="sponsorBanner.cta">
           Learn more →
@@ -78,12 +77,16 @@
           <img src="assets/icon.png" width="28" height="28" alt="" aria-hidden="true" />
           <span translate="no">MarkerOn</span>
         </a>
-        <nav class="nav-links" data-i18n-aria="nav.linksAria">
+        <nav class="nav-links" id="site-links" data-i18n-aria="nav.linksAria">
           <a href="index.html#features" data-i18n="nav.features">Features</a>
           <a href="index.html#capture" data-i18n="nav.capture">Screenshot &amp; zoom</a>
           <a href="help.html" aria-current="page" data-i18n="nav.help">Help</a>
           <a href="index.html#faq" data-i18n="nav.faq">FAQ</a>
-          <button type="button" class="nav-sponsor" data-sponsor-open data-i18n="nav.sponsor">Sponsor</button>
+          <a class="nav-github" href="https://github.com/ifer47/markeron" data-i18n="nav.github">GitHub</a>
+          <button type="button" class="nav-sponsor" data-sponsor-open>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21 3 12C-2 6 6-1 12 6c6-7 14 0 9 6Z" /></svg>
+            <span data-i18n="nav.sponsor">Sponsor</span>
+          </button>
         </nav>
         <div class="header-actions">
           <div class="lang-switch" role="group" data-i18n-aria="nav.langAria">
@@ -98,7 +101,7 @@
               />
             </svg>
           </a>
-          <a class="button button-primary button-sm" href="index.html#download">
+          <a class="button button-primary button-sm" href="index.html#download" data-i18n-aria="nav.download">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M12 15V3" />
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
@@ -106,6 +109,9 @@
             </svg>
             <span data-i18n="nav.download">Download</span>
           </a>
+          <button class="nav-toggle" type="button" aria-controls="site-links" aria-expanded="false" data-i18n-aria="nav.linksAria">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18" /></svg>
+          </button>
         </div>
       </div>
     </header>
@@ -115,21 +121,22 @@
         <div class="content-wrap help-hero-grid t-scroll-reveal" data-reveal-immediate>
           <div class="help-hero-copy">
             <h1 id="help-title" class="help-title">
-              <span class="help-title-brand" translate="no">MarkerOn</span>
-              <span class="help-title-text" data-i18n="helpPage.title">Help &amp; shortcuts</span>
+              <span class="help-title-text" data-i18n-html="helpPage.title">Help &amp; <span class="ink-under">shortcuts</span></span>
             </h1>
             <p class="help-lead" data-i18n="helpPage.lead">
-              Keyboard-first annotation for demos and teaching. Quick reference for global hotkeys, tools, modifiers,
-              and click-through.
+              Learn to draw over any app, pin screenshots, and zoom in. Find the shortcuts for Windows and macOS.
             </p>
-            <nav class="help-toc" data-i18n-aria="helpPage.tocAria">
-              <a href="#quick-start" data-i18n="helpPage.toc.quick">Quick start</a>
-              <a href="#global" data-i18n="helpPage.toc.global">Global</a>
-              <a href="#capture" data-i18n="helpPage.toc.capture">Screenshot &amp; zoom</a>
-              <a href="#tools" data-i18n="helpPage.toc.tools">Tools</a>
-              <a href="#draw" data-i18n="helpPage.toc.draw">Draw &amp; board</a>
-              <a href="#tips" data-i18n="helpPage.toc.tips">Tips</a>
-            </nav>
+            <p class="help-video">
+              <a
+                class="help-video-link"
+                href="https://www.bilibili.com/video/BV17ygy67ETV"
+                rel="noopener noreferrer"
+                target="_blank"
+                data-i18n="helpPage.video"
+              >
+                Prefer a walkthrough? Watch the Bilibili tutorial →
+              </a>
+            </p>
           </div>
           <aside class="help-hero-aside" data-i18n-aria="helpPage.aside.aria">
             <div class="help-aside-head">
@@ -168,23 +175,23 @@
         </div>
       </section>
 
-      <section class="help-section help-section--tight-top" aria-labelledby="quick-title">
+      <nav class="help-toc" data-i18n-aria="helpPage.tocAria">
         <div class="content-wrap">
-          <div class="help-section-heading t-scroll-reveal" id="quick-start">
+          <a href="#quick-start" data-i18n="helpPage.toc.quick">Quick start</a>
+          <a href="#global" data-i18n="helpPage.toc.global">Global</a>
+          <a href="#capture" data-i18n="helpPage.toc.capture">Capture</a>
+          <a href="#tools" data-i18n="helpPage.toc.tools">Tools</a>
+          <a href="#draw" data-i18n="helpPage.toc.draw">Drawing</a>
+          <a href="#tips" data-i18n="helpPage.toc.tips">Tips</a>
+        </div>
+      </nav>
+
+      <section class="help-section" aria-labelledby="quick-title">
+        <div class="content-wrap">
+          <div class="help-section-heading" id="quick-start">
             <p class="help-section-eyebrow" data-i18n="helpPage.quick.eyebrow">01</p>
             <h2 id="quick-title" data-i18n="helpPage.quick.title">Quick start</h2>
             <p class="help-section-lead" data-i18n="helpPage.quick.lead">From tray to first stroke in a few keys.</p>
-            <p class="help-video help-video--quick">
-              <a
-                class="help-video-link"
-                href="https://www.bilibili.com/video/BV17ygy67ETV"
-                rel="noopener noreferrer"
-                target="_blank"
-                data-i18n="helpPage.video"
-              >
-                Prefer a walkthrough? Watch the Bilibili tutorial →
-              </a>
-            </p>
           </div>
           <ol class="help-steps help-steps--cards">
             <li class="help-step t-scroll-reveal" data-reveal-delay="0">
@@ -234,9 +241,9 @@
         </div>
       </section>
 
-      <section class="help-section help-section-alt" aria-labelledby="global-title">
+      <section class="help-section" aria-labelledby="global-title">
         <div class="content-wrap">
-          <div class="help-section-heading t-scroll-reveal" id="global">
+          <div class="help-section-heading" id="global">
             <p class="help-section-eyebrow" data-i18n="helpPage.global.eyebrow">02</p>
             <h2 id="global-title" data-i18n="helpPage.global.title">Global shortcuts</h2>
             <p class="help-section-lead" data-i18n="helpPage.global.lead">
@@ -353,7 +360,7 @@
 
       <section class="help-section" aria-labelledby="capture-title">
         <div class="content-wrap">
-          <div class="help-section-heading t-scroll-reveal" id="capture">
+          <div class="help-section-heading" id="capture">
             <p class="help-section-eyebrow" data-i18n="helpPage.capture.eyebrow">03</p>
             <h2 id="capture-title" data-i18n="helpPage.capture.title">Screenshot, pin &amp; zoom</h2>
             <p class="help-section-lead" data-i18n-html="helpPage.capture.lead">
@@ -563,9 +570,9 @@
         </div>
       </section>
 
-      <section class="help-section help-section-alt" aria-labelledby="tools-title">
+      <section class="help-section" aria-labelledby="tools-title">
         <div class="content-wrap">
-          <div class="help-section-heading t-scroll-reveal" id="tools">
+          <div class="help-section-heading" id="tools">
             <p class="help-section-eyebrow" data-i18n="helpPage.tools.eyebrow">04</p>
             <h2 id="tools-title" data-i18n="helpPage.tools.title">In-session tools</h2>
             <p class="help-section-lead" data-i18n-html="helpPage.tools.lead">
@@ -745,7 +752,7 @@
 
       <section class="help-section" aria-labelledby="draw-title">
         <div class="content-wrap">
-          <div class="help-section-heading t-scroll-reveal" id="draw">
+          <div class="help-section-heading" id="draw">
             <p class="help-section-eyebrow" data-i18n="helpPage.draw.eyebrow">05</p>
             <h2 id="draw-title" data-i18n="helpPage.draw.title">Drawing modifiers, colors &amp; whiteboard</h2>
             <p class="help-section-lead" data-i18n="helpPage.draw.lead">
@@ -899,9 +906,9 @@
         </div>
       </section>
 
-      <section class="help-section help-section-alt" aria-labelledby="tips-title">
+      <section class="help-section" aria-labelledby="tips-title">
         <div class="content-wrap">
-          <div class="help-section-heading t-scroll-reveal" id="tips">
+          <div class="help-section-heading" id="tips">
             <p class="help-section-eyebrow" data-i18n="helpPage.tips.eyebrow">06</p>
             <h2 id="tips-title" data-i18n="helpPage.tips.title">Click-through &amp; drag tips</h2>
             <p class="help-section-lead" data-i18n="helpPage.tips.lead">
@@ -990,6 +997,7 @@
             <li><a href="help.html" data-i18n="nav.help">Help</a></li>
             <li><a href="index.html#faq" data-i18n="nav.faq">FAQ</a></li>
             <li><a href="https://www.bilibili.com/video/BV17ygy67ETV" data-i18n="footer.video">Video tutorial</a></li>
+            <li><a href="previous/help.html" data-i18n="footer.previous">Previous website</a></li>
             <li><a href="classic/help.html" data-i18n="footer.classic">Classic website</a></li>
           </ul>
         </nav>

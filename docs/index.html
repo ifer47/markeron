@@ -210,10 +210,9 @@
 
     <div class="sponsor-banner" role="region" data-i18n-aria="sponsorBanner.aria">
       <div class="content-wrap sponsor-banner__inner">
-        <span class="sponsor-banner__badge" data-i18n="sponsorBanner.badge">Sponsors wanted</span>
+        <span class="sponsor-banner__badge" data-i18n="sponsorBanner.badge">Seeking a sponsor</span>
         <p class="sponsor-banner__text" data-i18n="sponsorBanner.text">
-          Exclusive sponsor wanted: your logo on the website, GitHub README, and in-app credits. Individual tips welcome
-          too.
+          Show your logo on our site, GitHub README, and in-app credits. Personal tips are welcome too.
         </p>
         <button type="button" class="sponsor-banner__cta" data-sponsor-open data-i18n="sponsorBanner.cta">
           Learn more →
@@ -235,12 +234,16 @@
           <img src="assets/icon.png" width="28" height="28" alt="" aria-hidden="true" />
           <span translate="no">MarkerOn</span>
         </a>
-        <nav class="nav-links" data-i18n-aria="nav.linksAria">
+        <nav class="nav-links" id="site-links" data-i18n-aria="nav.linksAria">
           <a href="#features" data-i18n="nav.features">Features</a>
           <a href="#capture" data-i18n="nav.capture">Screenshot &amp; zoom</a>
           <a href="help.html" data-i18n="nav.help">Help</a>
           <a href="#faq" data-i18n="nav.faq">FAQ</a>
-          <button type="button" class="nav-sponsor" data-sponsor-open data-i18n="nav.sponsor">Sponsor</button>
+          <a class="nav-github" href="https://github.com/ifer47/markeron" data-i18n="nav.github">GitHub</a>
+          <button type="button" class="nav-sponsor" data-sponsor-open>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21 3 12C-2 6 6-1 12 6c6-7 14 0 9 6Z" /></svg>
+            <span data-i18n="nav.sponsor">Sponsor</span>
+          </button>
         </nav>
         <div class="header-actions">
           <div class="lang-switch" role="group" data-i18n-aria="nav.langAria">
@@ -250,108 +253,65 @@
           <a class="icon-link" href="https://github.com/ifer47/markeron" data-i18n-aria="nav.github">
             <svg class="icon" aria-hidden="true"><use href="#i-github" /></svg>
           </a>
-          <a class="button button-primary button-sm" href="#download">
+          <a class="button button-primary button-sm" href="#download" data-i18n-aria="nav.download">
             <svg class="icon" aria-hidden="true"><use href="#i-download" /></svg>
             <span data-i18n="nav.download">Download</span>
           </a>
+          <button class="nav-toggle" type="button" aria-controls="site-links" aria-expanded="false" data-i18n-aria="nav.linksAria">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18" /></svg>
+          </button>
         </div>
       </div>
     </header>
 
     <main id="main-content">
-      <!-- Hero: the whole section is a drawing surface (see landing.js → initHeroCanvas). -->
       <section class="hero" id="top" aria-labelledby="hero-title" data-hero>
         <canvas class="hero-canvas" aria-hidden="true" data-hero-canvas></canvas>
         <div class="content-wrap hero-inner">
           <div class="hero-copy t-stagger" id="hero-stagger">
-            <p class="hero-pill t-stagger-line t-stagger-line--1">
-              <span class="hero-pill__dot" aria-hidden="true"></span>
-              <span data-i18n="hero.pill">Free &amp; open source · ~1.5&nbsp;MB · Windows &amp; macOS</span>
-            </p>
-            <h1 id="hero-title" class="hero-title t-stagger-line t-stagger-line--2" data-i18n-html="hero.title">
-              <span class="ink-hl">Draw</span> right on your <span class="ink-circle">screen</span>.
+            <h1 id="hero-title" class="hero-title t-stagger-line" data-i18n-html="hero.title">
+              Draw on your <span class="ink-under">screen.</span>
             </h1>
-            <p class="hero-lead t-stagger-line t-stagger-line--3" data-i18n-html="hero.lead">
-              Press a shortcut to annotate over any app, capture and pin, or zoom in on the details.
+            <p class="hero-lead t-stagger-line t-stagger-line--2" data-i18n="hero.lead">
+              Draw over any app, pin screenshots, and zoom in without switching windows.
             </p>
-            <div class="hero-actions t-stagger-line t-stagger-line--4">
+            <div class="hero-actions t-stagger-line t-stagger-line--3">
               <a class="button button-primary button-lg" href="https://github.com/ifer47/markeron/releases/latest">
                 <svg class="icon" aria-hidden="true"><use href="#i-download" /></svg>
                 <span data-i18n="hero.download">Free download</span>
               </a>
-              <a
-                class="button button-ghost button-lg"
-                href="https://apps.microsoft.com/detail/9n6623x973jv"
-                data-i18n="hero.store"
-              >
-                Microsoft Store
+              <a class="button button-ghost button-lg" href="https://apps.microsoft.com/detail/9n6623x973jv">
+                <svg width="18" height="18" viewBox="0 0 19 19" aria-hidden="true">
+                  <path fill="#f25022" d="M0 0h9v9H0z" /><path fill="#7fba00" d="M10 0h9v9h-9z" />
+                  <path fill="#00a4ef" d="M0 10h9v9H0z" /><path fill="#ffb900" d="M10 10h9v9h-9z" />
+                </svg>
+                <span data-i18n="hero.store">Microsoft Store</span>
               </a>
             </div>
-            <p class="hero-keys t-stagger-line t-stagger-line--5" data-i18n-html="hero.keys">
-              Press
-              <span class="kbd-combo"
-                ><kbd>Ctrl</kbd><span class="kbd-plus" aria-hidden="true">+</span><kbd>Shift</kbd
-                ><span class="kbd-plus" aria-hidden="true">+</span><kbd>D</kbd></span
-              >
-              to start drawing (<kbd>⌘</kbd> on macOS)
+            <p class="hero-meta t-stagger-line t-stagger-line--4" data-i18n="hero.meta">
+              Windows &amp; macOS · Free &amp; open source · ~1.5&nbsp;MB
             </p>
           </div>
 
-          <div class="hero-stage t-scroll-reveal" data-reveal-immediate data-reveal-delay="4">
-            <div class="mock-window">
-              <div class="mock-window__bar" aria-hidden="true">
-                <span class="mock-window__dots"><i></i><i></i><i></i></span>
-                <span class="mock-window__title" data-i18n="hero.stage.file">Q3 review.pptx</span>
+          <div class="hero-stage">
+            <div class="landscape" data-drawing-area>
+              <div class="landscape-art">
+                <img src="assets/alpine.webp" width="1983" height="793" fetchpriority="high" alt="" draggable="false" />
+                <svg class="sample-ink" viewBox="0 0 1983 793" aria-hidden="true">
+                  <g fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="7">
+                    <path stroke-dasharray="15 21" d="M-10 515Q160 406 313 482C553 601 620 410 538 419C466 427 536 604 738 337" />
+                    <path d="M744 323L855 262L807 374L786 328L744 323L773 351L786 328L855 262" />
+                  </g>
+                  <g fill="none" stroke="#ff3931" stroke-linecap="round" stroke-linejoin="round" stroke-width="9">
+                    <path pathLength="1" d="M1510 302C1409 269 1279 322 1287 425S1434 556 1551 502C1699 434 1597 271 1424 301" />
+                    <path pathLength="1" d="M976 259C1082 228 1204 248 1257 362M1203 339Q1230 350 1260 367L1269 310" />
+                  </g>
+                </svg>
               </div>
-              <svg class="hero-slide" viewBox="0 0 960 470" role="img" data-i18n-aria="hero.stage.aria">
-                <text x="44" y="60" class="s-title" data-i18n="hero.stage.title">Q3 growth review</text>
-                <text x="44" y="88" class="s-sub" data-i18n="hero.stage.sub">July – September · Product team</text>
-                <g class="s-card">
-                  <rect x="44" y="114" width="276" height="122" rx="14" />
-                  <text x="66" y="148" class="s-label" data-i18n="hero.stage.users">Total users</text>
-                  <text x="66" y="198" class="s-value">12,847</text>
-                  <text x="66" y="222" class="s-up">↑ 12.5%</text>
-                </g>
-                <g class="s-card">
-                  <rect x="342" y="114" width="276" height="122" rx="14" />
-                  <text x="364" y="148" class="s-label" data-i18n="hero.stage.active">Daily active</text>
-                  <text x="364" y="198" class="s-value">3,621</text>
-                  <text x="364" y="222" class="s-up">↑ 8.3%</text>
-                </g>
-                <g class="s-card">
-                  <rect x="640" y="114" width="276" height="122" rx="14" />
-                  <text x="662" y="148" class="s-label" data-i18n="hero.stage.conversion">Conversion</text>
-                  <text x="662" y="198" class="s-value s-value--accent">18.5%</text>
-                  <text x="662" y="222" class="s-up">↑ 2.1%</text>
-                </g>
-                <rect x="44" y="258" width="872" height="186" rx="14" class="s-chart-bg" />
-                <path class="s-grid" d="M72 300H888M72 346H888M72 392H888" />
-                <path
-                  class="s-area"
-                  d="M72 420 C160 410 220 398 300 392 S440 376 520 360 S680 318 760 300 S860 280 888 276 V430 H72Z"
-                />
-                <path
-                  class="s-line"
-                  d="M72 420 C160 410 220 398 300 392 S440 376 520 360 S680 318 760 300 S860 280 888 276"
-                />
-                <!-- Pre-drawn annotations: the same marks MarkerOn would leave on a slide. -->
-                <g class="ink-demo" aria-hidden="true">
-                  <path class="ink ink--hl" pathLength="1" d="M62 142 C90 141 128 143 172 141" />
-                  <path
-                    class="ink ink--red"
-                    pathLength="1"
-                    d="M690 163 C730 157 800 160 818 180 C834 198 796 220 736 220 C684 220 650 208 654 190 C658 174 690 165 728 165"
-                  />
-                  <path class="ink ink--blue" pathLength="1" d="M836 372 C820 330 800 290 770 242" />
-                  <path class="ink ink--blue" pathLength="1" d="M756 262 L768 238 L792 254" />
-                  <text x="796" y="402" class="ink-note" data-i18n="hero.stage.note">key metric</text>
-                </g>
-              </svg>
             </div>
-
             <div class="hero-toolbar" role="toolbar" data-i18n-aria="hero.toolbar.aria" data-hero-toolbar>
               <button type="button" class="tb-btn" data-tool="pen" aria-pressed="true" data-i18n-aria="tool.pen">
-                <svg class="icon" aria-hidden="true"><use href="#i-pen" /></svg><span class="tb-key">1</span>
+                <svg class="icon" aria-hidden="true"><use href="#i-pen" /></svg>
               </button>
               <button
                 type="button"
@@ -360,13 +320,13 @@
                 aria-pressed="false"
                 data-i18n-aria="tool.highlighter"
               >
-                <svg class="icon" aria-hidden="true"><use href="#i-highlighter" /></svg><span class="tb-key">2</span>
+                <svg class="icon" aria-hidden="true"><use href="#i-highlighter" /></svg>
               </button>
               <button type="button" class="tb-btn" data-tool="arrow" aria-pressed="false" data-i18n-aria="tool.arrow">
-                <svg class="icon" aria-hidden="true"><use href="#i-arrow" /></svg><span class="tb-key">3</span>
+                <svg class="icon" aria-hidden="true"><use href="#i-arrow" /></svg>
               </button>
               <button type="button" class="tb-btn" data-tool="rect" aria-pressed="false" data-i18n-aria="tool.rect">
-                <svg class="icon" aria-hidden="true"><use href="#i-rect" /></svg><span class="tb-key">4</span>
+                <svg class="icon" aria-hidden="true"><use href="#i-rect" /></svg>
               </button>
               <button
                 type="button"
@@ -375,10 +335,10 @@
                 aria-pressed="false"
                 data-i18n-aria="tool.ellipse"
               >
-                <svg class="icon" aria-hidden="true"><use href="#i-ellipse" /></svg><span class="tb-key">5</span>
+                <svg class="icon" aria-hidden="true"><use href="#i-ellipse" /></svg>
               </button>
               <button type="button" class="tb-btn" data-tool="laser" aria-pressed="false" data-i18n-aria="tool.laser">
-                <svg class="icon" aria-hidden="true"><use href="#i-laser" /></svg><span class="tb-key">8</span>
+                <svg class="icon" aria-hidden="true"><use href="#i-laser" /></svg>
               </button>
               <span class="tb-sep" aria-hidden="true"></span>
               <button
@@ -430,10 +390,10 @@
               </button>
             </div>
             <p class="hero-try" aria-hidden="true">
-              <svg class="hero-try__arrow" viewBox="0 0 44 28" fill="none">
-                <path d="M40 18 C30 8 18 8 6 14 M14 6 L5 14 L15 20" />
+              <span data-i18n="hero.try">Try drawing!</span>
+              <svg class="hero-try__arrow" viewBox="0 0 76 40" fill="none">
+                <path d="M3 12C12 35 50 40 71 6M52 11L72 5L69 25" />
               </svg>
-              <span data-i18n="hero.try">Go ahead, draw on this page</span>
             </p>
           </div>
         </div>
@@ -446,13 +406,13 @@
               More than a <span class="ink-under">pen</span>
             </h2>
             <p class="section-lead" data-i18n="features.lead">
-              Annotate, click through, capture, pin, zoom, and whiteboard, all one shortcut away.
+              Try the tools below, then use the same shortcuts on your desktop.
             </p>
           </header>
 
           <div class="bento">
             <!-- Annotate -->
-            <article class="card card--wide tint-orange t-scroll-reveal" aria-labelledby="annotate-title">
+            <article class="card card--wide t-scroll-reveal" aria-labelledby="annotate-title">
               <div class="card-text">
                 <p class="card-keys">
                   <span class="kbd-combo"
@@ -585,7 +545,7 @@
 
             <!-- Screenshot & pin -->
             <article
-              class="card card--wide card--flip tint-blue t-scroll-reveal"
+              class="card card--wide card--flip t-scroll-reveal"
               id="capture"
               aria-labelledby="capture-title"
             >
@@ -669,7 +629,7 @@
             </article>
 
             <!-- Zoom -->
-            <article class="card card--7 tint-purple t-scroll-reveal" id="zoom" aria-labelledby="zoom-title">
+            <article class="card card--7 t-scroll-reveal" id="zoom" aria-labelledby="zoom-title">
               <div class="card-text">
                 <p class="card-keys">
                   <span class="kbd-combo"
@@ -713,7 +673,7 @@
             </article>
 
             <!-- Click-through -->
-            <article class="card card--5 tint-green t-scroll-reveal" aria-labelledby="through-title">
+            <article class="card card--5 t-scroll-reveal" aria-labelledby="through-title">
               <div class="card-text">
                 <p class="card-keys">
                   <span class="kbd-combo"
@@ -754,7 +714,7 @@
             </article>
 
             <!-- Whiteboard -->
-            <article class="card card--4 tint-grey t-scroll-reveal" aria-labelledby="board-title">
+            <article class="card card--4 t-scroll-reveal" aria-labelledby="board-title">
               <div class="card-text">
                 <p class="card-keys"><kbd>W</kbd></p>
                 <h3 id="board-title" class="card-title" data-i18n="board.title">Whiteboard</h3>
@@ -778,10 +738,10 @@
             </article>
 
             <!-- Strokes -->
-            <article class="card card--4 tint-yellow t-scroll-reveal" aria-labelledby="stroke-title">
+            <article class="card card--4 t-scroll-reveal" aria-labelledby="stroke-title">
               <div class="card-text">
                 <p class="card-keys"><kbd>D</kbd></p>
-                <h3 id="stroke-title" class="card-title" data-i18n="stroke.title">Strokes that look right</h3>
+                <h3 id="stroke-title" class="card-title" data-i18n="stroke.title">Line styles</h3>
                 <p class="card-body" data-i18n-html="stroke.body">
                   Cycle solid, dashed, and dotted. Hold still for half a second and a wobbly line snaps straight. Brush
                   strokes thin out when you write fast.
@@ -799,10 +759,10 @@
             </article>
 
             <!-- Shortcut sheet -->
-            <article class="card card--4 tint-white t-scroll-reveal" aria-labelledby="keys-title">
+            <article class="card card--4 t-scroll-reveal" aria-labelledby="keys-title">
               <div class="card-text">
                 <p class="card-keys card-keys--label" data-i18n="keys.eyebrow">Cheat sheet</p>
-                <h3 id="keys-title" class="card-title" data-i18n="keys.title">Every action has a key</h3>
+                <h3 id="keys-title" class="card-title" data-i18n="keys.title">Quick shortcuts</h3>
               </div>
               <dl class="key-sheet">
                 <div>
@@ -862,9 +822,9 @@
       <section class="section scenes" aria-labelledby="scenes-title">
         <div class="content-wrap">
           <header class="section-head t-scroll-reveal">
-            <h2 id="scenes-title" class="section-title" data-i18n="scenes.title">Wherever you explain things</h2>
+            <h2 id="scenes-title" class="section-title" data-i18n="scenes.title">From lessons to live demos</h2>
             <p class="section-lead" data-i18n="scenes.lead">
-              The same few shortcuts cover a lecture, a product demo, a call, and a tutorial.
+              Pick a few shortcuts for the way you share your screen.
             </p>
           </header>
           <ul class="scene-grid" data-i18n-aria="scenes.listAria">
@@ -959,18 +919,26 @@
       <section class="section faq" id="faq" aria-labelledby="faq-title">
         <div class="content-wrap">
           <header class="section-head t-scroll-reveal">
-            <h2 id="faq-title" class="section-title section-title--sm" data-i18n="faq.title">Questions</h2>
+            <svg class="faq-sketch" viewBox="0 0 88 76" fill="none" aria-hidden="true">
+              <path d="M16 49C-3 28 17 10 43 12C79 13 76 53 42 55L22 68L25 54Z" fill="var(--brand-tint)" />
+              <g stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M41 7C13 6 -6 30 14 45Q17 48 21 49L17 63Q29 57 36 51C77 55 81 5 35 8" />
+                <path d="M27 25C28 16 44 15 44 23C44 29 35 28 35 34M35 41L35.5 41" />
+                <path d="M68 11L73 3M74 17L84 13M76 24L83 25" />
+              </g>
+            </svg>
+            <h2 id="faq-title" class="section-title section-title--sm" data-i18n="faq.title">FAQs</h2>
             <p class="section-lead" data-i18n-html="faq.lead">
-              Can’t find it here? Read the <a href="help.html">help page</a> or
-              <a href="https://github.com/ifer47/markeron/issues">open an issue</a>.
+              Still have questions?
+              <a href="help.html">Read the guide</a>
+              <a href="https://github.com/ifer47/markeron/issues">Ask on GitHub</a>
             </p>
           </header>
           <div class="faq-list">
             <details class="faq-item t-scroll-reveal" open>
               <summary data-i18n="faq.q1">What is MarkerOn for?</summary>
               <p data-i18n="faq.a1">
-                Live screen annotation for teaching, demos, meetings, and recordings. Draw over any app, then capture,
-                pin, or zoom what you are explaining.
+                Draw over any app during lessons, demos, meetings, or recordings. Pin a screenshot or zoom in to show a detail.
               </p>
             </details>
             <details class="faq-item t-scroll-reveal">
@@ -1115,6 +1083,7 @@
             <li><a href="help.html" data-i18n="nav.help">Help</a></li>
             <li><a href="#faq" data-i18n="nav.faq">FAQ</a></li>
             <li><a href="https://www.bilibili.com/video/BV17ygy67ETV" data-i18n="footer.video">Video tutorial</a></li>
+            <li><a href="previous/" data-i18n="footer.previous">Previous website</a></li>
             <li><a href="classic/" data-i18n="footer.classic">Classic website</a></li>
           </ul>
         </nav>

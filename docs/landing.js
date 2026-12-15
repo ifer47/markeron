@@ -11,39 +11,11 @@
     return Boolean(node?.closest?.('input, textarea, select, [contenteditable="true"]'))
   }
 
-  // —— Hand-drawn marks on headings ——
-  // i18n replaces the heading HTML on every locale change, so the SVGs are re-attached afterwards.
-  const CIRCLE_PATH = 'M114 7 C62 2 9 13 6 39 C3 65 58 77 108 76 C160 75 196 61 194 37 C192 15 150 3 92 9'
-  const UNDER_PATH = 'M3 9 C52 4 124 2 197 7'
-
-  function attachInk(selector, className, viewBox, d) {
-    document.querySelectorAll(selector).forEach((node) => {
-      if (node.querySelector(`.${className}`)) return
-      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
-      svg.setAttribute('class', className)
-      svg.setAttribute('viewBox', viewBox)
-      svg.setAttribute('preserveAspectRatio', 'none')
-      svg.setAttribute('aria-hidden', 'true')
-      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
-      path.setAttribute('d', d)
-      path.setAttribute('pathLength', '1')
-      svg.appendChild(path)
-      node.appendChild(svg)
+  function updateHeroLabels() {
+    document.querySelectorAll('[data-hero-toolbar] button').forEach((button) => {
+      const key = Object.keys(HERO_TOOL_KEYS).find((key) => HERO_TOOL_KEYS[key] === button.dataset.tool)
+      button.title = button.getAttribute('aria-label') + (key ? ` (${key})` : '')
     })
-  }
-
-  function decorateInk() {
-    attachInk('.ink-circle', 'ink-circle__svg', '0 0 200 80', CIRCLE_PATH)
-    attachInk('.ink-under', 'ink-under__svg', '0 0 200 12', UNDER_PATH)
-  }
-
-  // —— Header shadow once the page scrolls ——
-  function initHeader() {
-    const header = document.querySelector('.site-header')
-    if (!header) return
-    const update = () => header.classList.toggle('is-scrolled', window.scrollY > 8)
-    update()
-    window.addEventListener('scroll', update, { passive: true })
   }
 
   // —— Hero: a real drawing surface with a subset of MarkerOn's tools ——
@@ -54,9 +26,14 @@
     const hero = document.querySelector('[data-hero]')
     const canvas = document.querySelector('[data-hero-canvas]')
     const toolbar = document.querySelector('[data-hero-toolbar]')
-    if (!hero || !canvas || !toolbar || !canvas.getContext) return
+    const art = document.querySelector('.landscape-art')
+    if (!hero || !canvas || !toolbar || !canvas.getContext || !art) return
 
     const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    const undoButton = toolbar.querySelector('[data-action="undo"]')
+    const clearButton = toolbar.querySelector('[data-action="clear"]')
+    const sample = art.querySelector('.sample-ink')
     const swatches = Array.from(toolbar.querySelectorAll('[data-color]'))
     const strokes = []
     let lasers = []
@@ -68,6 +45,7 @@
     let height = 0
     let heroVisible = true
     let laserFrame = 0
+    let frame
 
     function setDrawable() {
       hero.classList.toggle('is-drawable', finePointer.matches)
@@ -77,6 +55,8 @@
 
     function resize() {
       const rect = hero.getBoundingClientRect()
+      const image = art.getBoundingClientRect()
+      frame = { x: image.left - rect.left, y: image.top - rect.top, width: image.width }
       dpr = Math.min(window.devicePixelRatio || 1, 2)
       width = rect.width
       height = rect.height
@@ -134,6 +114,13 @@
 
     function drawStroke(stroke) {
       ctx.save()
+      // Keep marks on the same part of the landscape through a crop or locale change.
+      if (stroke.frame && stroke.frame !== frame) {
+        const scale = frame.width / stroke.frame.width
+        ctx.translate(frame.x, frame.y)
+        ctx.scale(scale, scale)
+        ctx.translate(-stroke.frame.x, -stroke.frame.y)
+      }
       ctx.lineCap = 'round'
       ctx.lineJoin = 'round'
       if (stroke.tool === 'pen') {
@@ -180,6 +167,11 @@
       ctx.restore()
     }
 
+    function updateActions() {
+      undoButton.disabled = !strokes.length
+      clearButton.disabled = !strokes.length && !sample?.isConnected
+    }
+
     function render() {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       ctx.clearRect(0, 0, width, height)
@@ -202,7 +194,8 @@
     }
 
     hero.addEventListener('pointerdown', (event) => {
-      if (!finePointer.matches || event.pointerType === 'touch' || event.button !== 0) return
+      if (current || !event.isPrimary || event.button !== 0) return
+      if (event.pointerType === 'touch' && !event.target.closest('[data-drawing-area]')) return
       if (event.target.closest('a, button, input, label, summary, [data-hero-toolbar]')) return
       event.preventDefault()
       hero.setPointerCapture(event.pointerId)
@@ -216,12 +209,14 @@
       } else {
         current = { tool, color, a: point, b: point }
       }
+      current.pointerId = event.pointerId
+      if (art.contains(event.target)) current.frame = frame
       markUsed()
       render()
     })
 
     hero.addEventListener('pointermove', (event) => {
-      if (!current) return
+      if (current?.pointerId !== event.pointerId) return
       const point = localPoint(event)
       if (current.points) current.points.push(point)
       else current.b = point
@@ -229,13 +224,14 @@
       else render()
     })
 
-    function finish() {
-      if (!current) return
+    function finish(event) {
+      if (current?.pointerId !== event.pointerId) return
       if (current.tool !== 'laser') {
         const tiny = current.a && Math.hypot(current.b.x - current.a.x, current.b.y - current.a.y) < 3
         if (!tiny) strokes.push(current)
       }
       current = null
+      updateActions()
       render()
     }
     hero.addEventListener('pointerup', finish)
@@ -262,12 +258,15 @@
 
     function undo() {
       strokes.pop()
+      updateActions()
       render()
     }
 
     function clear() {
       strokes.length = 0
       lasers = []
+      sample?.remove()
+      updateActions()
       render()
     }
 
@@ -306,6 +305,7 @@
     if ('ResizeObserver' in window) new ResizeObserver(resize).observe(hero)
     else window.addEventListener('resize', resize)
     setTool('pen')
+    updateActions()
     resize()
   }
 
@@ -573,9 +573,8 @@
   }
 
   function init() {
-    decorateInk()
-    document.addEventListener('markeron:locale', decorateInk)
-    initHeader()
+    updateHeroLabels()
+    document.addEventListener('markeron:locale', updateHeroLabels)
     initHeroCanvas()
     initToolDemo()
     initPinDemo()

@@ -158,6 +158,63 @@
     });
   }
 
+  // —— Hand-drawn marks on headings ——
+  // i18n replaces the heading HTML on every locale change, so the SVGs are re-attached afterwards.
+  const UNDER_PATH = 'M2 10 Q91 -2 198 5 Q147 5 82 11';
+
+  function attachInk(selector, className, viewBox, d) {
+    document.querySelectorAll(selector).forEach((node) => {
+      if (node.querySelector(`.${className}`)) return;
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('class', className);
+      svg.setAttribute('viewBox', viewBox);
+      svg.setAttribute('preserveAspectRatio', 'none');
+      svg.setAttribute('aria-hidden', 'true');
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', d);
+      svg.appendChild(path);
+      node.appendChild(svg);
+    });
+  }
+
+  function decorateHeadings() {
+    attachInk('.ink-under', 'ink-under__svg', '0 0 200 12', UNDER_PATH);
+  }
+
+  // —— Header shadow once the page scrolls ——
+  function initHeader() {
+    const header = document.querySelector('.site-header');
+    if (!header) return;
+    const update = () => header.classList.toggle('is-scrolled', window.scrollY > 8);
+    update();
+    window.addEventListener('scroll', update, { passive: true });
+
+    const toggle = header.querySelector('.nav-toggle');
+    const links = header.querySelector('.nav-links');
+    if (!toggle || !links) return;
+    function setMenu(open) {
+      toggle.setAttribute('aria-expanded', String(open));
+      links.classList.toggle('is-open', open);
+    }
+    toggle.addEventListener('click', () => {
+      const open = !links.classList.contains('is-open');
+      setMenu(open);
+      if (open) links.querySelector('a')?.focus({ preventScroll: true });
+    });
+    document.addEventListener('click', (event) => {
+      if (!toggle.contains(event.target)) setMenu(false);
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && links.classList.contains('is-open')) {
+        setMenu(false);
+        toggle.focus();
+      }
+    });
+    document.addEventListener('focusin', (event) => {
+      if (!header.contains(event.target)) setMenu(false);
+    });
+  }
+
   function initHelpTocSpy() {
     if (document.body?.dataset?.page !== 'help') return;
 
@@ -178,50 +235,41 @@
       links.forEach((link) => {
         const match = link.getAttribute('href') === `#${id}`;
         link.classList.toggle('is-active', match);
-        if (match) link.setAttribute('aria-current', 'true');
-        else link.removeAttribute('aria-current');
+        if (match) {
+          link.setAttribute('aria-current', 'location');
+        } else link.removeAttribute('aria-current');
       });
     }
 
-    setActive(sections[0].el.id);
-
-    const navOffset = () => {
-      const raw = getComputedStyle(document.documentElement).getPropertyValue('--nav-height');
-      const nav = parseFloat(raw) || 60;
-      return nav + 12;
-    };
-
-    links.forEach((link) => {
-      link.addEventListener('click', (event) => {
-        const id = link.getAttribute('href')?.slice(1);
-        const target = id ? document.getElementById(id) : null;
-        if (!target) return;
-        event.preventDefault();
-        const top = target.getBoundingClientRect().top + window.scrollY - navOffset();
-        window.scrollTo({ top: Math.max(0, top), behavior: reduce.matches ? 'auto' : 'smooth' });
-        history.replaceState(null, '', `#${id}`);
-        setActive(id);
-      });
-    });
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const visible = entries
-          .filter((entry) => entry.isIntersecting)
-          .sort((a, b) => b.intersectionRatio - a.intersectionRatio);
-        if (!visible.length) return;
-        setActive(visible[0].target.id);
-      },
-      {
-        rootMargin: '-18% 0px -62% 0px',
-        threshold: [0.08, 0.2, 0.4],
-      },
-    );
-
-    sections.forEach(({ el }) => observer.observe(el));
+    const header = document.querySelector('.site-header');
+    const toc = document.querySelector('.help-toc');
+    let previous;
+    function update() {
+      const edge = header.offsetHeight + toc.offsetHeight + 32;
+      let active = sections[0].el;
+      for (const { el } of sections) {
+        if (el.getBoundingClientRect().top > edge) break;
+        active = el;
+      }
+      if (window.scrollY + innerHeight >= document.documentElement.scrollHeight - 2) {
+        active = sections[sections.length - 1].el;
+      }
+      if (previous !== active) {
+        previous = active;
+        setActive(active.id);
+      }
+    }
+    update();
+    window.addEventListener('scroll', update, { passive: true });
+    window.addEventListener('resize', update);
+    window.addEventListener('hashchange', update);
+    document.addEventListener('markeron:locale', update);
   }
 
   function init() {
+    initHeader();
+    decorateHeadings();
+    document.addEventListener('markeron:locale', decorateHeadings);
     initHeroStagger();
     initScrollReveal();
     initAvatarGroups();

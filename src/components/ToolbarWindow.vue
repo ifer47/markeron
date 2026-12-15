@@ -354,6 +354,7 @@ onUnmounted(() => {
       @select-tool="emitToolbarAction({ type: 'selectTool', tool: $event })"
       @select-color="emitToolbarAction({ type: 'selectColor', color: $event })"
       @select-fill-color="emitToolbarAction({ type: 'selectFillColor', color: $event })"
+      @start-eyedropper="emitToolbarAction({ type: 'startEyedropper', target: $event })"
       @reorder-colors="onReorderColors"
       @replace-color="onReplaceColor"
       @record-recent-color="onRecordRecentColor"

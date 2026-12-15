@@ -13,6 +13,16 @@ export const MOSAIC_TILE_MAX_PX = 18
 /** Cells across the short side of the shape. */
 export const MOSAIC_TILES_PER_SHORT_SIDE = 16
 
+export type MosaicGrain = 'fine' | 'medium' | 'coarse'
+
+export const MOSAIC_GRAIN_PRESETS: readonly MosaicGrain[] = ['fine', 'medium', 'coarse']
+
+const MOSAIC_GRAIN_PARAMS: Record<MosaicGrain, { min: number; max: number; perShortSide: number }> = {
+  fine: { min: 4, max: 11, perShortSide: 26 },
+  medium: { min: MOSAIC_TILE_MIN_PX, max: MOSAIC_TILE_MAX_PX, perShortSide: MOSAIC_TILES_PER_SHORT_SIDE },
+  coarse: { min: 10, max: 28, perShortSide: 10 },
+}
+
 export interface MosaicRect {
   x: number
   y: number
@@ -20,12 +30,13 @@ export interface MosaicRect {
   height: number
 }
 
-/** Tile size in CSS px for a shape of `width` × `height`. */
-export function mosaicTileSize(width: number, height: number): number {
+/** Tile size in CSS px for a shape of `width` × `height` at `grain`. */
+export function mosaicTileSize(width: number, height: number, grain: MosaicGrain = 'medium'): number {
+  const params = MOSAIC_GRAIN_PARAMS[grain] ?? MOSAIC_GRAIN_PARAMS.medium
   const shortSide = Math.min(Math.abs(width), Math.abs(height))
-  if (!Number.isFinite(shortSide) || shortSide <= 0) return MOSAIC_TILE_MIN_PX
-  const tile = shortSide / MOSAIC_TILES_PER_SHORT_SIDE
-  return Math.min(MOSAIC_TILE_MAX_PX, Math.max(MOSAIC_TILE_MIN_PX, tile))
+  if (!Number.isFinite(shortSide) || shortSide <= 0) return params.min
+  const tile = shortSide / params.perShortSide
+  return Math.min(params.max, Math.max(params.min, tile))
 }
 
 /** Cell counts for a shape of `width` × `height` at `tile`; always at least 1×1. */

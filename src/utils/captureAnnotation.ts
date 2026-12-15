@@ -1,7 +1,10 @@
 import type { Component } from 'vue'
 import { ArrowUpRight, Circle, Grid3x3, Highlighter, ListOrdered, MousePointer2, Pen, Square, Type } from '@lucide/vue'
-import type { Tool } from '../composables/drawingTypes'
-import { WIDTH_PRESETS } from '../constants/tools'
+import type { StrokeDashStyle, TextOutlineColorMode, Tool } from '../composables/drawingTypes'
+import type { StampKind } from '../constants/stamp'
+import { WIDTH_PRESETS, type ToolLineWidths } from '../constants/tools'
+import { MAX_RECENT_COLORS } from './colorOrder'
+import type { MosaicGrain } from './mosaic'
 import type { Rect } from './captureGeometry'
 
 /**
@@ -73,12 +76,74 @@ export function nearestCaptureWidthIndex(width: number): number {
   return best
 }
 
-/** Whether the floating secondary property bar (width + color) should be visible. */
+/** Whether the floating secondary property bar (width/grain + style + color) should be visible. */
 export function shouldShowCaptureSubBar(tool: CaptureAnnotationTool | null, hasSelectedObjects = false): boolean {
   if (!tool) return false
   if (tool === 'select') return hasSelectedObjects
-  if (tool === 'mosaic') return false
   return true
+}
+
+/**
+ * In-memory capture tool preferences shared across consecutive Alt+S sessions
+ * during the app lifetime, completely isolated from Ctrl+Shift+D and config.json.
+ */
+export interface CaptureToolMemory {
+  color: string | null
+  recentColors: string[]
+  lineWidths: ToolLineWidths | null
+  shapeFill: number
+  shapeBorderless: boolean
+  shapeDashStyle: StrokeDashStyle
+  mosaicGrain: MosaicGrain
+  textOutlineEnabled: boolean
+  textOutlineColorMode: TextOutlineColorMode
+  textOutlineColor: string
+  stampKind: StampKind
+}
+
+function createDefaultCaptureToolMemory(): CaptureToolMemory {
+  return {
+    color: null,
+    recentColors: [],
+    lineWidths: null,
+    shapeFill: 0,
+    shapeBorderless: false,
+    shapeDashStyle: 'solid',
+    mosaicGrain: 'medium',
+    textOutlineEnabled: true,
+    textOutlineColorMode: 'auto',
+    textOutlineColor: '#FFFFFF',
+    stampKind: 'number',
+  }
+}
+
+let captureToolMemory: CaptureToolMemory = createDefaultCaptureToolMemory()
+
+export function getCaptureToolMemory(): Readonly<CaptureToolMemory> {
+  return captureToolMemory
+}
+
+export function updateCaptureToolMemory(patch: Partial<CaptureToolMemory>): void {
+  captureToolMemory = {
+    ...captureToolMemory,
+    ...patch,
+    ...(patch.lineWidths ? { lineWidths: { ...patch.lineWidths } } : {}),
+    ...(patch.recentColors ? { recentColors: patch.recentColors.slice(0, MAX_RECENT_COLORS) } : {}),
+  }
+}
+
+export function recordCaptureRecentColor(color: string): string[] {
+  const upper = color.trim().toUpperCase()
+  const next = [upper, ...captureToolMemory.recentColors.filter((c) => c.toUpperCase() !== upper)].slice(
+    0,
+    MAX_RECENT_COLORS,
+  )
+  captureToolMemory = { ...captureToolMemory, recentColors: next }
+  return next
+}
+
+export function resetCaptureToolMemory(): void {
+  captureToolMemory = createDefaultCaptureToolMemory()
 }
 
 /** Default save-dialog filename for a capture: `MarkerOn-YYYYMMDD-HHmmss.png`. */
@@ -153,6 +218,59 @@ export function computeCaptureBarLayout(opts: CaptureBarLayoutOptions): CaptureB
   }
 }
 
+export interface CaptureColorPickerPositionOptions {
+  anchorRect: Rect
+  panelWidth: number
+  panelHeight: number
+  viewportWidth: number
+  viewportHeight: number
+  gap?: number
+}
+
+/**
+ * Place the floating color picker popover near `anchorRect` without clipping
+ * past any viewport edge (prefers below, flips above when tight, clamps inside).
+ */
+export function computeColorPickerPosition(opts: CaptureColorPickerPositionOptions): { left: number; top: number } {
+  const gap = opts.gap ?? 8
+  const { anchorRect, panelWidth, panelHeight, viewportWidth, viewportHeight } = opts
+
+  let top = anchorRect.y + anchorRect.height + gap
+  if (top + panelHeight > viewportHeight - gap) {
+    const aboveTop = anchorRect.y - gap - panelHeight
+    if (aboveTop >= gap) {
+      top = aboveTop
+    } else {
+      top = Math.max(gap, viewportHeight - panelHeight - gap)
+    }
+  }
+
+  const desiredLeft = anchorRect.x + anchorRect.width - panelWidth
+  const maxLeft = Math.max(gap, viewportWidth - panelWidth - gap)
+  const left = Math.min(Math.max(desiredLeft, gap), maxLeft)
+
+  return { left: Math.round(left), top: Math.round(top) }
+}
+
+/** Clamp a manually dragged capture toolbar inside the viewport. */
+export function clampToolbarPosition(opts: {
+  x: number
+  y: number
+  width: number
+  height: number
+  viewportWidth: number
+  viewportHeight: number
+  gap?: number
+}): { x: number; y: number } {
+  const gap = opts.gap ?? 8
+  const maxX = Math.max(gap, opts.viewportWidth - opts.width - gap)
+  const maxY = Math.max(gap, opts.viewportHeight - opts.height - gap)
+  return {
+    x: Math.round(Math.min(Math.max(opts.x, gap), maxX)),
+    y: Math.round(Math.min(Math.max(opts.y, gap), maxY)),
+  }
+}
+
 export interface CaptureKeyContext {
   key: string
   ctrlKey: boolean
@@ -162,12 +280,17 @@ export interface CaptureKeyContext {
   isMac: boolean
   hasSelection: boolean
   isTextEditing: boolean
+  isColorPickerOpen?: boolean
+  eyedropperActive?: boolean
   activeTool: CaptureAnnotationTool | null
   hasSelectedObjects: boolean
 }
 
 export type CaptureKeyAction =
   | { type: 'cancelText' }
+  | { type: 'cancelColorPicker' }
+  | { type: 'cancelEyedropper' }
+  | { type: 'copyEyedropperColor' }
   | { type: 'clearSelectedObjects' }
   | { type: 'cancelCapture' }
   | { type: 'copy' }
@@ -175,9 +298,14 @@ export type CaptureKeyAction =
   | { type: 'undo' }
   | { type: 'redo' }
   | { type: 'deleteSelected' }
+  | { type: 'duplicateSelected' }
+  | { type: 'nudgeSelected'; dx: number; dy: number }
   | { type: 'selectTool'; tool: CaptureAnnotationTool }
+  | { type: 'resetStamp' }
+  | { type: 'toggleEyedropper' }
   | { type: 'stepColor'; direction: 1 | -1 }
   | { type: 'cycleFill'; direction: 1 | -1 }
+  | { type: 'toggleBorderless' }
   | { type: 'cycleDash'; direction: 1 | -1 }
   | { type: 'none' }
 
@@ -205,18 +333,31 @@ export function resolveCaptureKeyAction(ctx: CaptureKeyContext): CaptureKeyActio
 
   if (ctx.key === 'Escape') {
     if (ctx.isTextEditing) return { type: 'cancelText' }
+    if (ctx.isColorPickerOpen) return { type: 'cancelColorPicker' }
+    if (ctx.eyedropperActive) return { type: 'cancelEyedropper' }
     if (ctx.hasSelectedObjects) return { type: 'clearSelectedObjects' }
     return { type: 'cancelCapture' }
   }
 
-  // While typing in TextBox, keep printable keys, Backspace/Delete, and Enter inside the editor.
-  if (ctx.isTextEditing) {
+  // While typing in TextBox or editing custom color inputs, keep keys inside the editor.
+  if (ctx.isTextEditing || ctx.isColorPickerOpen) {
+    return { type: 'none' }
+  }
+
+  if (ctx.eyedropperActive) {
+    if (!mod && !ctx.altKey && !ctx.shiftKey && lower === 'i') {
+      return { type: 'cancelEyedropper' }
+    }
+    if (!mod && !ctx.altKey && !ctx.shiftKey && lower === 'c') {
+      return { type: 'copyEyedropperColor' }
+    }
     return { type: 'none' }
   }
 
   if (mod && !ctx.altKey) {
     if (lower === 'c' && ctx.hasSelection) return { type: 'copy' }
     if (lower === 's' && ctx.hasSelection) return { type: 'save' }
+    if (lower === 'd' && !ctx.shiftKey && ctx.hasSelectedObjects) return { type: 'duplicateSelected' }
     if (lower === 'z') return ctx.shiftKey ? { type: 'redo' } : { type: 'undo' }
     if (lower === 'y' && !ctx.shiftKey) return { type: 'redo' }
     return { type: 'none' }
@@ -232,15 +373,37 @@ export function resolveCaptureKeyAction(ctx: CaptureKeyContext): CaptureKeyActio
     return { type: 'deleteSelected' }
   }
 
+  if (ctx.hasSelectedObjects) {
+    const step = ctx.shiftKey ? 10 : 1
+    if (ctx.key === 'ArrowUp') return { type: 'nudgeSelected', dx: 0, dy: -step }
+    if (ctx.key === 'ArrowDown') return { type: 'nudgeSelected', dx: 0, dy: step }
+    if (ctx.key === 'ArrowLeft') return { type: 'nudgeSelected', dx: -step, dy: 0 }
+    if (ctx.key === 'ArrowRight') return { type: 'nudgeSelected', dx: step, dy: 0 }
+  }
+
+  if (ctx.shiftKey && lower === 'n' && ctx.hasSelection) {
+    return { type: 'resetStamp' }
+  }
+
   if (!ctx.shiftKey && lower in TOOL_KEY_MAP) {
     return { type: 'selectTool', tool: TOOL_KEY_MAP[lower] }
   }
 
   if (ctx.activeTool) {
+    if (!ctx.shiftKey && lower === 'i' && ctx.activeTool !== 'mosaic' && ctx.hasSelection) {
+      return { type: 'toggleEyedropper' }
+    }
     if (!ctx.shiftKey && lower === 'q') return { type: 'stepColor', direction: -1 }
     if (!ctx.shiftKey && lower === 'e') return { type: 'stepColor', direction: 1 }
     if (lower === 'f' && (ctx.activeTool === 'rect' || ctx.activeTool === 'ellipse' || ctx.hasSelectedObjects)) {
       return { type: 'cycleFill', direction: ctx.shiftKey ? -1 : 1 }
+    }
+    if (
+      !ctx.shiftKey &&
+      lower === 'b' &&
+      (ctx.activeTool === 'rect' || ctx.activeTool === 'ellipse' || ctx.hasSelectedObjects)
+    ) {
+      return { type: 'toggleBorderless' }
     }
     if (lower === 'd') {
       return { type: 'cycleDash', direction: ctx.shiftKey ? -1 : 1 }

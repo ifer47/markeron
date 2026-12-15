@@ -41,6 +41,7 @@ export type ToolbarAction =
   | { type: 'selectAll' }
   | { type: 'selectColor'; color: string }
   | { type: 'selectFillColor'; color: string | null }
+  | { type: 'startEyedropper'; target: 'stroke' | 'fill' }
   | { type: 'updateLineWidth'; width: number }
   | { type: 'updateTextOutline'; textOutline: TextOutlineStyle }
   | { type: 'undo' }

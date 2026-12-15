@@ -2,19 +2,20 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { convertFileSrc, invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { Copy, Download, Pin, Trash2, Undo2, X } from '@lucide/vue'
+import { Copy, Download, GripVertical, Pin, Pipette, Plus, Redo2, RotateCcw, Trash2, Undo2, X } from '@lucide/vue'
 import { useI18n } from '../i18n'
+import ColorPickerPanel from './ColorPickerPanel.vue'
 import TextBox from './TextBox.vue'
 import { useDrawing, type DrawAction, type MosaicSampleMode } from '../composables/useDrawing'
 import type { TextOutlineStyle } from '../composables/drawingTypes'
 import { COLOR_PALETTE } from '../constants/colors'
 import { stampFontSizeFromWidth, stampLabel, type StampKind } from '../constants/stamp'
-import { createDefaultTextOutline } from '../constants/textOutline'
+import { createDefaultTextOutline, resolveTextOutlineColor } from '../constants/textOutline'
 import {
   WIDTH_PRESETS,
+  createDefaultLineWidths,
   nextShapeFill,
   nextStrokeDashStyle,
-  resolveLineWidths,
   textSizeForLineWidth,
 } from '../constants/tools'
 import {
@@ -23,10 +24,15 @@ import {
   CAPTURE_TOOL_DEFS,
   CAPTURE_WIDTH_PRESETS,
   captureFileName,
+  clampToolbarPosition,
   computeCaptureBarLayout,
+  computeColorPickerPosition,
+  getCaptureToolMemory,
   nearestCaptureWidthIndex,
+  recordCaptureRecentColor,
   resolveCaptureKeyAction,
   shouldShowCaptureSubBar,
+  updateCaptureToolMemory,
   type CaptureAnnotationTool,
 } from '../utils/captureAnnotation'
 import {
@@ -43,9 +49,10 @@ import {
   type Rect,
   type ResizeHandle,
 } from '../utils/captureGeometry'
+import { rgbToHex } from '../utils/colorMath'
 import { resolveColorPalette, stepPaletteColor } from '../utils/colorOrder'
 import { resolveInkTaper } from '../utils/inkTaper'
-import type { MosaicRect } from '../utils/mosaic'
+import { MOSAIC_GRAIN_PRESETS, type MosaicGrain, type MosaicRect } from '../utils/mosaic'
 import { noteStableViewportSample } from '../utils/overlayViewport'
 import { isMacOS } from '../utils/platform'
 import { parseZoomFrame } from '../utils/staticZoom'
@@ -80,6 +87,7 @@ const { t } = useI18n()
 const isMac = isMacOS()
 const saveShortcutLabel = computed(() => (isMac ? '⌘S' : 'Ctrl+S'))
 const undoShortcutLabel = computed(() => (isMac ? '⌘Z' : 'Ctrl+Z'))
+const redoShortcutLabel = computed(() => (isMac ? '⌘⇧Z' : 'Ctrl+Y'))
 
 const viewportWidth = ref(window.innerWidth)
 const viewportHeight = ref(window.innerHeight)
@@ -122,8 +130,26 @@ const pinShortcut = ref('Alt+D')
 const historyCanvasRef = ref<HTMLCanvasElement | null>(null)
 const previewCanvasRef = ref<HTMLCanvasElement | null>(null)
 const toolbarRef = ref<HTMLDivElement | null>(null)
+const toolbarStackRef = ref<HTMLDivElement | null>(null)
+const subbarRef = ref<HTMLDivElement | null>(null)
 const measuredToolbarWidth = ref(580)
 const textBoxRef = ref<InstanceType<typeof TextBox> | null>(null)
+
+/** Manual toolbar position when dragged by the user; null = auto-follow selection. */
+const toolbarManualPos = ref<Point | null>(null)
+let toolbarDragCleanup: (() => void) | null = null
+
+/** Fixed viewport coordinates for the color picker popover so it never clips off-screen. */
+const colorPickerPos = ref<{ left: number; top: number } | null>(null)
+
+/** Brief toast feedback pill for keyboard/wheel style changes and copy actions. */
+const captureToast = ref('')
+let captureToastTimer: ReturnType<typeof setTimeout> | null = null
+
+/** Instant dark hover tooltip for capture toolbar buttons (delegated via data-tooltip). */
+const hoveredTooltip = ref<{ label: string; shortcut?: string; x: number; y: number; above: boolean } | null>(null)
+let tooltipTargetEl: HTMLElement | null = null
+let tooltipShowTimer: ReturnType<typeof setTimeout> | null = null
 
 const activeAnnotationTool = ref<CaptureAnnotationTool | null>(null)
 const paletteColors = ref<string[]>([...COLOR_PALETTE])
@@ -136,9 +162,23 @@ let savedRectFill = 0
 let savedRectBorderless = false
 
 /** Capture-local stamp counters so each Alt+S starts cleanly at 1 / A. */
-let captureStampKind: StampKind = 'number'
-let captureStampNextNumber = 1
-let captureStampNextLetter = 1
+const captureStampKind = ref<StampKind>('number')
+const captureStampNextNumber = ref(1)
+const captureStampNextLetter = ref(1)
+
+/** Custom color picker popover & live screen loupe (eyedropper + selection resize). */
+const customColorPickerOpen = ref(false)
+const colorPickerTarget = ref<'color' | 'textOutline'>('color')
+const captureRecentColors = ref<string[]>([])
+const eyedropperActive = ref(false)
+const loupePos = ref<Point | null>(null)
+const loupeColor = ref<string | null>(null)
+const loupeCanvasRef = ref<HTMLCanvasElement | null>(null)
+let loupeSampleSeq = 0
+let lastLoupeSampleAt = 0
+const EYEDROPPER_PATCH_PX = 11
+const EYEDROPPER_LOUPE_SIZE = 88
+const EYEDROPPER_THROTTLE_MS = 32
 
 const textBoxPos = ref<Point | null>(null)
 const textBoxInitialText = ref('')
@@ -269,11 +309,116 @@ const hasSelection = computed(() => {
 })
 
 const hasSelectedObjects = computed(() => drawing.selectedActions.value.length > 0)
+const hasSelectedFillable = computed(() =>
+  drawing.selectedActions.value.some((a) => a.tool === 'rect' || a.tool === 'ellipse'),
+)
+const hasSelectedDashable = computed(() =>
+  drawing.selectedActions.value.some(
+    (a) => a.tool === 'rect' || a.tool === 'ellipse' || a.tool === 'arrow' || a.tool === 'pen',
+  ),
+)
 const showSubBar = computed(() => shouldShowCaptureSubBar(activeAnnotationTool.value, hasSelectedObjects.value))
+const isMosaicTool = computed(() => activeAnnotationTool.value === 'mosaic')
+const showShapeFillControls = computed(
+  () =>
+    activeAnnotationTool.value === 'rect' ||
+    activeAnnotationTool.value === 'ellipse' ||
+    (activeAnnotationTool.value === 'select' && hasSelectedFillable.value),
+)
+const showDashControl = computed(
+  () =>
+    activeAnnotationTool.value === 'rect' ||
+    activeAnnotationTool.value === 'ellipse' ||
+    activeAnnotationTool.value === 'arrow' ||
+    activeAnnotationTool.value === 'pen' ||
+    (activeAnnotationTool.value === 'select' && hasSelectedDashable.value),
+)
+const activeShapeFill = computed(() => {
+  if (activeAnnotationTool.value === 'select' && hasSelectedFillable.value) {
+    const first = drawing.selectedActions.value.find((a) => a.tool === 'rect' || a.tool === 'ellipse')
+    if (first) return first.fillMode === 'mosaic' ? 0 : (first.fill ?? 0)
+  }
+  return drawing.shapeFill.value
+})
+const activeShapeBorderless = computed(() => {
+  if (activeAnnotationTool.value === 'select' && hasSelectedFillable.value) {
+    const first = drawing.selectedActions.value.find((a) => a.tool === 'rect' || a.tool === 'ellipse')
+    if (first) return !!first.borderless
+  }
+  return drawing.shapeBorderless.value
+})
+const activeDashStyle = computed(() => {
+  if (activeAnnotationTool.value === 'select' && hasSelectedDashable.value) {
+    const first = drawing.selectedActions.value.find(
+      (a) => a.tool === 'rect' || a.tool === 'ellipse' || a.tool === 'arrow' || a.tool === 'pen',
+    )
+    if (first) return first.dashStyle ?? 'solid'
+  }
+  return drawing.shapeDashStyle.value
+})
+const fillControlTitle = computed(() => {
+  const fill = activeShapeFill.value
+  const label = fill >= 1 ? t('capture.fillSolid') : fill > 0 ? t('capture.fillTranslucent') : t('capture.fillOutline')
+  return t('toolbar.shortcutTooltip', { label, shortcut: 'F' })
+})
+const dashControlTitle = computed(() => {
+  const style = activeDashStyle.value
+  const label =
+    style === 'dashed' ? t('capture.dashDashed') : style === 'dotted' ? t('capture.dashDotted') : t('capture.dashSolid')
+  return t('toolbar.shortcutTooltip', { label, shortcut: 'D' })
+})
+const isCustomColorActive = computed(
+  () => !paletteColors.value.some((c) => c.toUpperCase() === drawing.currentColor.value.toUpperCase()),
+)
+const resolvedTextOutlineColor = computed(() => resolveTextOutlineColor(textOutline.value, drawing.currentColor.value))
+const colorPickerInitialColor = computed(() =>
+  colorPickerTarget.value === 'textOutline' ? resolvedTextOutlineColor.value : drawing.currentColor.value,
+)
+const nextCaptureStampLabel = computed(() =>
+  captureStampKind.value === 'number'
+    ? stampLabel('number', captureStampNextNumber.value)
+    : stampLabel('letter', captureStampNextLetter.value),
+)
+const canResetCaptureStamp = computed(() =>
+  captureStampKind.value === 'number' ? captureStampNextNumber.value > 1 : captureStampNextLetter.value > 1,
+)
 const activeWidthIndex = computed(() => nearestCaptureWidthIndex(drawing.lineWidth.value))
 const isTextOrStampTool = computed(
   () => activeAnnotationTool.value === 'text' || activeAnnotationTool.value === 'stamp',
 )
+const showLoupe = computed(() => {
+  if (eyedropperActive.value && loupePos.value) return true
+  if ((drag.value?.type === 'new' || drag.value?.type === 'resize') && drag.value.moved && loupePos.value) return true
+  return false
+})
+const loupeCoordsLabel = computed(() => {
+  const p = loupePos.value
+  if (!p) return ''
+  return `${Math.round(p.x * deviceScale.value)}, ${Math.round(p.y * deviceScale.value)}`
+})
+const eyedropperLoupeStyle = computed(() => {
+  const p = loupePos.value
+  if (!p) return {}
+  const offset = 18
+  const loupeW = 104
+  const loupeH = 122
+  const left = p.x + offset + loupeW > viewportWidth.value - 8 ? Math.max(8, p.x - offset - loupeW) : p.x + offset
+  const top = p.y + offset + loupeH > viewportHeight.value - 8 ? Math.max(8, p.y - offset - loupeH) : p.y + offset
+  return { left: `${Math.round(left)}px`, top: `${Math.round(top)}px` }
+})
+const colorPickerStyle = computed(() => {
+  const pos = colorPickerPos.value
+  if (!pos) return undefined
+  return { left: `${pos.left}px`, top: `${pos.top}px` }
+})
+const hoveredTooltipStyle = computed(() => {
+  const tip = hoveredTooltip.value
+  if (!tip) return undefined
+  return {
+    left: `${Math.round(tip.x)}px`,
+    top: `${Math.round(tip.y)}px`,
+  }
+})
 
 const captureDrawTools = computed(() =>
   CAPTURE_DRAW_TOOL_DEFS.map((def) => ({
@@ -385,6 +530,7 @@ watch([viewportWidth, viewportHeight, deviceScale], () => {
 })
 
 const cursor = computed(() => {
+  if (eyedropperActive.value) return 'crosshair'
   if (drag.value?.type === 'resize') return handleCursor(drag.value.handle)
   if (hoverHandle.value) return handleCursor(hoverHandle.value)
   if (activeAnnotationTool.value) {
@@ -416,6 +562,30 @@ const barLayout = computed(() => {
 const toolbarTop = computed(() => `${barLayout.value.top}px`)
 const toolbarOffset = computed(() => barLayout.value.offsetX)
 const subBarAbove = computed(() => barLayout.value.subBarAbove)
+const effectiveSubBarAbove = computed(() => {
+  const manual = toolbarManualPos.value
+  if (manual) {
+    return showSubBar.value && manual.y + 46 + 6 + 40 > viewportHeight.value - 8
+  }
+  return subBarAbove.value
+})
+const toolbarWrapStyle = computed(() => {
+  const manual = toolbarManualPos.value
+  if (manual) {
+    const height = showSubBar.value ? 92 : 46
+    const clampedY = Math.max(8, Math.min(manual.y, viewportHeight.value - height - 8))
+    return {
+      left: `${manual.x}px`,
+      top: `${clampedY}px`,
+      right: 'auto',
+      justifyContent: 'flex-start',
+    }
+  }
+  return { top: toolbarTop.value }
+})
+const toolbarStackStyle = computed(() =>
+  toolbarManualPos.value ? { transform: 'none' } : { transform: `translateX(${toolbarOffset.value}px)` },
+)
 
 const sizeHintStyle = computed(() => {
   const rect = selection.value
@@ -471,21 +641,408 @@ function updateViewport() {
   deviceScale.value = window.devicePixelRatio || 1
 }
 
+function showCaptureToast(message: string) {
+  if (!message) return
+  captureToast.value = message
+  if (captureToastTimer) clearTimeout(captureToastTimer)
+  captureToastTimer = setTimeout(() => {
+    captureToastTimer = null
+    captureToast.value = ''
+  }, 900)
+}
+
+function hideToolbarTooltip() {
+  tooltipTargetEl = null
+  if (tooltipShowTimer) {
+    clearTimeout(tooltipShowTimer)
+    tooltipShowTimer = null
+  }
+  hoveredTooltip.value = null
+}
+
+function showTooltipForElement(el: HTMLElement) {
+  const label = el.dataset.tooltip
+  if (!label) {
+    hideToolbarTooltip()
+    return
+  }
+  const shortcut = el.dataset.tooltipKey || undefined
+  const rect = el.getBoundingClientRect()
+  const above = rect.top >= 40
+  const x = Math.min(Math.max(rect.left + rect.width / 2, 72), Math.max(72, viewportWidth.value - 72))
+  const y = above ? rect.top - 8 : rect.bottom + 8
+  hoveredTooltip.value = { label, shortcut, x, y, above }
+}
+
+function onToolbarPointerOver(event: PointerEvent) {
+  const el = (event.target as HTMLElement | null)?.closest('button[data-tooltip]') as HTMLElement | null
+  if (!el) {
+    hideToolbarTooltip()
+    return
+  }
+  if (el === tooltipTargetEl) return
+  tooltipTargetEl = el
+  if (tooltipShowTimer) {
+    clearTimeout(tooltipShowTimer)
+    tooltipShowTimer = null
+  }
+  if (hoveredTooltip.value) {
+    showTooltipForElement(el)
+    return
+  }
+  tooltipShowTimer = setTimeout(() => {
+    tooltipShowTimer = null
+    if (tooltipTargetEl === el) showTooltipForElement(el)
+  }, 150)
+}
+
+function onToolbarPointerLeave() {
+  hideToolbarTooltip()
+}
+
+function updateColorPickerPosition() {
+  if (!customColorPickerOpen.value) {
+    colorPickerPos.value = null
+    return
+  }
+  const anchorEl = subbarRef.value ?? toolbarRef.value
+  const rect = anchorEl?.getBoundingClientRect()
+  const anchorRect: Rect =
+    rect && rect.width > 0 && rect.height > 0
+      ? { x: rect.left, y: rect.top, width: rect.width, height: rect.height }
+      : { x: viewportWidth.value / 2 - 160, y: barLayout.value.top, width: 320, height: 40 }
+  colorPickerPos.value = computeColorPickerPosition({
+    anchorRect,
+    panelWidth: 236,
+    panelHeight: colorPickerTarget.value === 'textOutline' ? 320 : 288,
+    viewportWidth: viewportWidth.value,
+    viewportHeight: viewportHeight.value,
+  })
+}
+
+function stopToolbarDrag() {
+  if (toolbarDragCleanup) {
+    toolbarDragCleanup()
+    toolbarDragCleanup = null
+  }
+}
+
+function onToolbarDragStart(event: PointerEvent) {
+  if (event.button !== 0) return
+  event.preventDefault()
+  hideToolbarTooltip()
+  stopToolbarDrag()
+  const handleEl = event.currentTarget as HTMLElement | null
+  const pointerId = event.pointerId
+  try {
+    handleEl?.setPointerCapture?.(pointerId)
+  } catch {
+    /* synthetic event without active pointerId */
+  }
+  const stack = toolbarStackRef.value
+  const rect = stack?.getBoundingClientRect()
+  const originX = toolbarManualPos.value?.x ?? rect?.left ?? 8
+  const originY = toolbarManualPos.value?.y ?? rect?.top ?? barLayout.value.top
+  const width = rect?.width && rect.width > 0 ? rect.width : measuredToolbarWidth.value
+  const height = rect?.height && rect.height > 0 ? rect.height : showSubBar.value ? 92 : 46
+  const startX = event.clientX
+  const startY = event.clientY
+
+  const onMove = (ev: PointerEvent) => {
+    // Safety net: if pointerup happened outside the webview, stop immediately when button is no longer held.
+    if (typeof ev.buttons === 'number' && ev.buttons === 0) {
+      stopToolbarDrag()
+      return
+    }
+    toolbarManualPos.value = clampToolbarPosition({
+      x: originX + (ev.clientX - startX),
+      y: originY + (ev.clientY - startY),
+      width,
+      height,
+      viewportWidth: viewportWidth.value,
+      viewportHeight: viewportHeight.value,
+    })
+    if (customColorPickerOpen.value) {
+      void nextTick(updateColorPickerPosition)
+    }
+  }
+  const onUp = () => {
+    stopToolbarDrag()
+  }
+  // Use capture phase so `.capture-toolbar-wrap`'s `@pointermove.stop` / `@pointerup.stop`
+  // cannot swallow the drag move or release when the pointer is over the toolbar.
+  window.addEventListener('pointermove', onMove, true)
+  window.addEventListener('pointerup', onUp, true)
+  window.addEventListener('pointercancel', onUp, true)
+  window.addEventListener('mouseup', onUp, true)
+  window.addEventListener('blur', onUp)
+  handleEl?.addEventListener('lostpointercapture', onUp)
+  toolbarDragCleanup = () => {
+    window.removeEventListener('pointermove', onMove, true)
+    window.removeEventListener('pointerup', onUp, true)
+    window.removeEventListener('pointercancel', onUp, true)
+    window.removeEventListener('mouseup', onUp, true)
+    window.removeEventListener('blur', onUp)
+    handleEl?.removeEventListener('lostpointercapture', onUp)
+    try {
+      handleEl?.releasePointerCapture?.(pointerId)
+    } catch {
+      /* pointer already released */
+    }
+  }
+}
+
+function resetToolbarManualPos() {
+  toolbarManualPos.value = null
+  if (customColorPickerOpen.value) {
+    void nextTick(updateColorPickerPosition)
+  }
+}
+
 function resetCaptureStampCounters() {
-  captureStampKind = 'number'
-  captureStampNextNumber = 1
-  captureStampNextLetter = 1
+  captureStampNextNumber.value = 1
+  captureStampNextLetter.value = 1
+}
+
+function resetActiveCaptureStampCounter() {
+  if (captureStampKind.value === 'number') {
+    captureStampNextNumber.value = 1
+  } else {
+    captureStampNextLetter.value = 1
+  }
+  showCaptureToast(t('capture.stampResetDone', { label: nextCaptureStampLabel.value }))
 }
 
 function takeCaptureStampLabel(): string {
-  if (captureStampKind === 'number') {
-    const label = stampLabel('number', captureStampNextNumber)
-    captureStampNextNumber += 1
+  if (captureStampKind.value === 'number') {
+    const label = stampLabel('number', captureStampNextNumber.value)
+    captureStampNextNumber.value += 1
     return label
   }
-  const label = stampLabel('letter', captureStampNextLetter)
-  captureStampNextLetter += 1
+  const label = stampLabel('letter', captureStampNextLetter.value)
+  captureStampNextLetter.value += 1
   return label
+}
+
+function toggleCaptureStampKind() {
+  captureStampKind.value = captureStampKind.value === 'number' ? 'letter' : 'number'
+  updateCaptureToolMemory({ stampKind: captureStampKind.value })
+}
+
+function toggleCaptureTextOutline() {
+  const next = !textOutline.value.enabled
+  textOutline.value = { ...textOutline.value, enabled: next }
+  updateCaptureToolMemory({ textOutlineEnabled: next })
+}
+
+function selectMosaicGrain(grain: MosaicGrain, announce = false) {
+  drawing.setMosaicGrain(grain)
+  updateCaptureToolMemory({ mosaicGrain: grain })
+  if (announce) {
+    showCaptureToast(
+      t(grain === 'fine' ? 'capture.mosaicFine' : grain === 'coarse' ? 'capture.mosaicCoarse' : 'capture.mosaicMedium'),
+    )
+  }
+}
+
+function stepMosaicGrain(direction: 1 | -1) {
+  const idx = MOSAIC_GRAIN_PRESETS.indexOf(drawing.mosaicGrain.value)
+  const nextIdx = Math.max(0, Math.min(MOSAIC_GRAIN_PRESETS.length - 1, (idx === -1 ? 1 : idx) + direction))
+  selectMosaicGrain(MOSAIC_GRAIN_PRESETS[nextIdx], true)
+}
+
+function announceCurrentFill() {
+  const fill = activeShapeFill.value
+  showCaptureToast(
+    fill >= 1 ? t('capture.fillSolid') : fill > 0 ? t('capture.fillTranslucent') : t('capture.fillOutline'),
+  )
+}
+
+/** Cycle fill style from the toolbar button: outline (0) -> solid (1) -> translucent (0.5) -> outline (0). */
+function cycleCaptureFillFromButton() {
+  const current = activeShapeFill.value
+  const next = current <= 0 ? 1 : current >= 1 ? 0.5 : 0
+  if (activeAnnotationTool.value === 'select' && hasSelectedFillable.value) {
+    drawing.cycleSelectedFill(1)
+    updateCaptureToolMemory({ shapeFill: drawing.shapeFill.value, shapeBorderless: drawing.shapeBorderless.value })
+    announceCurrentFill()
+    return
+  }
+  drawing.setShapeFill(next)
+  updateCaptureToolMemory({ shapeFill: drawing.shapeFill.value, shapeBorderless: drawing.shapeBorderless.value })
+  announceCurrentFill()
+}
+
+function toggleCaptureBorderless() {
+  if (activeAnnotationTool.value === 'select' && hasSelectedFillable.value) {
+    drawing.toggleSelectedBorder()
+  } else {
+    drawing.setShapeBorderless(!drawing.shapeBorderless.value)
+  }
+  updateCaptureToolMemory({ shapeBorderless: drawing.shapeBorderless.value })
+  showCaptureToast(activeShapeBorderless.value ? t('capture.borderHide') : t('capture.borderShow'))
+}
+
+function cycleCaptureDash(direction: 1 | -1 = 1) {
+  if (!drawing.cycleSelectedDashStyle(direction)) {
+    drawing.setShapeDashStyle(nextStrokeDashStyle(drawing.shapeDashStyle.value, direction))
+  }
+  updateCaptureToolMemory({ shapeDashStyle: drawing.shapeDashStyle.value })
+  const style = activeDashStyle.value
+  showCaptureToast(
+    style === 'dashed'
+      ? t('capture.dashDashed')
+      : style === 'dotted'
+        ? t('capture.dashDotted')
+        : t('capture.dashSolid'),
+  )
+}
+
+function cancelEyedropper() {
+  eyedropperActive.value = false
+  loupePos.value = null
+  loupeColor.value = null
+  loupeSampleSeq += 1
+}
+
+function toggleEyedropper() {
+  if (eyedropperActive.value) {
+    cancelEyedropper()
+    return
+  }
+  customColorPickerOpen.value = false
+  hideToolbarTooltip()
+  eyedropperActive.value = true
+  loupePos.value = lastPointer.value
+  if (lastPointer.value) {
+    void sampleLoupeAt(lastPointer.value, true)
+  }
+}
+
+async function copyEyedropperColor() {
+  const hex = loupeColor.value ?? (lastPointer.value ? await sampleLoupeAt(lastPointer.value, true) : null)
+  if (!hex) return
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(hex)
+    } else {
+      const ta = document.createElement('textarea')
+      ta.value = hex
+      ta.style.position = 'fixed'
+      ta.style.opacity = '0'
+      document.body.appendChild(ta)
+      ta.select()
+      document.execCommand('copy')
+      ta.remove()
+    }
+    showCaptureToast(t('capture.colorCopied', { color: hex }))
+  } catch {
+    /* clipboard denied */
+  }
+}
+
+async function sampleLoupeAt(p: Point, force = false): Promise<string | null> {
+  const now = performance.now()
+  if (!force && now - lastLoupeSampleAt < EYEDROPPER_THROTTLE_MS) {
+    return loupeColor.value
+  }
+  lastLoupeSampleAt = now
+  const seq = ++loupeSampleSeq
+  const half = Math.floor(EYEDROPPER_PATCH_PX / 2)
+  const x = Math.max(0, Math.min(viewportWidth.value - EYEDROPPER_PATCH_PX, Math.round(p.x - half)))
+  const y = Math.max(0, Math.min(viewportHeight.value - EYEDROPPER_PATCH_PX, Math.round(p.y - half)))
+  const patchCanvas = await sampleCaptureRegion(
+    { x, y, width: EYEDROPPER_PATCH_PX, height: EYEDROPPER_PATCH_PX },
+    'preview',
+  )
+  if (!patchCanvas || seq !== loupeSampleSeq) return null
+  const pCtx = patchCanvas.getContext('2d')
+  if (!pCtx) return null
+  const cx = Math.min(patchCanvas.width - 1, Math.max(0, Math.floor(patchCanvas.width / 2)))
+  const cy = Math.min(patchCanvas.height - 1, Math.max(0, Math.floor(patchCanvas.height / 2)))
+  let hex: string | null = null
+  try {
+    const pixel = pCtx.getImageData(cx, cy, 1, 1).data
+    hex = rgbToHex({ r: pixel[0], g: pixel[1], b: pixel[2] })
+  } catch {
+    return null
+  }
+  if (!showLoupe.value && !force) return hex
+  loupeColor.value = hex
+  let loupe = loupeCanvasRef.value
+  if (!loupe && showLoupe.value) {
+    await nextTick()
+    if (seq !== loupeSampleSeq) return hex
+    loupe = loupeCanvasRef.value
+  }
+  if (loupe) {
+    const lCtx = loupe.getContext('2d')
+    if (lCtx) {
+      lCtx.imageSmoothingEnabled = false
+      lCtx.clearRect(0, 0, loupe.width, loupe.height)
+      lCtx.drawImage(patchCanvas, 0, 0, patchCanvas.width, patchCanvas.height, 0, 0, loupe.width, loupe.height)
+    }
+  }
+  return hex
+}
+
+function toggleCustomColorPicker() {
+  cancelEyedropper()
+  hideToolbarTooltip()
+  if (customColorPickerOpen.value && colorPickerTarget.value === 'color') {
+    customColorPickerOpen.value = false
+    return
+  }
+  colorPickerTarget.value = 'color'
+  customColorPickerOpen.value = true
+  void nextTick(updateColorPickerPosition)
+}
+
+function toggleTextOutlineColorPicker() {
+  cancelEyedropper()
+  hideToolbarTooltip()
+  if (customColorPickerOpen.value && colorPickerTarget.value === 'textOutline') {
+    customColorPickerOpen.value = false
+    return
+  }
+  colorPickerTarget.value = 'textOutline'
+  customColorPickerOpen.value = true
+  void nextTick(updateColorPickerPosition)
+}
+
+function resetTextOutlineToAuto() {
+  textOutline.value = { ...textOutline.value, colorMode: 'auto' }
+  updateCaptureToolMemory({ textOutlineColorMode: 'auto' })
+  if (colorPickerTarget.value === 'textOutline') {
+    customColorPickerOpen.value = false
+  }
+}
+
+function onCustomColorConfirm(payload: { color: string; recordRecent: boolean }) {
+  if (colorPickerTarget.value === 'textOutline') {
+    textOutline.value = {
+      ...textOutline.value,
+      enabled: true,
+      colorMode: 'fixed',
+      color: payload.color,
+    }
+    updateCaptureToolMemory({
+      textOutlineEnabled: true,
+      textOutlineColorMode: 'fixed',
+      textOutlineColor: payload.color,
+    })
+    if (payload.recordRecent) {
+      captureRecentColors.value = recordCaptureRecentColor(payload.color)
+    }
+    customColorPickerOpen.value = false
+    return
+  }
+  selectCaptureColor(payload.color, payload.recordRecent)
+  customColorPickerOpen.value = false
+}
+
+function onCustomColorCancel() {
+  customColorPickerOpen.value = false
 }
 
 function leaveMosaicMode() {
@@ -497,6 +1054,8 @@ function leaveMosaicMode() {
 
 function deactivateAnnotationTool() {
   commitActiveTextBox(false)
+  cancelEyedropper()
+  customColorPickerOpen.value = false
   leaveMosaicMode()
   activeAnnotationTool.value = null
   drawing.clearSelection()
@@ -510,6 +1069,8 @@ function deactivateAnnotationTool() {
 function selectAnnotationTool(tool: CaptureAnnotationTool, opts: { allowToggleOff?: boolean } = {}) {
   if (!ready.value || busy.value) return
   commitActiveTextBox(false)
+  cancelEyedropper()
+  customColorPickerOpen.value = false
 
   // Picking a tool while still in hover preview locks the current window selection.
   if (hoverResting.value && selection.value) {
@@ -521,7 +1082,7 @@ function selectAnnotationTool(tool: CaptureAnnotationTool, opts: { allowToggleOf
     if (opts.allowToggleOff) {
       deactivateAnnotationTool()
     } else if (tool === 'stamp') {
-      captureStampKind = captureStampKind === 'number' ? 'letter' : 'number'
+      toggleCaptureStampKind()
     }
     return
   }
@@ -538,8 +1099,9 @@ function selectAnnotationTool(tool: CaptureAnnotationTool, opts: { allowToggleOf
     savedRectFill = drawing.shapeFill.value
     savedRectBorderless = drawing.shapeBorderless.value
     drawing.currentTool.value = 'rect'
+    // setShapeFillMode('mosaic') already raises opacity to 1; calling setShapeFill(1)
+    // afterwards would reset fillMode back to 'color' and draw a flat block instead.
     drawing.setShapeFillMode('mosaic')
-    drawing.setShapeFill(1)
     drawing.setShapeBorderless(true)
   } else {
     drawing.currentTool.value = def.drawingTool
@@ -557,9 +1119,13 @@ function selectAnnotationTool(tool: CaptureAnnotationTool, opts: { allowToggleOf
   void nextTick(measureToolbarWidth)
 }
 
-function selectCaptureColor(color: string) {
+function selectCaptureColor(color: string, recordRecent = false) {
   userPickedColor = true
   drawing.currentColor.value = color
+  updateCaptureToolMemory({ color })
+  if (recordRecent) {
+    captureRecentColors.value = recordCaptureRecentColor(color)
+  }
   if (hasSelectedObjects.value) {
     drawing.setSelectedColor(color)
   }
@@ -573,13 +1139,20 @@ function undoCaptureAnnotation() {
   drawing.undo()
 }
 
+function redoCaptureAnnotation() {
+  if (textBoxPos.value) commitActiveTextBox(false)
+  drawing.redo()
+}
+
 function clearCaptureAnnotations() {
   if (textBoxPos.value) commitActiveTextBox(true)
   drawing.clearAll()
+  resetCaptureStampCounters()
 }
 
 function selectCaptureWidth(width: number) {
   drawing.setLineWidth(width)
+  updateCaptureToolMemory({ lineWidths: drawing.lineWidths.value })
   if (hasSelectedObjects.value) {
     drawing.setSelectedLineWidth(width)
   }
@@ -598,7 +1171,9 @@ function stepCaptureWidth(direction: 1 | -1) {
     )
   }
   const nextIdx = Math.max(0, Math.min(WIDTH_PRESETS.length - 1, idx + direction))
-  selectCaptureWidth(WIDTH_PRESETS[nextIdx])
+  const nextWidth = WIDTH_PRESETS[nextIdx]
+  selectCaptureWidth(nextWidth)
+  showCaptureToast(isTextOrStampTool.value ? `${Math.round(textSizeForLineWidth(nextWidth))}px` : `${nextWidth}px`)
 }
 
 function openTextBoxAt(p: Point, existing?: { action: DrawAction; index: number }) {
@@ -905,6 +1480,24 @@ function onPointerDown(event: PointerEvent) {
   lastPointer.value = p
   error.value = ''
 
+  if (customColorPickerOpen.value) {
+    customColorPickerOpen.value = false
+    event.preventDefault()
+    return
+  }
+
+  if (eyedropperActive.value) {
+    event.preventDefault()
+    void (async () => {
+      const hex = (await sampleLoupeAt(p, true)) ?? loupeColor.value
+      cancelEyedropper()
+      if (hex) {
+        selectCaptureColor(hex, true)
+      }
+    })()
+    return
+  }
+
   if (activeAnnotationTool.value) {
     clickStreak = 0
     handleAnnotationPointerDown(event, p)
@@ -943,6 +1536,12 @@ function onPointerMove(event: PointerEvent) {
   const p = pointOf(event)
   lastPointer.value = p
 
+  if (eyedropperActive.value) {
+    loupePos.value = p
+    void sampleLoupeAt(p)
+    return
+  }
+
   if (!drag.value && handleAnnotationPointerMove(event, p)) {
     return
   }
@@ -963,9 +1562,12 @@ function onPointerMove(event: PointerEvent) {
     if (next.width < 2 && next.height < 2) return
     if (!action.moved) {
       drag.value = { ...action, moved: true }
+      toolbarManualPos.value = null
     }
     selection.value = next
     hoverHandle.value = null
+    loupePos.value = p
+    void sampleLoupeAt(p)
     return
   }
   // A click on the selection must not nudge it, or a double-click to pin would
@@ -973,6 +1575,7 @@ function onPointerMove(event: PointerEvent) {
   if (!action.moved) {
     if (!exceedsDragSlop(action.start, p)) return
     drag.value = { ...action, moved: true }
+    toolbarManualPos.value = null
   }
   if (action.type === 'move') {
     selection.value = moveRect(
@@ -991,6 +1594,8 @@ function onPointerMove(event: PointerEvent) {
       viewportWidth.value,
       viewportHeight.value,
     )
+    loupePos.value = p
+    void sampleLoupeAt(p)
   }
   hoverHandle.value = null
 }
@@ -1006,6 +1611,10 @@ function finishDrag(event?: PointerEvent) {
   if (!drag.value) return
   const action = drag.value
   drag.value = null
+  if (!eyedropperActive.value) {
+    loupePos.value = null
+    loupeColor.value = null
+  }
   clickStreak = action.moved ? 0 : clickStreak + 1
   if (action.type === 'new' && !action.moved) {
     // A click (rather than a drag) keeps the hovered window locked in place.
@@ -1059,10 +1668,14 @@ function onDoubleClick(event: MouseEvent) {
 }
 
 function onWheel(event: WheelEvent) {
-  if (!ready.value || busy.value || textBoxPos.value) return
+  if (!ready.value || busy.value || textBoxPos.value || customColorPickerOpen.value || eyedropperActive.value) return
   const tool = activeAnnotationTool.value
-  if (!tool || tool === 'select' || tool === 'mosaic') return
+  if (!tool || tool === 'select') return
   event.preventDefault()
+  if (tool === 'mosaic') {
+    stepMosaicGrain(event.deltaY < 0 ? 1 : -1)
+    return
+  }
   stepCaptureWidth(event.deltaY < 0 ? 1 : -1)
 }
 
@@ -1113,6 +1726,14 @@ async function runHover() {
 /** Right-click exits active annotation tool (protecting strokes), or resets hover when unannotated. */
 function onContextMenu() {
   if (!ready.value || busy.value) return
+  if (customColorPickerOpen.value) {
+    customColorPickerOpen.value = false
+    return
+  }
+  if (eyedropperActive.value) {
+    cancelEyedropper()
+    return
+  }
   if (textBoxPos.value) {
     commitActiveTextBox(false)
     return
@@ -1184,6 +1805,8 @@ async function runAction(action: 'copy' | 'pin' | 'save') {
   // Let Vue paint「处理中…」before the heavy capture IPC runs.
   await nextTick()
   await waitForPendingMosaicSamples()
+  // Allow pending attachMosaicPatch().then() microtasks to flushRender() onto historyCanvas.
+  await nextTick()
   try {
     const annotation = exportCaptureAnnotation()
     const payload = {
@@ -1273,6 +1896,8 @@ function onKeyDown(event: KeyboardEvent) {
     isMac,
     hasSelection: hasSelection.value,
     isTextEditing: !!textBoxPos.value,
+    isColorPickerOpen: customColorPickerOpen.value,
+    eyedropperActive: eyedropperActive.value,
     activeTool: activeAnnotationTool.value,
     hasSelectedObjects: hasSelectedObjects.value,
   })
@@ -1284,6 +1909,15 @@ function onKeyDown(event: KeyboardEvent) {
   switch (action.type) {
     case 'cancelText':
       commitActiveTextBox(true)
+      break
+    case 'cancelColorPicker':
+      customColorPickerOpen.value = false
+      break
+    case 'cancelEyedropper':
+      cancelEyedropper()
+      break
+    case 'copyEyedropperColor':
+      void copyEyedropperColor()
       break
     case 'clearSelectedObjects':
       drawing.clearSelection()
@@ -1306,8 +1940,25 @@ function onKeyDown(event: KeyboardEvent) {
     case 'deleteSelected':
       drawing.removeSelected()
       break
+    case 'duplicateSelected':
+      if (drawing.copySelection() > 0 && drawing.pasteClipboard() > 0) {
+        showCaptureToast(t('capture.duplicated'))
+      }
+      break
+    case 'nudgeSelected':
+      drawing.nudgeSelected(action.dx, action.dy)
+      break
     case 'selectTool':
       selectAnnotationTool(action.tool)
+      break
+    case 'resetStamp':
+      if (activeAnnotationTool.value !== 'stamp') {
+        selectAnnotationTool('stamp')
+      }
+      resetActiveCaptureStampCounter()
+      break
+    case 'toggleEyedropper':
+      toggleEyedropper()
       break
     case 'stepColor': {
       const next = stepPaletteColor(paletteColors.value, drawing.currentColor.value, action.direction)
@@ -1318,11 +1969,14 @@ function onKeyDown(event: KeyboardEvent) {
       if (!drawing.cycleSelectedFill(action.direction)) {
         drawing.setShapeFill(nextShapeFill(drawing.shapeFill.value, action.direction))
       }
+      updateCaptureToolMemory({ shapeFill: drawing.shapeFill.value, shapeBorderless: drawing.shapeBorderless.value })
+      announceCurrentFill()
+      break
+    case 'toggleBorderless':
+      toggleCaptureBorderless()
       break
     case 'cycleDash':
-      if (!drawing.cycleSelectedDashStyle(action.direction)) {
-        drawing.setShapeDashStyle(nextStrokeDashStyle(drawing.shapeDashStyle.value, action.direction))
-      }
+      cycleCaptureDash(action.direction)
       break
   }
 }
@@ -1510,22 +2164,47 @@ async function settleCaptureViewport(staleKey: string, epoch: number) {
 
 function resetCaptureAnnotationState() {
   const hadContent = drawing.canClear.value || drawing.canUndo.value || hasSelectedObjects.value
+  const memory = getCaptureToolMemory()
   activeAnnotationTool.value = null
   annotOp.value = null
   hoverObjectCursor.value = null
   textBoxPos.value = null
   editingTextBackup = null
-  userPickedColor = false
-  savedRectFill = 0
-  savedRectBorderless = false
+  customColorPickerOpen.value = false
+  colorPickerPos.value = null
+  toolbarManualPos.value = null
+  stopToolbarDrag()
+  hideToolbarTooltip()
+  if (captureToastTimer) {
+    clearTimeout(captureToastTimer)
+    captureToastTimer = null
+  }
+  captureToast.value = ''
+  cancelEyedropper()
+  userPickedColor = memory.color !== null
+  savedRectFill = memory.shapeFill
+  savedRectBorderless = memory.shapeBorderless
+  captureStampKind.value = memory.stampKind
+  captureRecentColors.value = [...memory.recentColors]
+  textOutline.value = {
+    ...createDefaultTextOutline(),
+    enabled: memory.textOutlineEnabled,
+    colorMode: memory.textOutlineColorMode,
+    color: memory.textOutlineColor,
+  }
   resetCaptureStampCounters()
-  drawing.setShapeFillMode('color')
-  drawing.setShapeFill(0)
-  drawing.setShapeBorderless(false)
-  drawing.setShapeDashStyle('solid')
   if (hadContent) {
     drawing.hardReset()
   }
+  drawing.setLineWidths(memory.lineWidths ?? createDefaultLineWidths())
+  if (memory.color) {
+    drawing.currentColor.value = memory.color
+  }
+  drawing.setShapeFillMode('color')
+  drawing.setShapeFill(memory.shapeFill)
+  drawing.setShapeBorderless(memory.shapeBorderless)
+  drawing.setShapeDashStyle(memory.shapeDashStyle)
+  drawing.setMosaicGrain(memory.mosaicGrain)
 }
 
 async function startCaptureUi(generation: number) {
@@ -1654,7 +2333,9 @@ function requestPinFromShortcut() {
   void runAction('pin')
 }
 
-/** Sync live user preferences (pin shortcut, color palette order, line widths, drawing feel). */
+/** Sync live user preferences (pin shortcut, color palette order, drawing feel).
+ *  Stroke widths stay independent from Ctrl+Shift+D's persisted `general.lineWidths`
+ *  so annotation sizes in the two modes do not affect each other. */
 async function syncCaptureConfig() {
   try {
     const config = await invoke<Partial<AppConfig>>('get_config')
@@ -1666,9 +2347,6 @@ async function syncCaptureConfig() {
     paletteColors.value = colors
     if (!userPickedColor) {
       drawing.currentColor.value = colors[0] ?? COLOR_PALETTE[0]
-    }
-    if (general?.lineWidths) {
-      drawing.setLineWidths(resolveLineWidths(general.lineWidths))
     }
     if (typeof general?.angleSnapStep === 'number') {
       drawing.setAngleSnapStep(general.angleSnapStep)
@@ -1761,6 +2439,12 @@ onUnmounted(() => {
   if (pinReleaseTimer) {
     clearTimeout(pinReleaseTimer)
     pinReleaseTimer = null
+  }
+  stopToolbarDrag()
+  hideToolbarTooltip()
+  if (captureToastTimer) {
+    clearTimeout(captureToastTimer)
+    captureToastTimer = null
   }
   drawing.destroy()
 })
@@ -1880,19 +2564,35 @@ onUnmounted(() => {
       <div
         v-if="hasSelection && !drag && !annotOp && !busy"
         class="capture-toolbar-wrap"
-        :style="{ top: toolbarTop }"
+        :style="toolbarWrapStyle"
         @pointerdown.stop="onToolbarPointerDown"
         @pointermove.stop
         @pointerup.stop
+        @pointerover="onToolbarPointerOver"
+        @pointerleave="onToolbarPointerLeave"
         @dblclick.stop
         @wheel.stop
       >
         <div
+          ref="toolbarStackRef"
           class="capture-toolbar-stack"
-          :class="{ 'capture-toolbar-stack--above': subBarAbove }"
-          :style="{ transform: `translateX(${toolbarOffset}px)` }"
+          :class="{ 'capture-toolbar-stack--above': effectiveSubBarAbove }"
+          :style="toolbarStackStyle"
         >
           <div ref="toolbarRef" class="capture-toolbar">
+            <!-- Drag handle: move toolbar away from obscured regions; double-click to re-anchor -->
+            <button
+              type="button"
+              class="capture-drag-handle"
+              data-capture-toolbar-drag
+              :data-tooltip="t('capture.dragToolbar')"
+              :aria-label="t('capture.dragToolbar')"
+              @pointerdown.stop="onToolbarDragStart"
+              @dblclick.stop="resetToolbarManualPos"
+            >
+              <GripVertical :size="13" />
+            </button>
+
             <!-- Group 1: Draw tools (shapes -> ink -> text/callout -> privacy) -->
             <button
               v-for="tool in captureDrawTools"
@@ -1901,7 +2601,8 @@ onUnmounted(() => {
               class="capture-icon-btn"
               :class="{ 'capture-icon-btn--active': activeAnnotationTool === tool.id }"
               :data-capture-tool="tool.id"
-              :title="t('toolbar.shortcutTooltip', { label: tool.label, shortcut: tool.key })"
+              :data-tooltip="tool.label"
+              :data-tooltip-key="tool.key"
               :aria-label="t('toolbar.shortcutTooltip', { label: tool.label, shortcut: tool.key })"
               :aria-pressed="activeAnnotationTool === tool.id"
               @click.stop="selectAnnotationTool(tool.id, { allowToggleOff: true })"
@@ -1912,13 +2613,14 @@ onUnmounted(() => {
 
             <span class="capture-divider" />
 
-            <!-- Group 2: Edit & history (select/move, undo, clear) -->
+            <!-- Group 2: Edit & history (select/move, undo, redo, clear) -->
             <button
               type="button"
               class="capture-icon-btn"
               :class="{ 'capture-icon-btn--active': activeAnnotationTool === captureSelectTool.id }"
               :data-capture-tool="captureSelectTool.id"
-              :title="t('toolbar.shortcutTooltip', { label: captureSelectTool.label, shortcut: captureSelectTool.key })"
+              :data-tooltip="captureSelectTool.label"
+              :data-tooltip-key="captureSelectTool.key"
               :aria-label="
                 t('toolbar.shortcutTooltip', { label: captureSelectTool.label, shortcut: captureSelectTool.key })
               "
@@ -1933,7 +2635,8 @@ onUnmounted(() => {
               class="capture-icon-btn"
               data-capture-action="undo"
               :disabled="!drawing.canUndo.value"
-              :title="t('toolbar.shortcutTooltip', { label: t('toolbar.undo'), shortcut: undoShortcutLabel })"
+              :data-tooltip="t('toolbar.undo')"
+              :data-tooltip-key="undoShortcutLabel"
               :aria-label="t('toolbar.shortcutTooltip', { label: t('toolbar.undo'), shortcut: undoShortcutLabel })"
               @click.stop="undoCaptureAnnotation"
             >
@@ -1942,9 +2645,21 @@ onUnmounted(() => {
             <button
               type="button"
               class="capture-icon-btn"
+              data-capture-action="redo"
+              :disabled="!drawing.canRedo.value"
+              :data-tooltip="t('toolbar.redo')"
+              :data-tooltip-key="redoShortcutLabel"
+              :aria-label="t('toolbar.shortcutTooltip', { label: t('toolbar.redo'), shortcut: redoShortcutLabel })"
+              @click.stop="redoCaptureAnnotation"
+            >
+              <Redo2 :size="16" />
+            </button>
+            <button
+              type="button"
+              class="capture-icon-btn"
               data-capture-action="clear"
               :disabled="!drawing.canClear.value"
-              :title="t('toolbar.clear')"
+              :data-tooltip="t('toolbar.clear')"
               :aria-label="t('toolbar.clear')"
               @click.stop="clearCaptureAnnotations"
             >
@@ -1958,7 +2673,8 @@ onUnmounted(() => {
               type="button"
               class="capture-icon-btn"
               data-capture-action="save"
-              :title="t('toolbar.shortcutTooltip', { label: t('capture.save'), shortcut: saveShortcutLabel })"
+              :data-tooltip="t('capture.save')"
+              :data-tooltip-key="saveShortcutLabel"
               :aria-label="t('toolbar.shortcutTooltip', { label: t('capture.save'), shortcut: saveShortcutLabel })"
               @click.stop="runAction('save')"
             >
@@ -1968,7 +2684,8 @@ onUnmounted(() => {
               type="button"
               class="capture-icon-btn"
               data-capture-action="pin"
-              :title="t('toolbar.shortcutTooltip', { label: t('capture.pin'), shortcut: pinShortcut })"
+              :data-tooltip="t('capture.pin')"
+              :data-tooltip-key="pinShortcut"
               :aria-label="t('toolbar.shortcutTooltip', { label: t('capture.pin'), shortcut: pinShortcut })"
               @click.stop="runAction('pin')"
             >
@@ -1982,7 +2699,8 @@ onUnmounted(() => {
               type="button"
               class="capture-icon-btn capture-icon-btn--cancel"
               data-capture-action="cancel"
-              :title="t('toolbar.shortcutTooltip', { label: t('capture.cancel'), shortcut: 'Esc' })"
+              :data-tooltip="t('capture.cancel')"
+              data-tooltip-key="Esc"
               :aria-label="t('toolbar.shortcutTooltip', { label: t('capture.cancel'), shortcut: 'Esc' })"
               @click.stop="cancelCapture"
             >
@@ -1992,7 +2710,8 @@ onUnmounted(() => {
               type="button"
               class="capture-icon-btn capture-icon-btn--confirm"
               data-capture-action="copy"
-              :title="t('toolbar.shortcutTooltip', { label: t('capture.copy'), shortcut: 'Enter' })"
+              :data-tooltip="t('capture.copy')"
+              data-tooltip-key="Enter"
               :aria-label="t('toolbar.shortcutTooltip', { label: t('capture.copy'), shortcut: 'Enter' })"
               @click.stop="runAction('copy')"
             >
@@ -2000,51 +2719,387 @@ onUnmounted(() => {
             </button>
           </div>
 
-          <!-- Floating secondary property bar: stroke width / text size + color swatches -->
-          <div v-if="showSubBar" class="capture-subbar" data-capture-subbar>
-            <div class="capture-subbar-group">
-              <button
-                v-for="(preset, index) in CAPTURE_WIDTH_PRESETS"
-                :key="preset.labelKey"
-                type="button"
-                class="capture-width-btn"
-                :class="{ 'capture-width-btn--active': activeWidthIndex === index }"
-                :data-capture-width="preset.value"
-                :title="t(`${isTextOrStampTool ? 'textSizes' : 'widths'}.${preset.labelKey}`)"
-                :aria-label="t(`${isTextOrStampTool ? 'textSizes' : 'widths'}.${preset.labelKey}`)"
-                :aria-pressed="activeWidthIndex === index"
-                @click.stop="selectCaptureWidth(preset.value)"
+          <!-- Floating secondary property bar: mosaic grain OR stroke width + contextual style + color/eyedropper -->
+          <div v-if="showSubBar" ref="subbarRef" class="capture-subbar" data-capture-subbar>
+            <template v-if="isMosaicTool">
+              <div class="capture-subbar-group">
+                <button
+                  v-for="grain in MOSAIC_GRAIN_PRESETS"
+                  :key="grain"
+                  type="button"
+                  class="capture-width-btn"
+                  :class="{ 'capture-width-btn--active': drawing.mosaicGrain.value === grain }"
+                  :data-capture-mosaic-grain="grain"
+                  :data-tooltip="
+                    t(
+                      grain === 'fine'
+                        ? 'capture.mosaicFine'
+                        : grain === 'coarse'
+                          ? 'capture.mosaicCoarse'
+                          : 'capture.mosaicMedium',
+                    )
+                  "
+                  :aria-label="
+                    t(
+                      grain === 'fine'
+                        ? 'capture.mosaicFine'
+                        : grain === 'coarse'
+                          ? 'capture.mosaicCoarse'
+                          : 'capture.mosaicMedium',
+                    )
+                  "
+                  :aria-pressed="drawing.mosaicGrain.value === grain"
+                  @click.stop="selectMosaicGrain(grain, true)"
+                >
+                  <svg v-if="grain === 'fine'" width="14" height="14" viewBox="0 0 14 14" fill="currentColor">
+                    <rect x="1" y="1" width="3" height="3" rx="0.5" opacity="0.95" />
+                    <rect x="5.5" y="1" width="3" height="3" rx="0.5" opacity="0.45" />
+                    <rect x="10" y="1" width="3" height="3" rx="0.5" opacity="0.95" />
+                    <rect x="1" y="5.5" width="3" height="3" rx="0.5" opacity="0.45" />
+                    <rect x="5.5" y="5.5" width="3" height="3" rx="0.5" opacity="0.95" />
+                    <rect x="10" y="5.5" width="3" height="3" rx="0.5" opacity="0.45" />
+                    <rect x="1" y="10" width="3" height="3" rx="0.5" opacity="0.95" />
+                    <rect x="5.5" y="10" width="3" height="3" rx="0.5" opacity="0.45" />
+                    <rect x="10" y="10" width="3" height="3" rx="0.5" opacity="0.95" />
+                  </svg>
+                  <svg v-else-if="grain === 'medium'" width="14" height="14" viewBox="0 0 14 14" fill="currentColor">
+                    <rect x="1.5" y="1.5" width="4.8" height="4.8" rx="0.7" opacity="0.95" />
+                    <rect x="7.7" y="1.5" width="4.8" height="4.8" rx="0.7" opacity="0.45" />
+                    <rect x="1.5" y="7.7" width="4.8" height="4.8" rx="0.7" opacity="0.45" />
+                    <rect x="7.7" y="7.7" width="4.8" height="4.8" rx="0.7" opacity="0.95" />
+                  </svg>
+                  <svg v-else width="14" height="14" viewBox="0 0 14 14" fill="currentColor">
+                    <rect x="1" y="1" width="5.8" height="5.8" rx="0.9" opacity="0.95" />
+                    <rect x="7.2" y="1" width="5.8" height="5.8" rx="0.9" opacity="0.35" />
+                    <rect x="1" y="7.2" width="5.8" height="5.8" rx="0.9" opacity="0.35" />
+                    <rect x="7.2" y="7.2" width="5.8" height="5.8" rx="0.9" opacity="0.95" />
+                  </svg>
+                </button>
+              </div>
+            </template>
+
+            <template v-else>
+              <div class="capture-subbar-group">
+                <button
+                  v-for="(preset, index) in CAPTURE_WIDTH_PRESETS"
+                  :key="preset.labelKey"
+                  type="button"
+                  class="capture-width-btn"
+                  :class="{ 'capture-width-btn--active': activeWidthIndex === index }"
+                  :data-capture-width="preset.value"
+                  :data-tooltip="t(`${isTextOrStampTool ? 'textSizes' : 'widths'}.${preset.labelKey}`)"
+                  :aria-label="t(`${isTextOrStampTool ? 'textSizes' : 'widths'}.${preset.labelKey}`)"
+                  :aria-pressed="activeWidthIndex === index"
+                  @click.stop="selectCaptureWidth(preset.value)"
+                >
+                  <span
+                    class="capture-width-dot"
+                    :style="{ width: `${preset.dotSize}px`, height: `${preset.dotSize}px` }"
+                  />
+                </button>
+              </div>
+
+              <!-- Contextual style controls: fill / borderless / dash / text outline / stamp kind -->
+              <template
+                v-if="
+                  showShapeFillControls ||
+                  showDashControl ||
+                  activeAnnotationTool === 'text' ||
+                  activeAnnotationTool === 'stamp'
+                "
               >
-                <span
-                  class="capture-width-dot"
-                  :style="{ width: `${preset.dotSize}px`, height: `${preset.dotSize}px` }"
-                />
+                <span class="capture-divider" />
+                <div class="capture-subbar-group">
+                  <button
+                    v-if="showShapeFillControls"
+                    type="button"
+                    class="capture-width-btn"
+                    :class="{ 'capture-width-btn--active': activeShapeFill > 0 }"
+                    data-capture-fill-toggle
+                    :data-tooltip="
+                      activeShapeFill >= 1
+                        ? t('capture.fillSolid')
+                        : activeShapeFill > 0
+                          ? t('capture.fillTranslucent')
+                          : t('capture.fillOutline')
+                    "
+                    data-tooltip-key="F"
+                    :aria-label="fillControlTitle"
+                    :aria-pressed="activeShapeFill > 0"
+                    @click.stop="cycleCaptureFillFromButton"
+                  >
+                    <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+                      <rect
+                        x="2"
+                        y="2"
+                        width="10"
+                        height="10"
+                        rx="2"
+                        stroke="currentColor"
+                        stroke-width="1.5"
+                        :fill="activeShapeFill > 0 ? 'currentColor' : 'none'"
+                        :fill-opacity="activeShapeFill >= 1 ? 1 : activeShapeFill > 0 ? 0.42 : 0"
+                      />
+                    </svg>
+                  </button>
+
+                  <button
+                    v-if="showShapeFillControls && activeShapeFill > 0"
+                    type="button"
+                    class="capture-width-btn"
+                    :class="{ 'capture-width-btn--active': activeShapeBorderless }"
+                    data-capture-borderless
+                    :data-tooltip="activeShapeBorderless ? t('capture.borderShow') : t('capture.borderHide')"
+                    data-tooltip-key="B"
+                    :aria-label="
+                      t('toolbar.shortcutTooltip', {
+                        label: activeShapeBorderless ? t('capture.borderShow') : t('capture.borderHide'),
+                        shortcut: 'B',
+                      })
+                    "
+                    :aria-pressed="activeShapeBorderless"
+                    @click.stop="toggleCaptureBorderless"
+                  >
+                    <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+                      <rect
+                        x="2"
+                        y="2"
+                        width="10"
+                        height="10"
+                        rx="2"
+                        stroke="currentColor"
+                        stroke-width="1.4"
+                        :stroke-dasharray="activeShapeBorderless ? '2.2 2.2' : undefined"
+                        :stroke-opacity="activeShapeBorderless ? 0.55 : 0.95"
+                      />
+                      <rect x="4.5" y="4.5" width="5" height="5" rx="1" fill="currentColor" />
+                    </svg>
+                  </button>
+
+                  <button
+                    v-if="showDashControl"
+                    type="button"
+                    class="capture-width-btn"
+                    :class="{ 'capture-width-btn--active': activeDashStyle !== 'solid' }"
+                    data-capture-dash-toggle
+                    :data-tooltip="
+                      activeDashStyle === 'dashed'
+                        ? t('capture.dashDashed')
+                        : activeDashStyle === 'dotted'
+                          ? t('capture.dashDotted')
+                          : t('capture.dashSolid')
+                    "
+                    data-tooltip-key="D"
+                    :aria-label="dashControlTitle"
+                    :aria-pressed="activeDashStyle !== 'solid'"
+                    @click.stop="cycleCaptureDash(1)"
+                  >
+                    <svg width="15" height="14" viewBox="0 0 15 14" fill="none">
+                      <line
+                        x1="1.5"
+                        y1="7"
+                        x2="13.5"
+                        y2="7"
+                        stroke="currentColor"
+                        stroke-width="2"
+                        stroke-linecap="round"
+                        :stroke-dasharray="
+                          activeDashStyle === 'dashed'
+                            ? '3.2 2.8'
+                            : activeDashStyle === 'dotted'
+                              ? '0.1 3.4'
+                              : undefined
+                        "
+                      />
+                    </svg>
+                  </button>
+
+                  <button
+                    v-if="activeAnnotationTool === 'text'"
+                    type="button"
+                    class="capture-width-btn capture-text-pill-btn"
+                    :class="{ 'capture-width-btn--active': textOutline.enabled }"
+                    data-capture-text-outline
+                    :data-tooltip="t('capture.textOutline')"
+                    :aria-label="t('capture.textOutline')"
+                    :aria-pressed="textOutline.enabled"
+                    @click.stop="toggleCaptureTextOutline"
+                  >
+                    <span class="capture-outline-glyph" :class="{ 'capture-outline-glyph--on': textOutline.enabled }">
+                      A
+                    </span>
+                  </button>
+
+                  <button
+                    v-if="activeAnnotationTool === 'text' && textOutline.enabled"
+                    type="button"
+                    class="capture-width-btn"
+                    :class="{
+                      'capture-width-btn--active': customColorPickerOpen && colorPickerTarget === 'textOutline',
+                    }"
+                    data-capture-text-outline-color
+                    :data-tooltip="t('capture.textOutlineColor')"
+                    :aria-label="t('capture.textOutlineColor')"
+                    :aria-pressed="customColorPickerOpen && colorPickerTarget === 'textOutline'"
+                    @click.stop="toggleTextOutlineColorPicker"
+                    @contextmenu.prevent.stop="resetTextOutlineToAuto"
+                  >
+                    <span class="capture-outline-color-ring" :style="{ borderColor: resolvedTextOutlineColor }" />
+                  </button>
+
+                  <button
+                    v-if="activeAnnotationTool === 'stamp'"
+                    type="button"
+                    class="capture-width-btn capture-text-pill-btn"
+                    data-capture-stamp-kind
+                    :data-tooltip="captureStampKind === 'number' ? t('capture.stampLetter') : t('capture.stampNumber')"
+                    :aria-label="captureStampKind === 'number' ? t('capture.stampLetter') : t('capture.stampNumber')"
+                    @click.stop="toggleCaptureStampKind"
+                  >
+                    <span class="capture-stamp-kind-label">{{ nextCaptureStampLabel }}</span>
+                  </button>
+
+                  <button
+                    v-if="activeAnnotationTool === 'stamp'"
+                    type="button"
+                    class="capture-width-btn"
+                    data-capture-stamp-reset
+                    :disabled="!canResetCaptureStamp"
+                    :data-tooltip="t('capture.stampReset')"
+                    data-tooltip-key="Shift+N"
+                    :aria-label="t('toolbar.shortcutTooltip', { label: t('capture.stampReset'), shortcut: 'Shift+N' })"
+                    @click.stop="resetActiveCaptureStampCounter"
+                  >
+                    <RotateCcw :size="13" />
+                  </button>
+                </div>
+              </template>
+
+              <span class="capture-divider" />
+
+              <div class="capture-subbar-group capture-color-group">
+                <button
+                  v-for="color in paletteColors"
+                  :key="color"
+                  type="button"
+                  class="capture-color-btn"
+                  :class="{
+                    'capture-color-btn--active': drawing.currentColor.value.toUpperCase() === color.toUpperCase(),
+                  }"
+                  :data-capture-color="color"
+                  :data-tooltip="t(`colors.${color}`)"
+                  :aria-label="t(`colors.${color}`)"
+                  :aria-pressed="drawing.currentColor.value.toUpperCase() === color.toUpperCase()"
+                  @click.stop="selectCaptureColor(color)"
+                >
+                  <span class="capture-color-dot" :style="{ backgroundColor: color }" />
+                </button>
+
+                <button
+                  type="button"
+                  class="capture-width-btn"
+                  :class="{ 'capture-width-btn--active': eyedropperActive }"
+                  data-capture-eyedropper
+                  :data-tooltip="t('capture.eyedropper')"
+                  data-tooltip-key="I"
+                  :aria-label="t('toolbar.shortcutTooltip', { label: t('capture.eyedropper'), shortcut: 'I' })"
+                  :aria-pressed="eyedropperActive"
+                  @click.stop="toggleEyedropper"
+                >
+                  <Pipette :size="14" />
+                </button>
+
+                <button
+                  type="button"
+                  class="capture-color-btn capture-custom-color-btn"
+                  :class="{ 'capture-color-btn--active': isCustomColorActive || customColorPickerOpen }"
+                  data-capture-custom-color
+                  :data-tooltip="t('panel.customColor')"
+                  :aria-label="t('panel.customColor')"
+                  :aria-pressed="customColorPickerOpen"
+                  @click.stop="toggleCustomColorPicker"
+                >
+                  <span
+                    v-if="isCustomColorActive"
+                    class="capture-color-dot"
+                    :style="{ backgroundColor: drawing.currentColor.value }"
+                  />
+                  <span v-else class="capture-custom-color-plus">
+                    <Plus :size="12" />
+                  </span>
+                </button>
+              </div>
+            </template>
+          </div>
+
+          <!-- Viewport-clamped custom color picker popover (stroke/fill color OR text outline color) -->
+          <div
+            v-if="customColorPickerOpen && showSubBar && !isMosaicTool"
+            class="capture-color-picker-wrap"
+            data-capture-color-picker
+            :style="colorPickerStyle"
+            @pointerdown.stop
+            @pointermove.stop
+            @pointerup.stop
+            @wheel.stop
+          >
+            <div v-if="colorPickerTarget === 'textOutline'" class="capture-outline-picker-bar">
+              <span class="capture-outline-picker-label">{{ t('capture.textOutline') }}</span>
+              <button
+                type="button"
+                class="capture-outline-auto-btn"
+                :class="{ 'capture-outline-auto-btn--active': textOutline.colorMode === 'auto' }"
+                data-capture-text-outline-auto
+                @click.stop="resetTextOutlineToAuto"
+              >
+                {{ t('capture.textOutlineAuto') }}
               </button>
             </div>
-
-            <span class="capture-divider" />
-
-            <div class="capture-subbar-group capture-color-group">
-              <button
-                v-for="color in paletteColors"
-                :key="color"
-                type="button"
-                class="capture-color-btn"
-                :class="{ 'capture-color-btn--active': drawing.currentColor.value === color }"
-                :data-capture-color="color"
-                :title="t(`colors.${color}`)"
-                :aria-label="t(`colors.${color}`)"
-                :aria-pressed="drawing.currentColor.value === color"
-                @click.stop="selectCaptureColor(color)"
-              >
-                <span class="capture-color-dot" :style="{ backgroundColor: color }" />
-              </button>
-            </div>
+            <ColorPickerPanel
+              :initial-color="colorPickerInitialColor"
+              :editing-slot-index="null"
+              :recent-colors="captureRecentColors"
+              @confirm="onCustomColorConfirm"
+              @cancel="onCustomColorCancel"
+            />
           </div>
         </div>
       </div>
     </template>
 
+    <!-- Instant dark hover tooltip for capture toolbar buttons -->
+    <div
+      v-if="hoveredTooltip"
+      class="capture-tooltip"
+      :class="hoveredTooltip.above ? 'capture-tooltip--above' : 'capture-tooltip--below'"
+      data-capture-tooltip
+      :style="hoveredTooltipStyle"
+    >
+      <span>{{ hoveredTooltip.label }}</span>
+      <kbd v-if="hoveredTooltip.shortcut" class="capture-tooltip-key">{{ hoveredTooltip.shortcut }}</kbd>
+    </div>
+
+    <!-- Pixel magnifier loupe (active during eyedropper OR selection new/resize drag) -->
+    <div v-if="showLoupe" class="capture-loupe" data-capture-loupe :style="eyedropperLoupeStyle">
+      <div class="capture-loupe-grid">
+        <canvas
+          ref="loupeCanvasRef"
+          class="capture-loupe-canvas"
+          :width="EYEDROPPER_LOUPE_SIZE"
+          :height="EYEDROPPER_LOUPE_SIZE"
+        />
+        <span class="capture-loupe-crosshair" />
+      </div>
+      <div class="capture-loupe-meta">
+        <span class="capture-loupe-swatch" :style="{ backgroundColor: loupeColor ?? '#000000' }" />
+        <span class="capture-loupe-hex">{{ eyedropperActive ? (loupeColor ?? '------') : loupeCoordsLabel }}</span>
+      </div>
+    </div>
+
+    <div v-if="eyedropperActive && !captureToast" class="capture-status" data-capture-eyedropper-hint>
+      {{ t('capture.eyedropperHint') }}
+    </div>
+    <div v-if="captureToast" class="capture-toast" data-capture-toast>{{ captureToast }}</div>
     <div v-if="busy" class="capture-status">{{ t('capture.processing') }}</div>
     <div v-if="error" class="capture-error">{{ error }}</div>
   </div>
@@ -2371,9 +3426,14 @@ onUnmounted(() => {
   transition: background-color 120ms ease;
 }
 
-.capture-width-btn:hover {
+.capture-width-btn:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.1);
   color: #ffffff;
+}
+
+.capture-width-btn:disabled {
+  opacity: 0.32;
+  cursor: default;
 }
 
 .capture-width-btn--active {
@@ -2444,5 +3504,250 @@ onUnmounted(() => {
 
 .capture-error {
   color: rgba(255, 120, 120, 0.95);
+}
+
+.capture-text-pill-btn {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.capture-outline-glyph {
+  line-height: 1;
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.capture-outline-glyph--on {
+  color: #ffffff;
+  text-shadow:
+    -1px -1px 0 rgba(0, 0, 0, 0.9),
+    1px -1px 0 rgba(0, 0, 0, 0.9),
+    -1px 1px 0 rgba(0, 0, 0, 0.9),
+    1px 1px 0 rgba(0, 0, 0, 0.9);
+}
+
+.capture-outline-color-ring {
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55);
+  box-sizing: border-box;
+}
+
+.capture-outline-picker-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.capture-outline-picker-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.capture-outline-auto-btn {
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 6px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 11px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+.capture-outline-auto-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+
+.capture-outline-auto-btn--active {
+  background: rgba(79, 124, 255, 0.35);
+  border-color: #4f7cff;
+  color: #ffffff;
+}
+
+.capture-stamp-kind-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  border: 1.5px solid currentColor;
+  font-size: 10.5px;
+  line-height: 1;
+}
+
+.capture-custom-color-plus {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  border: 1.5px dashed rgba(255, 255, 255, 0.45);
+  color: rgba(255, 255, 255, 0.8);
+  box-sizing: border-box;
+}
+
+.capture-drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 30px;
+  padding: 0;
+  margin-right: 2px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.38);
+  cursor: grab;
+  flex-shrink: 0;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.capture-drag-handle:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.capture-drag-handle:active {
+  cursor: grabbing;
+}
+
+.capture-color-picker-wrap {
+  position: fixed;
+  z-index: 100007;
+  pointer-events: auto;
+  width: 236px;
+  padding: 10px;
+  border-radius: 12px;
+  background: rgba(30, 30, 32, 0.97);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+}
+
+.capture-tooltip {
+  position: fixed;
+  z-index: 100009;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  background: rgba(22, 22, 24, 0.95);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 11.5px;
+  line-height: 1.25;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.capture-tooltip--above {
+  transform: translate(-50%, -100%);
+}
+
+.capture-tooltip--below {
+  transform: translate(-50%, 0);
+}
+
+.capture-tooltip-key {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.capture-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 26px;
+  z-index: 100008;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border-radius: 9999px;
+  background: rgba(24, 24, 26, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  color: rgba(255, 255, 255, 0.94);
+  font-size: 12px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.capture-loupe {
+  position: fixed;
+  z-index: 100008;
+  width: 100px;
+  padding: 5px;
+  border-radius: 10px;
+  background: rgba(24, 24, 26, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.52);
+  pointer-events: none;
+}
+
+.capture-loupe-grid {
+  position: relative;
+  width: 88px;
+  height: 88px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0.6);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.capture-loupe-canvas {
+  display: block;
+  width: 88px;
+  height: 88px;
+  image-rendering: pixelated;
+}
+
+.capture-loupe-crosshair {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  transform: translate(-50%, -50%);
+  border: 1.5px solid #ffffff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.75);
+  box-sizing: border-box;
+}
+
+.capture-loupe-meta {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 5px;
+}
+
+.capture-loupe-swatch {
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  flex-shrink: 0;
+}
+
+.capture-loupe-hex {
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: rgba(255, 255, 255, 0.92);
+  letter-spacing: 0.3px;
 }
 </style>

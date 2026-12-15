@@ -5,6 +5,7 @@ import { emit } from '@tauri-apps/api/event'
 import { clearMocks, mockIPC, mockWindows } from '@tauri-apps/api/mocks'
 import CaptureOverlay from './CaptureOverlay.vue'
 import { localCaptureFrame } from '../composables/captureLocalFrame'
+import { resetCaptureToolMemory } from '../utils/captureAnnotation'
 
 type Rect = { x: number; y: number; width: number; height: number }
 
@@ -16,10 +17,12 @@ let hoverRect: Rect | null = null
 /** null simulates a failed snapshot fetch so hover falls back to live IPC. */
 let windowRects: Rect[] | null = null
 let pinShortcut = 'Alt+D'
+let mockGeneralConfig: Record<string, unknown> | undefined
 const pinCalls = vi.fn()
 const cancelCalls = vi.fn()
 const copyCalls = vi.fn()
 const saveCalls = vi.fn()
+const sampleRegionCalls = vi.fn()
 /** Every IPC command the capture UI sent, in order. */
 const ipcCommands: string[] = []
 let originalSetPointerCapture: typeof HTMLElement.prototype.setPointerCapture | undefined
@@ -55,16 +58,20 @@ async function pointer(type: 'pointerdown' | 'pointermove' | 'pointerup', x: num
 
 beforeEach(() => {
   mockWindows('overlay')
+  resetCaptureToolMemory()
   releaseDefaultRect = () => {}
   hoverAtCursor = null
   hoverRect = null
   windowRects = null
   pinShortcut = 'Alt+D'
+  mockGeneralConfig = undefined
   pinCalls.mockClear()
   cancelCalls.mockClear()
   copyCalls.mockClear()
   saveCalls.mockClear()
   saveCalls.mockResolvedValue(true)
+  sampleRegionCalls.mockReset()
+  sampleRegionCalls.mockReturnValue(null)
   ipcCommands.length = 0
   localCaptureFrame.value = null
   const pending = new Promise<Rect | null>((resolve) => {
@@ -77,6 +84,7 @@ beforeEach(() => {
       if (command === 'capture_cancel') return cancelCalls(args)
       if (command === 'capture_copy') return copyCalls(args)
       if (command === 'capture_save') return saveCalls(args)
+      if (command === 'capture_sample_region') return sampleRegionCalls(args)
       if (command === 'get_capture_generation') return 1
       if (command === 'get_capture_default_rect') return pending
       if (command === 'capture_hover_rect_at_cursor') return hoverAtCursor
@@ -85,7 +93,12 @@ beforeEach(() => {
         if (windowRects === null) throw new Error('snapshot unavailable')
         return windowRects
       }
-      if (command === 'get_config') return { shortcuts: { pinFromClipboard: pinShortcut } }
+      if (command === 'get_config') {
+        return {
+          shortcuts: { pinFromClipboard: pinShortcut },
+          ...(mockGeneralConfig ? { general: mockGeneralConfig } : {}),
+        }
+      }
       if (command === 'get_capture_preview') return null
       return null
     },
@@ -339,8 +352,9 @@ describe('pin shortcut', () => {
     await flush()
 
     const pinBtn = host.querySelector('[data-capture-action="pin"]')
-    expect(pinBtn?.getAttribute('title')).toContain('Ctrl+Shift+P')
-    expect(pinBtn?.getAttribute('title')).not.toContain('Alt+D')
+    expect(pinBtn?.getAttribute('data-tooltip-key')).toBe('Ctrl+Shift+P')
+    expect(pinBtn?.getAttribute('aria-label')).toContain('Ctrl+Shift+P')
+    expect(pinBtn?.getAttribute('aria-label')).not.toContain('Alt+D')
   })
 
   it('pins only the dragged region once across delayed deliveries and ignores a previous session', async () => {
@@ -715,14 +729,15 @@ describe('inline capture annotation toolbar and save action', () => {
     const actionIds = Array.from(host.querySelectorAll('[data-capture-action]')).map((el) =>
       el.getAttribute('data-capture-action'),
     )
-    expect(actionIds).toEqual(['undo', 'clear', 'save', 'pin', 'cancel', 'copy'])
+    expect(actionIds).toEqual(['undo', 'redo', 'clear', 'save', 'pin', 'cancel', 'copy'])
 
-    // Output buttons are icon-only (no visible text labels) with full tooltips.
+    // Output buttons are icon-only (no visible text labels) with accessible labels & custom tooltips.
     for (const action of ['save', 'pin', 'cancel', 'copy']) {
       const btn = host.querySelector(`[data-capture-action="${action}"]`) as HTMLButtonElement | null
       expect(btn).not.toBeNull()
       expect(btn?.textContent?.trim()).toBe('')
-      expect(btn?.getAttribute('title')).toBeTruthy()
+      expect(btn?.getAttribute('data-tooltip')).toBeTruthy()
+      expect(btn?.getAttribute('aria-label')).toBeTruthy()
     }
     // Secondary property bar stays hidden until an annotation tool is selected.
     expect(host.querySelector('[data-capture-subbar]')).toBeNull()
@@ -739,12 +754,14 @@ describe('inline capture annotation toolbar and save action', () => {
     expect(host.querySelectorAll('[data-capture-width]')).toHaveLength(3)
     expect(host.querySelectorAll('[data-capture-color]').length).toBeGreaterThanOrEqual(5)
 
-    // Mosaic hides the color/width sub-bar.
+    // Mosaic switches the sub-bar to 3 grain presets and hides the color swatches.
     const mosaicBtn = host.querySelector('[data-capture-tool="mosaic"]') as HTMLButtonElement
     mosaicBtn.click()
     await flush()
     expect(mosaicBtn.getAttribute('aria-pressed')).toBe('true')
-    expect(host.querySelector('[data-capture-subbar]')).toBeNull()
+    expect(host.querySelector('[data-capture-subbar]')).not.toBeNull()
+    expect(host.querySelectorAll('[data-capture-mosaic-grain]')).toHaveLength(3)
+    expect(host.querySelectorAll('[data-capture-color]')).toHaveLength(0)
 
     // Clicking the active tool again returns to selection-adjustment mode.
     mosaicBtn.click()
@@ -868,5 +885,431 @@ describe('inline capture annotation toolbar and save action', () => {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
     await flush()
     expect(cancelCalls).toHaveBeenCalledOnce()
+  })
+
+  it('samples frozen capture pixels when drawing with the mosaic (M) tool instead of filling a flat color block', async () => {
+    // Return a 2x2 RGBA8 frame: [w=2 u32 LE][h=2 u32 LE][16 bytes RGBA].
+    const buf = new ArrayBuffer(8 + 2 * 2 * 4)
+    const view = new DataView(buf)
+    view.setUint32(0, 2, true)
+    view.setUint32(4, 2, true)
+    new Uint8Array(buf, 8).fill(200)
+    sampleRegionCalls.mockReturnValue(buf)
+
+    // jsdom lacks global ImageData; stub it so sampleCaptureRegion can build the tile source.
+    const origImageData = globalThis.ImageData
+    globalThis.ImageData = class MockImageData {
+      data: Uint8ClampedArray
+      width: number
+      height: number
+      constructor(data: Uint8ClampedArray, width: number, height: number) {
+        this.data = data
+        this.width = width
+        this.height = height
+      }
+    } as unknown as typeof ImageData
+
+    try {
+      await mountLockedSelection()
+
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'm', cancelable: true }))
+      await flush()
+      expect(host.querySelector('[data-capture-tool="mosaic"]')?.getAttribute('aria-pressed')).toBe('true')
+
+      await pointer('pointerdown', 240, 240)
+      await pointer('pointermove', 340, 320)
+      await pointer('pointerup', 340, 320)
+      await flush()
+
+      expect(sampleRegionCalls).toHaveBeenCalledWith(
+        expect.objectContaining({
+          selection: { x: 240, y: 240, width: 100, height: 80 },
+          viewportWidth: 1280,
+          viewportHeight: 800,
+        }),
+      )
+    } finally {
+      globalThis.ImageData = origImageData
+    }
+  })
+
+  it('keeps capture widths and colors isolated from Ctrl+Shift+D config', async () => {
+    // Simulate Ctrl+Shift+D having persisted an extreme line width to config.json.
+    mockGeneralConfig = {
+      lineWidths: { stroke: 920, highlighter: 920, eraser: 920, text: 920 },
+    }
+    await mountLockedSelection()
+
+    // Activate pen tool; the width preset should remain at default 'm' (index 1), not 'l' (index 2).
+    const penBtn = host.querySelector('[data-capture-tool="pen"]') as HTMLButtonElement
+    penBtn.click()
+    await flush()
+
+    const widthBtns = Array.from(host.querySelectorAll('[data-capture-width]')) as HTMLButtonElement[]
+    expect(widthBtns).toHaveLength(3)
+    expect(widthBtns[1].getAttribute('aria-pressed')).toBe('true')
+    expect(widthBtns[2].getAttribute('aria-pressed')).toBe('false')
+
+    // Changing width and color in capture mode must never persist back to Ctrl+Shift+D config.
+    widthBtns[0].click()
+    const colorBtns = Array.from(host.querySelectorAll('[data-capture-color]')) as HTMLButtonElement[]
+    colorBtns[2].click()
+    await flush()
+
+    expect(ipcCommands).not.toContain('save_line_widths')
+    expect(ipcCommands).not.toContain('update_config')
+  })
+
+  it('toggles solid fill, borderless, dash style, text outline, stamp kind, redo, and custom color picker', async () => {
+    await mountLockedSelection()
+
+    // Rect tool exposes fill & dash buttons; clicking fill once jumps to solid fill and reveals borderless toggle.
+    ;(host.querySelector('[data-capture-tool="rect"]') as HTMLButtonElement).click()
+    await flush()
+    const fillBtn = host.querySelector('[data-capture-fill-toggle]') as HTMLButtonElement
+    expect(fillBtn.getAttribute('aria-pressed')).toBe('false')
+    expect(host.querySelector('[data-capture-borderless]')).toBeNull()
+    fillBtn.click()
+    await flush()
+    expect(fillBtn.getAttribute('aria-pressed')).toBe('true')
+    const borderlessBtn = host.querySelector('[data-capture-borderless]') as HTMLButtonElement
+    expect(borderlessBtn).not.toBeNull()
+    borderlessBtn.click()
+    await flush()
+    expect(borderlessBtn.getAttribute('aria-pressed')).toBe('true')
+
+    // Dash button cycles solid -> dashed.
+    const dashBtn = host.querySelector('[data-capture-dash-toggle]') as HTMLButtonElement
+    expect(dashBtn.getAttribute('aria-pressed')).toBe('false')
+    dashBtn.click()
+    await flush()
+    expect(dashBtn.getAttribute('aria-pressed')).toBe('true')
+
+    // Text tool shows text outline toggle.
+    ;(host.querySelector('[data-capture-tool="text"]') as HTMLButtonElement).click()
+    await flush()
+    const outlineBtn = host.querySelector('[data-capture-text-outline]') as HTMLButtonElement
+    expect(outlineBtn.getAttribute('aria-pressed')).toBe('true')
+    outlineBtn.click()
+    await flush()
+    expect(outlineBtn.getAttribute('aria-pressed')).toBe('false')
+
+    // Stamp tool shows 1 / A kind toggle and supports undo + redo buttons.
+    ;(host.querySelector('[data-capture-tool="stamp"]') as HTMLButtonElement).click()
+    await flush()
+    const stampKindBtn = host.querySelector('[data-capture-stamp-kind]') as HTMLButtonElement
+    expect(stampKindBtn.textContent?.trim()).toBe('1')
+    stampKindBtn.click()
+    await flush()
+    expect(stampKindBtn.textContent?.trim()).toBe('A')
+
+    await pointer('pointerdown', 300, 300)
+    await pointer('pointerup', 300, 300)
+    await flush()
+    const undoBtn = host.querySelector('[data-capture-action="undo"]') as HTMLButtonElement
+    const redoBtn = host.querySelector('[data-capture-action="redo"]') as HTMLButtonElement
+    expect(undoBtn.disabled).toBe(false)
+    expect(redoBtn.disabled).toBe(true)
+    undoBtn.click()
+    await flush()
+    expect(redoBtn.disabled).toBe(false)
+    redoBtn.click()
+    await flush()
+    expect(redoBtn.disabled).toBe(true)
+
+    // Custom color picker opens on click and closes on Escape without cancelling capture.
+    ;(host.querySelector('[data-capture-custom-color]') as HTMLButtonElement).click()
+    await flush()
+    expect(host.querySelector('[data-capture-color-picker]')).not.toBeNull()
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
+    await flush()
+    expect(host.querySelector('[data-capture-color-picker]')).toBeNull()
+    expect(cancelCalls).not.toHaveBeenCalled()
+  })
+
+  it('picks a screen color with the eyedropper (I) and remembers capture color/width across Alt+S sessions', async () => {
+    // Return a 2x2 RGBA8 frame filled with #123456 (18, 52, 86, 255).
+    const buf = new ArrayBuffer(8 + 2 * 2 * 4)
+    const view = new DataView(buf)
+    view.setUint32(0, 2, true)
+    view.setUint32(4, 2, true)
+    const px = new Uint8Array(buf, 8)
+    for (let i = 0; i < px.length; i += 4) {
+      px[i] = 0x12
+      px[i + 1] = 0x34
+      px[i + 2] = 0x56
+      px[i + 3] = 0xff
+    }
+    sampleRegionCalls.mockReturnValue(buf)
+
+    const origImageData = globalThis.ImageData
+    globalThis.ImageData = class MockImageData {
+      data: Uint8ClampedArray
+      width: number
+      height: number
+      constructor(data: Uint8ClampedArray, width: number, height: number) {
+        this.data = data
+        this.width = width
+        this.height = height
+      }
+    } as unknown as typeof ImageData
+
+    try {
+      vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => {
+        const ctx = createMockCanvasContext()
+        ctx.getImageData = vi.fn(() => ({
+          width: 1,
+          height: 1,
+          data: new Uint8ClampedArray([0x12, 0x34, 0x56, 0xff]),
+        })) as unknown as CanvasRenderingContext2D['getImageData']
+        return ctx
+      })
+      app = createApp(CaptureOverlay)
+      app.mount(host)
+      await flush()
+      releaseDefaultRect({ x: 0, y: 0, width: 1280, height: 800 })
+      await flush()
+      await pointer('pointerdown', 200, 200)
+      await pointer('pointermove', 600, 500)
+      await pointer('pointerup', 600, 500)
+
+      // Activate rect tool, pick width 'l' (index 2), then activate eyedropper via I.
+      ;(host.querySelector('[data-capture-tool="rect"]') as HTMLButtonElement).click()
+      await flush()
+      const widthBtns = Array.from(host.querySelectorAll('[data-capture-width]')) as HTMLButtonElement[]
+      widthBtns[2].click()
+      await flush()
+
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'i', cancelable: true }))
+      await flush()
+      expect(host.querySelector('[data-capture-eyedropper]')?.getAttribute('aria-pressed')).toBe('true')
+
+      // Click inside capture to pick #123456.
+      await pointer('pointermove', 320, 320)
+      await flush()
+      expect(host.querySelector('[data-capture-loupe]')).not.toBeNull()
+      await pointer('pointerdown', 320, 320)
+      await flush()
+      expect(host.querySelector('[data-capture-eyedropper]')?.getAttribute('aria-pressed')).toBe('false')
+      expect(host.querySelector('[data-capture-custom-color]')?.getAttribute('class')).toContain(
+        'capture-color-btn--active',
+      )
+
+      // Remount CaptureOverlay to simulate a second Alt+S session: both custom color & width 'l' persist in memory.
+      app.unmount()
+      app = null
+      const pending2 = new Promise<Rect | null>((resolve) => {
+        releaseDefaultRect = resolve
+      })
+      mockIPC(
+        (command, args) => {
+          ipcCommands.push(command)
+          if (command === 'get_capture_generation') return 2
+          if (command === 'get_capture_default_rect') return pending2
+          if (command === 'get_capture_window_rects') throw new Error('snapshot unavailable')
+          if (command === 'get_config') return { shortcuts: { pinFromClipboard: pinShortcut } }
+          if (command === 'capture_sample_region') return sampleRegionCalls(args)
+          return null
+        },
+        { shouldMockEvents: true },
+      )
+      app = createApp(CaptureOverlay)
+      app.mount(host)
+      await flush()
+      releaseDefaultRect({ x: 0, y: 0, width: 1280, height: 800 })
+      await flush()
+      await pointer('pointerdown', 200, 200)
+      await pointer('pointermove', 600, 500)
+      await pointer('pointerup', 600, 500)
+      ;(host.querySelector('[data-capture-tool="rect"]') as HTMLButtonElement).click()
+      await flush()
+
+      const nextWidthBtns = Array.from(host.querySelectorAll('[data-capture-width]')) as HTMLButtonElement[]
+      expect(nextWidthBtns[2].getAttribute('aria-pressed')).toBe('true')
+      expect(host.querySelector('[data-capture-custom-color]')?.getAttribute('class')).toContain(
+        'capture-color-btn--active',
+      )
+    } finally {
+      globalThis.ImageData = origImageData
+    }
+  })
+
+  it('shows the next stamp label and resets stamp counters via button, Shift+N, and clear', async () => {
+    await mountLockedSelection()
+    ;(host.querySelector('[data-capture-tool="stamp"]') as HTMLButtonElement).click()
+    await flush()
+
+    const kindBtn = host.querySelector('[data-capture-stamp-kind]') as HTMLButtonElement
+    const resetBtn = host.querySelector('[data-capture-stamp-reset]') as HTMLButtonElement
+    expect(kindBtn.textContent?.trim()).toBe('1')
+    expect(resetBtn.disabled).toBe(true)
+
+    // Place two stamps: counter advances 1 -> 2 -> 3.
+    await pointer('pointerdown', 280, 280)
+    await pointer('pointerup', 280, 280)
+    await pointer('pointerdown', 320, 280)
+    await pointer('pointerup', 320, 280)
+    await flush()
+    expect(kindBtn.textContent?.trim()).toBe('3')
+    expect(resetBtn.disabled).toBe(false)
+
+    // Reset via toolbar button.
+    resetBtn.click()
+    await flush()
+    expect(kindBtn.textContent?.trim()).toBe('1')
+    expect(resetBtn.disabled).toBe(true)
+
+    // Advance again, then reset via Shift+N.
+    await pointer('pointerdown', 300, 300)
+    await pointer('pointerup', 300, 300)
+    await flush()
+    expect(kindBtn.textContent?.trim()).toBe('2')
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'N', shiftKey: true, cancelable: true }))
+    await flush()
+    expect(kindBtn.textContent?.trim()).toBe('1')
+
+    // Advance again, then Clear resets the counter too.
+    await pointer('pointerdown', 340, 300)
+    await pointer('pointerup', 340, 300)
+    await flush()
+    expect(kindBtn.textContent?.trim()).toBe('2')
+    ;(host.querySelector('[data-capture-action="clear"]') as HTMLButtonElement).click()
+    await flush()
+    expect(kindBtn.textContent?.trim()).toBe('1')
+  })
+
+  it('allows customizing text outline color and restoring auto mode in Alt+S', async () => {
+    await mountLockedSelection()
+    ;(host.querySelector('[data-capture-tool="text"]') as HTMLButtonElement).click()
+    await flush()
+
+    const outlineColorBtn = host.querySelector('[data-capture-text-outline-color]') as HTMLButtonElement
+    expect(outlineColorBtn).not.toBeNull()
+    outlineColorBtn.click()
+    await flush()
+
+    expect(host.querySelector('[data-capture-color-picker]')).not.toBeNull()
+    const autoBtn = host.querySelector('[data-capture-text-outline-auto]') as HTMLButtonElement
+    expect(autoBtn).not.toBeNull()
+    expect(autoBtn.className).toContain('capture-outline-auto-btn--active')
+
+    // Type a custom hex color into ColorPickerPanel and confirm.
+    const hexInput = host.querySelector('[data-capture-color-picker] input[type="text"]') as HTMLInputElement
+    hexInput.value = '#00FF00'
+    hexInput.dispatchEvent(new Event('input', { bubbles: true }))
+    hexInput.dispatchEvent(new Event('change', { bubbles: true }))
+    await flush()
+    const confirmBtn = host.querySelector(
+      '[data-capture-color-picker] [data-color-picker-confirm]',
+    ) as HTMLButtonElement
+    confirmBtn.click()
+    await flush()
+
+    expect(host.querySelector('[data-capture-color-picker]')).toBeNull()
+    const ring = host.querySelector('.capture-outline-color-ring') as HTMLElement
+    expect(ring.style.borderColor).toMatch(/#00ff00|rgb\(0,\s*255,\s*0\)/i)
+
+    // Right-clicking the outline color button restores auto mode (white outline for default red text).
+    outlineColorBtn.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    await flush()
+    expect(ring.style.borderColor).toMatch(/#ffffff|rgb\(255,\s*255,\s*255\)/i)
+  })
+
+  it('supports dragging the toolbar via its handle, instant hover tooltips, selection-drag loupe, and eyedropper C copy', async () => {
+    await mountLockedSelection()
+
+    // Dragging the toolbar handle sets manual left/top positioning; releasing ON the handle
+    // (through `.capture-toolbar-wrap`'s `@pointerup.stop`) must stop dragging cleanly.
+    const handle = host.querySelector('[data-capture-toolbar-drag]') as HTMLButtonElement
+    expect(handle).not.toBeNull()
+    handle.dispatchEvent(
+      new MouseEvent('pointerdown', {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        buttons: 1,
+        clientX: 400,
+        clientY: 520,
+      }),
+    )
+    handle.dispatchEvent(
+      new MouseEvent('pointermove', { bubbles: true, cancelable: true, buttons: 1, clientX: 520, clientY: 360 }),
+    )
+    handle.dispatchEvent(
+      new MouseEvent('pointerup', {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        buttons: 0,
+        clientX: 520,
+        clientY: 360,
+      }),
+    )
+    await flush()
+    const wrap = host.querySelector('.capture-toolbar-wrap') as HTMLElement
+    expect(wrap.style.left).toMatch(/^\d+px$/)
+    const settledLeft = wrap.style.left
+    const settledTop = wrap.style.top
+
+    // Further pointer movement after release must NOT continue dragging the toolbar.
+    window.dispatchEvent(
+      new MouseEvent('pointermove', { bubbles: true, cancelable: true, buttons: 0, clientX: 700, clientY: 120 }),
+    )
+    await flush()
+    expect(wrap.style.left).toBe(settledLeft)
+    expect(wrap.style.top).toBe(settledTop)
+
+    handle.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }))
+    await flush()
+    expect(wrap.style.left).toBe('')
+
+    // Hovering a toolbar button reveals the instant dark tooltip after ~150ms.
+    const copyBtn = host.querySelector('[data-capture-action="copy"]') as HTMLButtonElement
+    copyBtn.dispatchEvent(new MouseEvent('pointerover', { bubbles: true, cancelable: true }))
+    await new Promise((resolve) => setTimeout(resolve, 180))
+    await flush()
+    expect(host.querySelector('[data-capture-tooltip]')?.textContent).toContain('Enter')
+    wrap.dispatchEvent(new MouseEvent('pointerleave', { bubbles: true }))
+    await flush()
+    expect(host.querySelector('[data-capture-tooltip]')).toBeNull()
+
+    // Fill toggle emits a brief toast pill.
+    ;(host.querySelector('[data-capture-tool="rect"]') as HTMLButtonElement).click()
+    await flush()
+    ;(host.querySelector('[data-capture-fill-toggle]') as HTMLButtonElement).click()
+    await flush()
+    expect(host.querySelector('[data-capture-toast]')?.textContent?.trim()).toBeTruthy()
+
+    // Eyedropper displays bottom hint and copies HEX on C.
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    const buf = new ArrayBuffer(8 + 2 * 2 * 4)
+    const view = new DataView(buf)
+    view.setUint32(0, 2, true)
+    view.setUint32(4, 2, true)
+    new Uint8Array(buf, 8).fill(0xab)
+    sampleRegionCalls.mockReturnValue(buf)
+    const origImageData = globalThis.ImageData
+    globalThis.ImageData = class MockImageData {
+      data: Uint8ClampedArray
+      width: number
+      height: number
+      constructor(data: Uint8ClampedArray, width: number, height: number) {
+        this.data = data
+        this.width = width
+        this.height = height
+      }
+    } as unknown as typeof ImageData
+    try {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'i', cancelable: true }))
+      await flush()
+      await pointer('pointermove', 310, 310)
+      await flush()
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', cancelable: true }))
+      await flush()
+      expect(writeText).toHaveBeenCalled()
+    } finally {
+      globalThis.ImageData = origImageData
+    }
   })
 })

@@ -14,6 +14,7 @@ import {
 } from '../composables/useDrawing'
 import type { MosaicRect } from '../utils/mosaic'
 import { sampleDesktopRegion } from '../composables/desktopSample'
+import { rgbToHex } from '../utils/colorMath'
 import type { SelectionMode, TextOutlineStyle } from '../composables/drawingTypes'
 import { useTooltip } from '../composables/useTooltip'
 import {
@@ -249,6 +250,16 @@ const toolTipWidth = tooltip.width
 
 const showQuickColors = ref(false)
 const quickColorsPos = ref({ x: 0, y: 0 })
+/** Active screen eyedropper target triggered from the toolbar ('stroke' | 'fill'). */
+const eyedropperTarget = ref<'stroke' | 'fill' | null>(null)
+watch(
+  [active, penetrationMode, () => props.captureActive, whiteboardMode, zoomActive],
+  ([isActive, pen, cap, wb, zoom]) => {
+    if (!isActive || pen || cap || wb || zoom) {
+      eyedropperTarget.value = null
+    }
+  },
+)
 
 /** Double right-click while editing text commits (issue #32). */
 let textRmbClick: TextRmbClickState = { ...EMPTY_TEXT_RMB_CLICK }
@@ -1707,10 +1718,65 @@ function finishActivePointerInteraction() {
   resetPointerGestureState()
 }
 
+async function pickScreenColorAt(clientX: number, clientY: number) {
+  const target = eyedropperTarget.value
+  if (!target) return
+  eyedropperTarget.value = null
+  const x = Math.max(0, Math.round(clientX - 2))
+  const y = Math.max(0, Math.round(clientY - 2))
+  const canvas = await sampleDesktopRegion({ x, y, width: 5, height: 5 })
+  if (!canvas) {
+    showTip(t('panel.eyedropperFailed'))
+    return
+  }
+  const ctx = canvas.getContext('2d')
+  if (!ctx) {
+    showTip(t('panel.eyedropperFailed'))
+    return
+  }
+  const cx = Math.min(canvas.width - 1, Math.max(0, Math.floor(canvas.width / 2)))
+  const cy = Math.min(canvas.height - 1, Math.max(0, Math.floor(canvas.height / 2)))
+  let hex: string
+  try {
+    const data = ctx.getImageData(cx, cy, 1, 1).data
+    hex = rgbToHex({ r: data[0], g: data[1], b: data[2] })
+  } catch {
+    showTip(t('panel.eyedropperFailed'))
+    return
+  }
+  if (target === 'fill') {
+    if (!isDrawing.value && setSelectedFillColor(hex)) {
+      showShapeFillColorTip(hex)
+      schedulePersistDrawingStyle()
+      return
+    }
+    setShapeFillColor(hex)
+    showShapeFillColorTip(hex)
+    schedulePersistDrawingStyle()
+    return
+  }
+  setSelectedColor(hex)
+  currentColor.value = hex
+  showColorTip(hex)
+  schedulePersistDrawingStyle()
+}
+
 async function onPointerDown(e: PointerEvent) {
   // The zoom shortcut is still swapping the scene: ignore presses that would land on
   // the outgoing canvas and then be swallowed into the stashed pre-zoom scene.
   if (zoomEntryPending.value) return
+  if (eyedropperTarget.value) {
+    if (e.button === 2) {
+      e.preventDefault()
+      eyedropperTarget.value = null
+      return
+    }
+    if (e.button === 0) {
+      e.preventDefault()
+      await pickScreenColorAt(e.clientX, e.clientY)
+    }
+    return
+  }
   if (e.button === 2) {
     await onRmbPointerDown(e)
     return
@@ -2748,6 +2814,9 @@ function logToolbarAction(action: ToolbarAction) {
     case 'selectFillColor':
       logActionEvent('shape fill color selected', { reason, color: action.color })
       break
+    case 'startEyedropper':
+      logActionEvent('eyedropper started', { reason, target: action.target })
+      break
     case 'updateLineWidth':
       logActionEvent('line width changed', { reason, width: action.width })
       break
@@ -2852,6 +2921,11 @@ async function handleToolbarAction(action: ToolbarAction) {
       showShapeFillColorTip(action.color)
       schedulePersistDrawingStyle()
       break
+    case 'startEyedropper':
+      await resumeDrawingFromToolbar()
+      eyedropperTarget.value = action.target
+      showTip(t('panel.eyedropperHint'))
+      break
     case 'updateLineWidth':
       await resumeDrawingFromToolbar()
       // A selection wins over the session width: the preset resizes the selected shapes.
@@ -2927,6 +3001,11 @@ watch(
 
 function onKeyDown(e: KeyboardEvent) {
   if (props.captureActive || hideUiForCapture.value) return
+  if (eyedropperTarget.value && e.key === 'Escape') {
+    e.preventDefault()
+    eyedropperTarget.value = null
+    return
+  }
   if (zoomActive.value && handleZoomKeyDown(e)) return
   syncPointerModFromKey(e)
   syncReshapeConstraintFromKey(e)

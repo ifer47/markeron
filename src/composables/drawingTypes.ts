@@ -1,4 +1,4 @@
-import type { MosaicRect } from '../utils/mosaic'
+import type { MosaicGrain, MosaicRect } from '../utils/mosaic'
 
 export type Tool =
   | 'select'
@@ -118,6 +118,8 @@ export interface DrawAction {
    * and falls back to the normal color fill, so a mask never ends up invisible.
    */
   mosaic?: MosaicPatch
+  /** Tile grain size for `fillMode: 'mosaic'` (`fine` / `medium` / `coarse`). Omitted = `medium`. */
+  mosaicGrain?: MosaicGrain
   /**
    * Filled rect / ellipse painted without its outline (B), e.g. a clean highlight block.
    * Only honored while `fill` is set: an unfilled shape always keeps its border so it

@@ -10,6 +10,7 @@ import {
   ChevronUp,
   SquareDashedMousePointer,
   Pin,
+  Pipette,
   X,
   Feather,
   ZoomIn,
@@ -102,6 +103,8 @@ const emit = defineEmits<{
   selectTool: [tool: Tool]
   selectColor: [color: string]
   selectFillColor: [color: string | null]
+  /** Activate screen eyedropper in the overlay for the active stroke or fill target. */
+  startEyedropper: [target: 'stroke' | 'fill']
   /** Dragging a swatch reordered the presets; persist this in the config. */
   reorderColors: [order: string[]]
   /** Replacing a swatch slot with a custom or restored original color. */
@@ -205,6 +208,12 @@ function openSlotEditor(index: number) {
   if (!color) return
   colorPickerState.value = { slotIndex: index, initialColor: color }
   syncLayoutAfterPickerToggle()
+}
+
+function triggerEyedropper() {
+  closeColorPicker()
+  emit('startEyedropper', isEditingFillColor.value ? 'fill' : 'stroke')
+  if (!props.pinned) emit('close')
 }
 
 function toggleTempColorPicker() {
@@ -1056,8 +1065,9 @@ onUnmounted(() => {
                 <button
                   v-for="(color, index) in displayColors"
                   :key="color"
-                  class="color-swatch-grab size-7 p-0 border-none rounded-full bg-transparent relative flex items-center justify-center transition-transform duration-120"
+                  class="color-swatch-grab shrink-0 p-0 border-none rounded-full bg-transparent relative flex items-center justify-center transition-transform duration-120"
                   :class="[
+                    showFillColorTarget ? 'size-6' : 'w-6.5 h-6.5',
                     isCurrentColor(color) ? 'scale-[1.18]' : draggingColor ? '' : 'hover:scale-[1.18]',
                     draggingColor === color ? 'color-swatch--origin' : '',
                     colorPickerState?.slotIndex === index ? 'color-swatch--editing' : '',
@@ -1069,8 +1079,11 @@ onUnmounted(() => {
                   @contextmenu.prevent="openSlotEditor(index)"
                 >
                   <span
-                    class="w-5.5 h-5.5 rounded-full color-swatch-ring transition-[border-color] duration-120"
-                    :class="{ 'color-swatch-ring--active': isCurrentColor(color) }"
+                    class="rounded-full color-swatch-ring transition-[border-color] duration-120"
+                    :class="[
+                      showFillColorTarget ? 'w-4.5 h-4.5' : 'w-5 h-5',
+                      { 'color-swatch-ring--active': isCurrentColor(color) },
+                    ]"
                     :style="{ backgroundColor: color }"
                   />
                 </button>
@@ -1078,15 +1091,19 @@ onUnmounted(() => {
                   key="custom-color"
                   type="button"
                   data-custom-color-trigger
-                  class="size-7 p-0 border-none rounded-full bg-transparent cursor-pointer relative flex items-center justify-center transition-transform duration-120 hover:scale-[1.18]"
-                  :class="{ 'color-swatch--editing': colorPickerState && colorPickerState.slotIndex === null }"
+                  class="shrink-0 p-0 border-none rounded-full bg-transparent cursor-pointer relative flex items-center justify-center transition-transform duration-120 hover:scale-[1.18]"
+                  :class="[
+                    showFillColorTarget ? 'size-6' : 'w-6.5 h-6.5',
+                    { 'color-swatch--editing': colorPickerState && colorPickerState.slotIndex === null },
+                  ]"
                   :title="t('panel.customColor')"
                   :aria-label="t('panel.customColor')"
                   :aria-expanded="colorPickerState !== null && colorPickerState.slotIndex === null"
                   @click="toggleTempColorPicker"
                 >
                   <span
-                    class="w-5.5 h-5.5 rounded-full color-picker-ring pointer-events-none flex items-center justify-center shadow-[inset_0_0_2px_rgba(0,0,0,0.5)]"
+                    class="rounded-full color-picker-ring pointer-events-none flex items-center justify-center shadow-[inset_0_0_2px_rgba(0,0,0,0.5)]"
+                    :class="showFillColorTarget ? 'w-4.5 h-4.5' : 'w-5 h-5'"
                     style="
                       background: conic-gradient(
                         from 90deg,
@@ -1112,6 +1129,18 @@ onUnmounted(() => {
                       >+</span
                     >
                   </span>
+                </button>
+                <button
+                  key="eyedropper"
+                  type="button"
+                  data-eyedropper-trigger
+                  class="shrink-0 p-0 border-none rounded-full bg-transparent cursor-pointer relative flex items-center justify-center overlay-tool-btn"
+                  :class="showFillColorTarget ? 'size-6' : 'w-6.5 h-6.5'"
+                  :title="t('panel.eyedropper')"
+                  :aria-label="t('panel.eyedropper')"
+                  @click="triggerEyedropper"
+                >
+                  <Pipette :size="14" />
                 </button>
               </TransitionGroup>
               <span
@@ -1177,7 +1206,7 @@ onUnmounted(() => {
                   :key="color"
                   class="color-swatch-grab shrink-0 p-0 border-none rounded-full bg-transparent relative flex items-center justify-center transition-transform duration-120"
                   :class="[
-                    showFillColorTarget ? 'size-7' : 'w-7.5 h-7.5',
+                    showFillColorTarget ? 'size-6' : 'w-6.5 h-6.5',
                     isCurrentColor(color) ? 'scale-[1.18]' : draggingColor ? '' : 'hover:scale-[1.18]',
                     draggingColor === color ? 'color-swatch--origin' : '',
                     colorPickerState?.slotIndex === index ? 'color-swatch--editing' : '',
@@ -1191,7 +1220,7 @@ onUnmounted(() => {
                   <span
                     class="rounded-full color-swatch-ring transition-[border-color] duration-120"
                     :class="[
-                      showFillColorTarget ? 'w-5.5 h-5.5' : 'w-6 h-6',
+                      showFillColorTarget ? 'w-4.5 h-4.5' : 'w-5.5 h-5.5',
                       { 'color-swatch-ring--active': isCurrentColor(color) },
                     ]"
                     :style="{ backgroundColor: color }"
@@ -1213,7 +1242,7 @@ onUnmounted(() => {
                   data-custom-color-trigger
                   class="shrink-0 p-0 border-none rounded-full bg-transparent cursor-pointer relative flex items-center justify-center transition-transform duration-120 hover:scale-[1.18]"
                   :class="[
-                    showFillColorTarget ? 'size-7' : 'w-7.5 h-7.5',
+                    showFillColorTarget ? 'size-6' : 'w-6.5 h-6.5',
                     { 'color-swatch--editing': colorPickerState && colorPickerState.slotIndex === null },
                   ]"
                   :title="t('panel.customColor')"
@@ -1223,7 +1252,7 @@ onUnmounted(() => {
                 >
                   <span
                     class="rounded-full color-picker-ring pointer-events-none flex items-center justify-center shadow-[inset_0_0_2px_rgba(0,0,0,0.5)]"
-                    :class="showFillColorTarget ? 'w-5.5 h-5.5' : 'w-6 h-6'"
+                    :class="showFillColorTarget ? 'w-4.5 h-4.5' : 'w-5.5 h-5.5'"
                     style="
                       background: conic-gradient(
                         from 90deg,
@@ -1249,6 +1278,18 @@ onUnmounted(() => {
                       >+</span
                     >
                   </span>
+                </button>
+                <button
+                  key="eyedropper"
+                  type="button"
+                  data-eyedropper-trigger
+                  class="shrink-0 p-0 border-none rounded-full bg-transparent cursor-pointer relative flex items-center justify-center overlay-tool-btn"
+                  :class="showFillColorTarget ? 'size-6' : 'w-6.5 h-6.5'"
+                  :title="t('panel.eyedropper')"
+                  :aria-label="t('panel.eyedropper')"
+                  @click="triggerEyedropper"
+                >
+                  <Pipette :size="14" />
                 </button>
               </TransitionGroup>
               <span

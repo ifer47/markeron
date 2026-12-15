@@ -154,7 +154,7 @@ import {
 } from '../constants/tools'
 import { COLOR_PALETTE } from '../constants/colors'
 import { stepPaletteColor } from '../utils/colorOrder'
-import { shapeSampleRect, type MosaicRect } from '../utils/mosaic'
+import { shapeSampleRect, type MosaicGrain, type MosaicRect } from '../utils/mosaic'
 
 /** Fill state of a rect / ellipse, restored together by F / B / M / G undo. */
 type ShapeFillSnapshot = Pick<DrawAction, 'fill' | 'borderless' | 'fillMode' | 'mosaic' | 'fillColor'>
@@ -236,6 +236,8 @@ export function useDrawing(
   const shapeBorderless = ref(false)
   /** Session fill rendering (M): flat color, or mosaic tiles of the desktop under the shape. */
   const shapeFillMode = ref<ShapeFillMode>('color')
+  /** Session mosaic tile grain (`fine` / `medium` / `coarse`). */
+  const mosaicGrain = ref<MosaicGrain>('medium')
   /** Session fill color for rect / ellipse (G / Shift+G or toolbar fill target). Null = follow `currentColor`. */
   const shapeFillColor = ref<string | null>(null)
 
@@ -456,6 +458,32 @@ export function useDrawing(
    * being drawn. A mask must be opaque: whatever fill level F left behind is raised to
    * 100%, since a translucent mosaic would let the content show through.
    */
+  function setMosaicGrain(grain: MosaicGrain) {
+    mosaicGrain.value = grain
+    const action = currentAction.value
+    if (isDrawing.value && action && action.fillMode === 'mosaic') {
+      action.mosaicGrain = grain === 'medium' ? undefined : grain
+      previewDirty = true
+      scheduleRender()
+    }
+    if (selectedActions.value.length > 0) {
+      let changed = false
+      for (const selected of selectedActions.value) {
+        if (selected.fillMode !== 'mosaic') continue
+        const nextGrain = grain === 'medium' ? undefined : grain
+        if (selected.mosaicGrain !== nextGrain) {
+          selected.mosaicGrain = nextGrain
+          changed = true
+        }
+      }
+      if (changed) {
+        invalidateCache()
+        previewDirty = true
+        flushRender()
+      }
+    }
+  }
+
   function setShapeFillMode(mode: ShapeFillMode) {
     const wasOutline = shapeFill.value === 0
     shapeFillMode.value = mode
@@ -3215,7 +3243,10 @@ export function useDrawing(
       // M arms the mosaic for the *next* shape too, so the committed action has to carry
       // the mode; the surface itself is sampled when the shape is final (endDraw).
       ...(shapeFillMode.value === 'mosaic' && shapeFill.value > 0 && isFillableTool(currentTool.value)
-        ? { fillMode: 'mosaic' as const }
+        ? {
+            fillMode: 'mosaic' as const,
+            ...(mosaicGrain.value !== 'medium' ? { mosaicGrain: mosaicGrain.value } : {}),
+          }
         : {}),
       ...(shapeBorderless.value && shapeFill.value > 0 && isFillableTool(currentTool.value)
         ? { borderless: true }
@@ -4951,6 +4982,8 @@ export function useDrawing(
     toggleSelectedBorder,
     shapeFillMode,
     setShapeFillMode,
+    mosaicGrain,
+    setMosaicGrain,
     shapeFillColor,
     setShapeFillColor,
     toggleShapeMosaic,

@@ -3,10 +3,16 @@ import {
   CAPTURE_TOOL_DEFS,
   CAPTURE_WIDTH_PRESETS,
   captureFileName,
+  clampToolbarPosition,
   computeCaptureBarLayout,
+  computeColorPickerPosition,
+  getCaptureToolMemory,
   nearestCaptureWidthIndex,
+  recordCaptureRecentColor,
+  resetCaptureToolMemory,
   resolveCaptureKeyAction,
   shouldShowCaptureSubBar,
+  updateCaptureToolMemory,
   type CaptureKeyContext,
 } from './captureAnnotation'
 
@@ -32,9 +38,9 @@ describe('captureAnnotation', () => {
     expect(ids).toEqual(['rect', 'ellipse', 'arrow', 'pen', 'highlighter', 'text', 'stamp', 'mosaic', 'select'])
   })
 
-  it('shows the secondary bar only when the active tool accepts color or width', () => {
+  it('shows the secondary bar when the active tool has width, grain, style, or color controls', () => {
     expect(shouldShowCaptureSubBar(null)).toBe(false)
-    expect(shouldShowCaptureSubBar('mosaic')).toBe(false)
+    expect(shouldShowCaptureSubBar('mosaic')).toBe(true)
     expect(shouldShowCaptureSubBar('select', false)).toBe(false)
     expect(shouldShowCaptureSubBar('select', true)).toBe(true)
     expect(shouldShowCaptureSubBar('rect')).toBe(true)
@@ -42,6 +48,27 @@ describe('captureAnnotation', () => {
     expect(shouldShowCaptureSubBar('highlighter')).toBe(true)
     expect(shouldShowCaptureSubBar('text')).toBe(true)
     expect(shouldShowCaptureSubBar('stamp')).toBe(true)
+  })
+
+  it('tracks independent capture tool memory and recent colors across sessions', () => {
+    resetCaptureToolMemory()
+    expect(getCaptureToolMemory().color).toBeNull()
+    expect(getCaptureToolMemory().mosaicGrain).toBe('medium')
+
+    updateCaptureToolMemory({ color: '#007AFF', shapeFill: 1, shapeBorderless: true, mosaicGrain: 'coarse' })
+    recordCaptureRecentColor('#007aff')
+    recordCaptureRecentColor('#34C759')
+    recordCaptureRecentColor('#007AFF')
+
+    expect(getCaptureToolMemory().color).toBe('#007AFF')
+    expect(getCaptureToolMemory().shapeFill).toBe(1)
+    expect(getCaptureToolMemory().shapeBorderless).toBe(true)
+    expect(getCaptureToolMemory().mosaicGrain).toBe('coarse')
+    expect(getCaptureToolMemory().recentColors).toEqual(['#007AFF', '#34C759'])
+
+    resetCaptureToolMemory()
+    expect(getCaptureToolMemory().color).toBeNull()
+    expect(getCaptureToolMemory().recentColors).toEqual([])
   })
 
   it('snaps arbitrary widths to the closest compact preset index', () => {
@@ -118,11 +145,54 @@ describe('captureAnnotation', () => {
       })
       expect(rightEdge.offsetX + 640 + 300).toBeLessThanOrEqual(1272)
     })
+
+    it('flips and clamps the color picker popover inside viewport bounds', () => {
+      // Near bottom edge: flips above the sub-bar instead of clipping off-screen.
+      const bottom = computeColorPickerPosition({
+        anchorRect: { x: 400, y: 680, width: 320, height: 40 },
+        panelWidth: 236,
+        panelHeight: 280,
+        viewportWidth: 1280,
+        viewportHeight: 800,
+      })
+      expect(bottom.top).toBe(680 - 8 - 280)
+      expect(bottom.left).toBe(400 + 320 - 236)
+
+      // Near left edge: clamps left >= gap.
+      const left = computeColorPickerPosition({
+        anchorRect: { x: 10, y: 100, width: 100, height: 40 },
+        panelWidth: 236,
+        panelHeight: 280,
+        viewportWidth: 1280,
+        viewportHeight: 800,
+      })
+      expect(left.left).toBe(8)
+      expect(left.top).toBe(148)
+    })
+
+    it('clamps manually dragged toolbar coordinates inside the viewport', () => {
+      expect(
+        clampToolbarPosition({
+          x: -50,
+          y: 900,
+          width: 560,
+          height: 92,
+          viewportWidth: 1280,
+          viewportHeight: 800,
+        }),
+      ).toEqual({ x: 8, y: 700 })
+    })
   })
 
   describe('resolveCaptureKeyAction', () => {
-    it('peels back Escape layers: text editor -> selected objects -> capture cancel', () => {
+    it('peels back Escape layers: text editor -> color picker -> eyedropper -> selected objects -> capture cancel', () => {
       expect(resolveCaptureKeyAction(keyCtx({ key: 'Escape', isTextEditing: true }))).toEqual({ type: 'cancelText' })
+      expect(resolveCaptureKeyAction(keyCtx({ key: 'Escape', isColorPickerOpen: true }))).toEqual({
+        type: 'cancelColorPicker',
+      })
+      expect(resolveCaptureKeyAction(keyCtx({ key: 'Escape', eyedropperActive: true }))).toEqual({
+        type: 'cancelEyedropper',
+      })
       expect(resolveCaptureKeyAction(keyCtx({ key: 'Escape', hasSelectedObjects: true }))).toEqual({
         type: 'clearSelectedObjects',
       })
@@ -157,6 +227,7 @@ describe('captureAnnotation', () => {
       expect(resolveCaptureKeyAction(keyCtx({ key: 'm' }))).toEqual({ type: 'selectTool', tool: 'mosaic' })
       expect(resolveCaptureKeyAction(keyCtx({ key: 't' }))).toEqual({ type: 'selectTool', tool: 'text' })
       expect(resolveCaptureKeyAction(keyCtx({ key: 'n' }))).toEqual({ type: 'selectTool', tool: 'stamp' })
+      expect(resolveCaptureKeyAction(keyCtx({ key: 'N', shiftKey: true }))).toEqual({ type: 'resetStamp' })
       expect(resolveCaptureKeyAction(keyCtx({ key: 'q', activeTool: 'pen' }))).toEqual({
         type: 'stepColor',
         direction: -1,
@@ -168,6 +239,34 @@ describe('captureAnnotation', () => {
       expect(resolveCaptureKeyAction(keyCtx({ key: 'f', activeTool: 'rect' }))).toEqual({
         type: 'cycleFill',
         direction: 1,
+      })
+      expect(resolveCaptureKeyAction(keyCtx({ key: 'b', activeTool: 'rect' }))).toEqual({
+        type: 'toggleBorderless',
+      })
+      expect(resolveCaptureKeyAction(keyCtx({ key: 'i', activeTool: 'rect' }))).toEqual({
+        type: 'toggleEyedropper',
+      })
+      expect(resolveCaptureKeyAction(keyCtx({ key: 'i', activeTool: 'mosaic' }))).toEqual({
+        type: 'none',
+      })
+      expect(resolveCaptureKeyAction(keyCtx({ key: 'i', activeTool: 'rect', eyedropperActive: true }))).toEqual({
+        type: 'cancelEyedropper',
+      })
+      expect(resolveCaptureKeyAction(keyCtx({ key: 'c', activeTool: 'rect', eyedropperActive: true }))).toEqual({
+        type: 'copyEyedropperColor',
+      })
+      expect(resolveCaptureKeyAction(keyCtx({ key: 'd', ctrlKey: true, hasSelectedObjects: true }))).toEqual({
+        type: 'duplicateSelected',
+      })
+      expect(resolveCaptureKeyAction(keyCtx({ key: 'ArrowUp', hasSelectedObjects: true }))).toEqual({
+        type: 'nudgeSelected',
+        dx: 0,
+        dy: -1,
+      })
+      expect(resolveCaptureKeyAction(keyCtx({ key: 'ArrowRight', shiftKey: true, hasSelectedObjects: true }))).toEqual({
+        type: 'nudgeSelected',
+        dx: 10,
+        dy: 0,
       })
       expect(resolveCaptureKeyAction(keyCtx({ key: 'd', activeTool: 'arrow' }))).toEqual({
         type: 'cycleDash',

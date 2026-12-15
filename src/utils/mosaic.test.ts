@@ -49,6 +49,14 @@ describe('mosaicTileSize', () => {
     expect(mosaicTileSize(0, 300)).toBe(MOSAIC_TILE_MIN_PX)
     expect(mosaicTileSize(Number.NaN, 300)).toBe(MOSAIC_TILE_MIN_PX)
   })
+
+  it('scales tile size across fine, medium, and coarse grain presets', () => {
+    const fine = mosaicTileSize(240, 200, 'fine')
+    const medium = mosaicTileSize(240, 200, 'medium')
+    const coarse = mosaicTileSize(240, 200, 'coarse')
+    expect(fine).toBeLessThan(medium)
+    expect(medium).toBeLessThan(coarse)
+  })
 })
 
 describe('mosaicGrid', () => {

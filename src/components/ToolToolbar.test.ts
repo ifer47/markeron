@@ -351,4 +351,38 @@ describe('ToolToolbar stroke/fill ring switcher', () => {
       'true',
     )
   })
+
+  it('triggers eyedropper with the active stroke or fill target', async () => {
+    const onStartEyedropper = vi.fn()
+    app = createApp(ToolToolbar, {
+      pinned: true,
+      currentTool: 'rect',
+      currentColor: '#FF3B30',
+      shapeFillColor: null,
+      lineWidth: 3.25,
+      textOutline: { enabled: true, colorMode: 'auto', color: '#FFFFFF', width: 2 },
+      whiteboardMode: false,
+      canUndo: false,
+      canRedo: false,
+      canClear: false,
+      anchorX: 100,
+      anchorY: 100,
+      pointerX: 100,
+      pointerY: 100,
+      onStartEyedropper,
+    })
+    app.mount(host)
+    await nextTick()
+
+    host.querySelector<HTMLButtonElement>('[data-eyedropper-trigger]')!.click()
+    await nextTick()
+    expect(onStartEyedropper).toHaveBeenCalledWith('stroke')
+
+    // Switching to the fill ring routes the eyedropper to fill color.
+    host.querySelector<HTMLButtonElement>('[data-color-target="fill"]')!.click()
+    await nextTick()
+    host.querySelector<HTMLButtonElement>('[data-eyedropper-trigger]')!.click()
+    await nextTick()
+    expect(onStartEyedropper).toHaveBeenLastCalledWith('fill')
+  })
 })

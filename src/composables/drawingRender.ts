@@ -24,7 +24,7 @@ import {
   stampShadowParams,
   stampStrokeWidth,
 } from '../constants/stamp'
-import { mosaicGrid, mosaicPreviewCovers, mosaicTileSize } from '../utils/mosaic'
+import { mosaicGrid, mosaicPreviewCovers, mosaicTileSize, type MosaicGrain } from '../utils/mosaic'
 import { LaserPointer } from '@excalidraw/laser-pointer'
 import { laserSizeFromMapping, smoothLaserPositions } from '../constants/laser'
 import {
@@ -318,6 +318,7 @@ export function drawMosaicFill(
   start: Point,
   end: Point,
   alpha: number,
+  grain: MosaicGrain = 'medium',
 ) {
   if (!(alpha > 0)) return
   const x = Math.min(start.x, end.x)
@@ -326,7 +327,7 @@ export function drawMosaicFill(
   const height = Math.abs(end.y - start.y)
   if (!(width >= 1 && height >= 1)) return
   if (patch.preview && !mosaicPreviewCovers(patch.rect, width, height)) return
-  const { cols, rows } = mosaicGrid(width, height, mosaicTileSize(width, height))
+  const { cols, rows } = mosaicGrid(width, height, mosaicTileSize(width, height, grain))
   const tiles = mosaicTileCanvas(patch, cols, rows)
   if (!tiles) return
   ctx.save()
@@ -370,6 +371,7 @@ function drawMosaicShape(
   patch: MosaicPatch | undefined,
   fill: number,
   stroke: boolean,
+  grain: MosaicGrain = 'medium',
 ) {
   const outline = () => {
     ctx.beginPath()
@@ -385,7 +387,7 @@ function drawMosaicShape(
     ctx.save()
     outline()
     ctx.clip()
-    drawMosaicFill(ctx, patch, start, end, fill)
+    drawMosaicFill(ctx, patch, start, end, fill, grain)
     ctx.restore()
     if (stroke) {
       outline()
@@ -721,7 +723,7 @@ export function drawActionDirect(
         ctx.fillStyle = action.fillColor
       }
       if (action.fillMode === 'mosaic') {
-        drawMosaicShape(ctx, action.tool, pts[0], pts[1], action.mosaic, fill, stroke)
+        drawMosaicShape(ctx, action.tool, pts[0], pts[1], action.mosaic, fill, stroke, action.mosaicGrain)
       } else if (action.tool === 'rect') {
         drawRect(ctx, pts[0], pts[1], fill, stroke)
       } else {

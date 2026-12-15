@@ -27,6 +27,7 @@ export const CURSOR_GLYPH_SIZE = {
   highlighter: 32,
   crosshair: 28,
   dot: 16,
+  select: 28,
 } as const
 
 export type CursorGlyph = keyof typeof CURSOR_GLYPH_SIZE
@@ -37,6 +38,7 @@ export function cursorGlyph(
   penStyle: PenCursorStyle,
   crosshairStyle: CrosshairCursorStyle,
 ): CursorGlyph | 'eraser' {
+  if (tool === 'select') return 'select'
   if (tool === 'pen') return penStyle === 'dot' ? 'dot' : 'pen'
   if (tool === 'highlighter') return 'highlighter'
   if (tool === 'eraser') return 'eraser'
@@ -51,16 +53,19 @@ const BASE_HOTSPOT: Record<CursorGlyph, { x: number; y: number }> = {
   highlighter: { x: 5, y: 27 },
   crosshair: { x: 14, y: 14 },
   dot: { x: 8, y: 8 },
+  // Select arrow tip at (3, 2) in 28×28 viewBox.
+  select: { x: 3, y: 2 },
 }
 
 export function cursorGlyphSize(glyph: CursorGlyph, scale: CursorScalePercent): number {
   return (CURSOR_GLYPH_SIZE[glyph] * scale) / 100
 }
 
-/** Drop shadow of the pen / highlighter glyphs at 100%: offset x, offset y, blur, in CSS pixels. */
+/** Drop shadow of the pen / highlighter / select glyphs at 100%: offset x, offset y, blur, in CSS pixels. */
 const BASE_DROP_SHADOW: Partial<Record<CursorGlyph, [number, number, number]>> = {
   pen: [2, 4, 6],
   highlighter: [1, 2, 3],
+  select: [1, 2, 3],
 }
 
 /** CSS `filter` for the glyph, with the shadow offset and blur scaled like the glyph. */

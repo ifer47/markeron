@@ -1390,6 +1390,12 @@ function wantsHoverHitTest(): boolean {
 }
 
 function beginMarqueeSelection(clientX: number, clientY: number, additive: boolean) {
+  if (hoverRafId !== null) {
+    cancelAnimationFrame(hoverRafId)
+    hoverRafId = null
+  }
+  hoveredActionInfo.value = null
+  clearSelectionHover()
   selectionBeforeMarquee = [...selectedActions.value]
   isMarqueeSelecting = true
   marqueeAdditive = additive
@@ -1909,6 +1915,8 @@ function onPointerMove(e: PointerEvent) {
             !penetrationMode.value &&
             !showQuickColors.value &&
             !textBoxPos.value &&
+            !isDragging &&
+            !isMarqueeSelecting &&
             wantsHoverHitTest()
           ) {
             // Select and Ctrl/Command drag grab a filled block anywhere inside; hover drag
@@ -2532,10 +2540,11 @@ const wantsCustomCursor = computed(
     !showQuickColors.value &&
     !toolbarPanelHovered.value &&
     !toolbarPanelDragging.value &&
+    !pointerOverReshapeHandle.value &&
+    !isReshaping.value &&
     !showDragCursor.value &&
     currentTool.value !== 'text' &&
-    currentTool.value !== 'stamp' &&
-    currentTool.value !== 'select',
+    currentTool.value !== 'stamp',
 )
 
 // Use system cursor as fallback whenever the SVG overlay cursor is suppressed.
@@ -2549,7 +2558,6 @@ const canvasCursor = computed(() => {
   if (showDragCursor.value) return 'move'
   if (currentTool.value === 'text') return 'text'
   if (currentTool.value === 'stamp') return 'crosshair'
-  if (currentTool.value === 'select') return 'default'
   if (showQuickColors.value) return 'default'
   if (showCustomCursor.value) return isMacOS() ? MAC_HIDDEN_CURSOR : 'none'
   return 'default'
@@ -4050,6 +4058,73 @@ function exitDrawing(reason: 'keyboard' | 'toolbar' | 'unknown' = 'unknown') {
           d="M21 21H8a2 2 0 0 1-1.42-.587l-3.994-3.999a2 2 0 0 1 0-2.828l10-10a2 2 0 0 1 2.829 0l5.999 6a2 2 0 0 1 0 2.828L12.834 21"
         />
         <path d="m5.082 11.09 8.828 8.828" />
+      </svg>
+      <!-- Select: distinctive accent pointer + dashed marquee/lasso badge (distinguishes V from click-through X) -->
+      <svg
+        v-else-if="currentTool === 'select'"
+        data-cursor-glyph="select"
+        :data-selection-mode="selectionMode"
+        :width="cursorGlyphPx"
+        :height="cursorGlyphPx"
+        viewBox="0 0 28 28"
+        xmlns="http://www.w3.org/2000/svg"
+        :style="{ display: 'block', overflow: 'visible', filter: cursorGlyphFilter }"
+      >
+        <!-- Crisp white outer halo keeps the pointer legible on dark surfaces -->
+        <path
+          d="M3 2L3 17.5L7.2 13.8L14 13.8Z"
+          fill="#FFFFFF"
+          stroke="#FFFFFF"
+          stroke-width="3.2"
+          stroke-linejoin="round"
+        />
+        <path d="M3 2L3 17.5L7.2 13.8L14 13.8Z" fill="#007AFF" />
+        <!-- Selection shape badge: dashed lasso loop or dashed marquee rectangle -->
+        <g v-if="selectionMode === 'lasso'">
+          <path
+            d="M18.5 16C22 15.5 25.5 17.5 25 20.5C24.5 23.5 21 25 17.5 24.5C14.5 24 13.5 21.5 15 19C15.8 17.5 16.8 16.3 18.5 16Z"
+            fill="#FFFFFF"
+            fill-opacity="0.88"
+            stroke="#FFFFFF"
+            stroke-width="2"
+            stroke-linejoin="round"
+          />
+          <path
+            d="M18.5 16C22 15.5 25.5 17.5 25 20.5C24.5 23.5 21 25 17.5 24.5C14.5 24 13.5 21.5 15 19C15.8 17.5 16.8 16.3 18.5 16Z"
+            fill="#007AFF"
+            fill-opacity="0.16"
+            stroke="#007AFF"
+            stroke-width="1.5"
+            stroke-dasharray="2.5 2"
+            stroke-linecap="round"
+          />
+        </g>
+        <g v-else>
+          <rect
+            x="14.5"
+            y="15.5"
+            width="10.5"
+            height="9.5"
+            rx="1.2"
+            fill="#FFFFFF"
+            fill-opacity="0.88"
+            stroke="#FFFFFF"
+            stroke-width="2"
+          />
+          <rect
+            x="14.5"
+            y="15.5"
+            width="10.5"
+            height="9.5"
+            rx="1.2"
+            fill="#007AFF"
+            fill-opacity="0.16"
+            stroke="#007AFF"
+            stroke-width="1.5"
+            stroke-dasharray="3 2"
+            stroke-linecap="round"
+          />
+        </g>
       </svg>
       <!-- Shape/laser: crosshair (default) or compact color dot (re-press tool key to cycle) -->
       <svg

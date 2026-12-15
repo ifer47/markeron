@@ -1456,3 +1456,116 @@ describe('mosaic fill (M)', () => {
     expect(sampleRequests()).toHaveLength(0)
   })
 })
+
+describe('select mode cursor (issue #122)', () => {
+  async function pressKey(init: KeyboardEventInit) {
+    window.dispatchEvent(new KeyboardEvent('keydown', init))
+    await settle()
+  }
+
+  function cursorOverlay() {
+    const canvas = host.querySelectorAll('canvas')[1] as HTMLCanvasElement
+    const container = canvas.nextElementSibling as HTMLElement
+    return { canvas, container }
+  }
+
+  it('shows a custom select cursor in Select mode (V) and switches badge between rect and lasso', async () => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await pressKey({ key: 'v' })
+    await pointerMove({ clientX: 200, clientY: 150, buttons: 0 })
+
+    const { canvas, container } = cursorOverlay()
+    expect(container.style.display).not.toBe('none')
+    expect(canvas.style.cursor).toBe('none')
+    expect(container.style.transform).toBe('translate(197px, 148px)')
+    const svg = container.querySelector('svg[data-cursor-glyph="select"]')
+    expect(svg).not.toBeNull()
+    expect(svg?.getAttribute('data-selection-mode')).toBe('rect')
+
+    await vi.advanceTimersByTimeAsync(SELECT_ALL_DOUBLE_MS)
+    await pressKey({ key: 'v' })
+    expect(container.querySelector('svg[data-cursor-glyph="select"]')?.getAttribute('data-selection-mode')).toBe(
+      'lasso',
+    )
+  })
+
+  it('restores the standard system mouse pointer in click-through mode (X) and resumes select cursor on return', async () => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await pressKey({ key: 'v' })
+
+    const { canvas, container } = cursorOverlay()
+    expect(container.style.display).not.toBe('none')
+    expect(canvas.style.cursor).toBe('none')
+
+    await sendEvent('overlay-mode-changed', 'penetration')
+    expect(container.style.display).toBe('none')
+    expect(canvas.style.cursor).toBe('default')
+
+    await sendEvent('overlay-mode-changed', 'drawing')
+    expect(container.style.display).not.toBe('none')
+    expect(canvas.style.cursor).toBe('none')
+    expect(container.querySelector('svg[data-cursor-glyph="select"]')).not.toBeNull()
+  })
+
+  it('yields to contextual move and resize cursors when hovering annotations or reshape handles', async () => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+
+    // Draw a rectangle from (100, 100) to (220, 180)
+    await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'selectTool', tool: 'rect' })
+    await pointerDown({ clientX: 100, clientY: 100 })
+    await pointerMove({ clientX: 220, clientY: 180 })
+    await pointerUp({ clientX: 220, clientY: 180 })
+
+    // Enter select mode on empty canvas → custom select cursor
+    await pressKey({ key: 'v' })
+    await pointerMove({ clientX: 20, clientY: 20, buttons: 0 })
+    const { canvas, container } = cursorOverlay()
+    expect(container.style.display).not.toBe('none')
+    expect(canvas.style.cursor).toBe('none')
+
+    // Hover the rectangle's top edge → contextual move cursor
+    await pointerMove({ clientX: 160, clientY: 100, buttons: 0 })
+    expect(container.style.display).toBe('none')
+    expect(canvas.style.cursor).toBe('move')
+
+    // Click to select the rectangle, then hover its bottom-right corner handle → contextual resize cursor
+    await pointerDown({ clientX: 160, clientY: 100 })
+    await pointerUp({ clientX: 160, clientY: 100 })
+    await pointerMove({ clientX: 220, clientY: 180, buttons: 0 })
+    expect(container.style.display).toBe('none')
+    expect(canvas.style.cursor).toBe('nwse-resize')
+
+    // Move back to empty canvas → custom select cursor returns
+    await pointerMove({ clientX: 20, clientY: 20, buttons: 0 })
+    expect(container.style.display).not.toBe('none')
+    expect(canvas.style.cursor).toBe('none')
+  })
+
+  it('keeps the custom select cursor active during marquee drag even if a hover rAF was pending', async () => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+
+    // Draw a rectangle from (100, 100) to (220, 180)
+    await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'selectTool', tool: 'rect' })
+    await pointerDown({ clientX: 100, clientY: 100 })
+    await pointerMove({ clientX: 220, clientY: 180 })
+    await pointerUp({ clientX: 220, clientY: 180 })
+
+    await pressKey({ key: 'v' })
+    const { canvas, container } = cursorOverlay()
+
+    // Dispatch a hover move near the rectangle WITHOUT settling timers, then immediately
+    // start a marquee drag on empty canvas before the hover rAF can run.
+    previewCanvas().dispatchEvent(pointerEvent('pointermove', { clientX: 160, clientY: 100, buttons: 0 }))
+    await pointerDown({ clientX: 20, clientY: 20 })
+    await pointerMove({ clientX: 160, clientY: 140 })
+
+    expect(container.style.display).not.toBe('none')
+    expect(canvas.style.cursor).toBe('none')
+
+    await pointerUp({ clientX: 160, clientY: 140 })
+  })
+})

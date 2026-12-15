@@ -26,6 +26,8 @@ describe('cursorScale', () => {
   })
 
   it('picks the glyph the overlay renders for each tool', () => {
+    expect(cursorGlyph('select', 'pen', 'crosshair')).toBe('select')
+    expect(cursorGlyph('select', 'dot', 'dot')).toBe('select')
     expect(cursorGlyph('pen', 'pen', 'crosshair')).toBe('pen')
     expect(cursorGlyph('pen', 'dot', 'crosshair')).toBe('dot')
     expect(cursorGlyph('highlighter', 'dot', 'dot')).toBe('highlighter')
@@ -38,6 +40,8 @@ describe('cursorScale', () => {
     expect(cursorGlyphSize('pen', 100)).toBe(32)
     expect(cursorHotspot('pen', 100)).toEqual({ x: 12, y: 26 })
     expect(cursorHotspot('crosshair', 100)).toEqual({ x: 14, y: 14 })
+    expect(cursorGlyphSize('select', 100)).toBe(28)
+    expect(cursorHotspot('select', 100)).toEqual({ x: 3, y: 2 })
   })
 
   it('scales the hotspot with the glyph so the tip stays on the drawing point', () => {
@@ -46,16 +50,20 @@ describe('cursorScale', () => {
     expect(cursorGlyphSize('dot', 150)).toBe(24)
     expect(cursorHotspot('dot', 150)).toEqual({ x: 12, y: 12 })
     expect(cursorHotspot('highlighter', 125)).toEqual({ x: 6.25, y: 33.75 })
+    expect(cursorGlyphSize('select', 150)).toBe(42)
+    expect(cursorHotspot('select', 150)).toEqual({ x: 4.5, y: 3 })
   })
 
   it('keeps the original glyph shadows at 100%', () => {
     expect(cursorDropShadowFilter('pen', 100)).toBe('drop-shadow(2px 4px 6px rgba(0, 0, 0, 0.3))')
     expect(cursorDropShadowFilter('highlighter', 100)).toBe('drop-shadow(1px 2px 3px rgba(0, 0, 0, 0.3))')
+    expect(cursorDropShadowFilter('select', 100)).toBe('drop-shadow(1px 2px 3px rgba(0, 0, 0, 0.3))')
   })
 
   it('scales shadow offset and blur with the glyph', () => {
     expect(cursorDropShadowFilter('pen', 200)).toBe('drop-shadow(4px 8px 12px rgba(0, 0, 0, 0.3))')
     expect(cursorDropShadowFilter('highlighter', 150)).toBe('drop-shadow(1.5px 3px 4.5px rgba(0, 0, 0, 0.3))')
+    expect(cursorDropShadowFilter('select', 200)).toBe('drop-shadow(2px 4px 6px rgba(0, 0, 0, 0.3))')
   })
 
   it('adds no glyph shadow to the crosshair and dot cursors', () => {

@@ -233,7 +233,7 @@
       'helpPage.session.dashHint':
         'Cycle solid → dashed → dotted for pen, line, arrow, rectangle, and ellipse; with a selection, edits the selected shapes. Shift+D reverses.',
       'helpPage.session.fillHint':
-        'Step rectangles and ellipses through outline → 25% → 50% → 75% → solid fill: translucent to highlight an area without hiding it, solid to cover content on screen; with a selection, edits the selected shapes. Shift+F reverses; filled shapes start borderless and B shows or hides the border; M switches the shape to an opaque mosaic mask sampled from the desktop under it; F returns it to a normal color fill.',
+        'Step rectangles and ellipses through outline → 25% → 50% → 75% → solid fill: translucent to highlight an area without hiding it, solid to cover content on screen; with a selection, edits the selected shapes. Shift+F reverses; B shows or hides the border on filled shapes; M switches the shape to an opaque mosaic mask sampled from the desktop under it; F returns it to a normal color fill.',
       'helpPage.draw.eyebrow': '05',
       'helpPage.draw.title': 'Drawing modifiers, colors & whiteboard',
       'helpPage.draw.lead':
@@ -644,7 +644,7 @@
         '画笔、激光笔与箭头 / 矩形 / 椭圆 / 直线共用粗细；荧光笔、橡皮擦各自独立；文字与序号共用字号组；选中图形时直接修改选中项。',
       'helpPage.session.dashHint':
         '画笔 / 直线 / 箭头 / 矩形 / 椭圆：实线 → 虚线 → 点线；选中图形时直接修改选中项；Shift+D 反向循环。',
-      'helpPage.session.fillHint': '矩形、椭圆：仅边框 → 25% → 50% → 75% → 实色；半透明用来高亮区域且不遮挡内容，实色可用来遮挡屏幕内容；选中图形时直接修改选中项；Shift+F 反向循环；有填充的图形默认无边框，B 显示或隐藏边框；M 改为不透光的马赛克打码，直接取框内桌面画面做遮挡；按 F 可切回普通颜色填充。',
+      'helpPage.session.fillHint': '矩形、椭圆：仅边框 → 25% → 50% → 75% → 实色；半透明用来高亮区域且不遮挡内容，实色可用来遮挡屏幕内容；选中图形时直接修改选中项；Shift+F 反向循环；有填充的图形可用 B 显示或隐藏边框；M 改为不透光的马赛克打码，直接取框内桌面画面做遮挡；按 F 可切回普通颜色填充。',
       'helpPage.draw.eyebrow': '05',
       'helpPage.draw.title': '绘制修饰键、颜色与白板',
       'helpPage.draw.lead': '拖动时按住修饰键吸附形状；无需离开画布即可切换颜色与线型。',

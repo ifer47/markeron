@@ -942,11 +942,8 @@ describe('useDrawing', () => {
     })
 
     describe('object eraser on filled shapes', () => {
-      function addBox(fill: number, bordered = false) {
+      function addBox(fill: number) {
         drawing.setShapeFill(fill)
-        // Filled shapes default to borderless; a test that needs a visible outline asks
-        // for it explicitly and gets the pre-default edge/interior rules.
-        if (bordered) drawing.setShapeBorderless(false)
         drawing.currentTool.value = 'rect'
         drawing.startDraw({ x: 0, y: 0 })
         drawing.draw({ x: 300, y: 200 })
@@ -1005,7 +1002,7 @@ describe('useDrawing', () => {
       })
 
       it('still removes a protected highlight when the sweep reaches its outline', () => {
-        addBox(0.25, true)
+        addBox(0.25)
         addPen(60, 60, 60, 140)
         erase({ x: 60, y: 100 }, { x: 0, y: 100 })
         expect(live()).toBeNull()
@@ -2093,9 +2090,6 @@ describe('useDrawing', () => {
 
     it('records the session fill on rect / ellipse only, and selects filled shapes from inside', () => {
       drawing.setShapeFill(0.25)
-      // This test is about fill + hit mechanics: keep a visible border for the
-      // outline-only lookup below (filled shapes now start borderless).
-      drawing.setShapeBorderless(false)
 
       const rect = addShape('rect', 10, 10, 110, 110)
       expect(rect.fill).toBe(0.25)
@@ -2131,8 +2125,8 @@ describe('useDrawing', () => {
       drawing.endDraw()
       const rect = drawing.findActionAt({ x: 0, y: 0 })!.action
       expect(rect.fill).toBe(0.75)
-      // A fill added mid-gesture also picks up the borderless default.
-      expect(rect.borderless).toBe(true)
+      // Adding a fill mid-gesture preserves the enabled outline.
+      expect(rect.borderless).toBeUndefined()
     })
 
     it('clears fill mid-gesture when the session goes back to outline', () => {
@@ -2223,22 +2217,50 @@ describe('useDrawing', () => {
       expect(addShape('rect', 10, 10, 110, 110).borderless).toBeUndefined()
     })
 
-    it('defaults a filled shape to no border, and B brings the border back', () => {
+    it('preserves outline visibility when changing fill opacity across all levels', () => {
+      // Transitioning from 0% to 25% (F) keeps the outline enabled.
       drawing.setShapeFill(0.25)
-      expect(drawing.shapeBorderless.value).toBe(true)
-      expect(addShape('rect', 10, 10, 110, 110).borderless).toBe(true)
+      expect(drawing.shapeBorderless.value).toBe(false)
+      expect(addShape('rect', 10, 10, 110, 110).borderless).toBeUndefined()
 
-      expect(drawing.setShapeBorderless(false)).toBe(true)
+      // Transitioning from 0% to 100% (Shift+F) also keeps the outline enabled.
+      drawing.setShapeFill(0)
+      drawing.setShapeFill(1)
+      expect(drawing.shapeBorderless.value).toBe(false)
       expect(addShape('rect', 200, 10, 300, 110).borderless).toBeUndefined()
 
-      // Changing the fill level keeps the border the user picked.
+      // Explicitly disabling the outline via B is preserved across non-zero fill levels.
+      expect(drawing.setShapeBorderless(true)).toBe(true)
       drawing.setShapeFill(0.5)
+      expect(drawing.shapeBorderless.value).toBe(true)
+      expect(addShape('rect', 400, 10, 500, 110).borderless).toBe(true)
+
+      // Returning to 0% restores the outline so the shape stays visible; increasing fill keeps it on.
+      drawing.setShapeFill(0)
+      expect(drawing.shapeBorderless.value).toBe(false)
+      drawing.setShapeFill(0.75)
+      expect(drawing.shapeBorderless.value).toBe(false)
+    })
+
+    it('preserves session outline visibility when cycling a selected outline shape to filled', () => {
+      const rect = addShape('rect', 10, 10, 80, 60)
+      drawing.setSelection([rect])
+
+      // 0% → 25% (F)
+      expect(drawing.cycleSelectedFill(1)).toBe(true)
+      expect(rect.fill).toBe(0.25)
+      expect(rect.borderless).toBeUndefined()
       expect(drawing.shapeBorderless.value).toBe(false)
 
-      // Back to outline, then filled again: the default applies once more.
-      drawing.setShapeFill(0)
-      drawing.setShapeFill(0.75)
-      expect(drawing.shapeBorderless.value).toBe(true)
+      // Back to 0%, then 0% → 100% (Shift+F)
+      expect(drawing.cycleSelectedFill(-1)).toBe(true)
+      expect(rect.fill).toBeUndefined()
+      expect(drawing.shapeBorderless.value).toBe(false)
+
+      expect(drawing.cycleSelectedFill(-1)).toBe(true)
+      expect(rect.fill).toBe(1)
+      expect(rect.borderless).toBeUndefined()
+      expect(drawing.shapeBorderless.value).toBe(false)
     })
 
     it('toggles the border on selected filled shapes, and is undoable', () => {

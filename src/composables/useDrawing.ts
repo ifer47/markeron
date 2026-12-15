@@ -370,16 +370,10 @@ export function useDrawing(
    */
   function setShapeFill(fill: number) {
     const next = normalizeShapeFill(fill)
-    const wasOutline = shapeFill.value === 0
     shapeFill.value = next
     // F is the color-fill control: it always leaves mosaic mode.
     shapeFillMode.value = 'color'
-    if (next === 0) {
-      shapeBorderless.value = false
-    } else if (wasOutline) {
-      // A filled block defaults to no border; B brings the border back.
-      shapeBorderless.value = true
-    }
+    if (next === 0) shapeBorderless.value = false
     const action = currentAction.value
     if (isDrawing.value && action && isFillableTool(action.tool)) {
       action.fill = next > 0 ? next : undefined
@@ -388,7 +382,6 @@ export function useDrawing(
       action.mosaic = undefined
       action.fillColor = next > 0 ? (action.fillColor ?? shapeFillColor.value ?? undefined) : undefined
       if (next === 0) action.borderless = undefined
-      else if (wasOutline) action.borderless = true
       previewDirty = true
       scheduleRender()
     }
@@ -690,14 +683,9 @@ export function useDrawing(
     }
 
     // Keep the session fill (next shape) aligned with the edit and back in color mode.
-    const wasOutline = shapeFill.value === 0
     shapeFill.value = next
     shapeFillMode.value = 'color'
-    if (next === 0) {
-      shapeBorderless.value = false
-    } else if (wasOutline) {
-      shapeBorderless.value = true
-    }
+    if (next === 0) shapeBorderless.value = false
 
     if (items.length > 0) {
       undoStack.push({ type: 'fill', items })

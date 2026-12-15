@@ -1568,6 +1568,13 @@ export function useDrawing(
     return cachedDpr
   }
 
+  // Both stacked transparent canvases must stay on the standard compositor path
+  // (`{ alpha: true }` without `desynchronized: true`). On Windows 11 WebView2 /
+  // Chromium, `desynchronized: true` promotes the actively-updating top canvas
+  // (`previewCanvas`) to a low-latency DirectComposition swapchain whose color
+  // management / alpha blending differs from the Viz-composited `historyCanvas`,
+  // causing shapes to temporarily shift color while moving or resizing (issue #121)
+  // and breaking atomic frame handoff between the two layers.
   function getHistoryCtx(): CanvasRenderingContext2D | null {
     const canvas = historyCanvasRef.value
     if (!canvas) {
@@ -1575,7 +1582,7 @@ export function useDrawing(
       return null
     }
     if (!historyCtx) {
-      historyCtx = canvas.getContext('2d', { alpha: true, desynchronized: true })
+      historyCtx = canvas.getContext('2d', { alpha: true })
     }
     return historyCtx
   }
@@ -1587,7 +1594,7 @@ export function useDrawing(
       return null
     }
     if (!previewCtx) {
-      previewCtx = canvas.getContext('2d', { alpha: true, desynchronized: true })
+      previewCtx = canvas.getContext('2d', { alpha: true })
     }
     return previewCtx
   }

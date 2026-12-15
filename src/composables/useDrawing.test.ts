@@ -4307,4 +4307,114 @@ describe('useDrawing', () => {
       }
     })
   })
+
+  describe('canvas compositor consistency during select move and resize (issue #121)', () => {
+    it('requests standard alpha-composited 2d contexts without desynchronized on history and preview canvases', () => {
+      const historyCanvas = createMockCanvas()
+      const previewC = createMockCanvas()
+      const historyGetContext = vi.spyOn(historyCanvas, 'getContext')
+      const previewGetContext = vi.spyOn(previewC, 'getContext')
+
+      const local = useDrawing(ref(historyCanvas), ref(previewC))
+      local.currentTool.value = 'rect'
+      local.startDraw({ x: 40, y: 40 })
+      local.draw({ x: 160, y: 120 })
+      local.endDraw()
+
+      expect(historyGetContext).toHaveBeenCalledWith('2d', { alpha: true })
+      expect(previewGetContext).toHaveBeenCalledWith('2d', { alpha: true })
+      for (const call of [...historyGetContext.mock.calls, ...previewGetContext.mock.calls]) {
+        const opts = call[1] as CanvasRenderingContext2DSettings | undefined
+        expect(opts?.desynchronized).not.toBe(true)
+      }
+
+      local.destroy()
+    })
+
+    it('preserves geometric shape appearance and painted styles throughout move and resize', () => {
+      const historyCanvas = createMockCanvas()
+      const previewC = createMockCanvas()
+      const previewCtx = previewC.getContext('2d') as unknown as {
+        strokeStyle: string
+        fillStyle: string
+        globalAlpha: number
+        stroke: ReturnType<typeof vi.fn>
+        fill: ReturnType<typeof vi.fn>
+      }
+      const local = useDrawing(ref(historyCanvas), ref(previewC))
+
+      local.currentTool.value = 'rect'
+      local.currentColor.value = '#FF3B30'
+      local.setShapeFill(0.5)
+      local.setShapeBorderless(false)
+      local.setShapeFillColor('#007AFF')
+
+      local.startDraw({ x: 50, y: 50 })
+      local.draw({ x: 200, y: 150 })
+      local.endDraw()
+
+      const hit = local.findActionAt({ x: 120, y: 100 })
+      expect(hit).not.toBeNull()
+      const shape = hit!.action
+      const expectedStyle = {
+        color: '#FF3B30',
+        fillColor: '#007AFF',
+        fill: 0.5,
+        borderless: undefined,
+        opacity: 1,
+      }
+
+      local.currentTool.value = 'select'
+      local.setSelection([shape])
+
+      // Move
+      local.beginDragMany([shape])
+      local.updateDragOffset(40, 30)
+      expect({
+        color: shape.color,
+        fillColor: shape.fillColor,
+        fill: shape.fill,
+        borderless: shape.borderless,
+        opacity: shape.opacity,
+      }).toEqual(expectedStyle)
+      local.endDrag()
+
+      // Resize via corner handle: verify painted fill/stroke styles on previewCanvas
+      const painted: { stroke?: string; fill?: string; fillAlpha?: number } = {}
+      const origFill = previewCtx.fill
+      const origStroke = previewCtx.stroke
+      previewCtx.fill = vi.fn(() => {
+        if (previewCtx.fillStyle === '#007AFF') {
+          painted.fill = previewCtx.fillStyle
+          painted.fillAlpha = previewCtx.globalAlpha
+        }
+      })
+      previewCtx.stroke = vi.fn(() => {
+        if (previewCtx.strokeStyle === '#FF3B30') {
+          painted.stroke = previewCtx.strokeStyle
+        }
+      })
+
+      local.beginReshape(shape, 'br')
+      local.updateReshape({ x: 280, y: 220 })
+
+      expect(painted).toEqual({
+        stroke: '#FF3B30',
+        fill: '#007AFF',
+        fillAlpha: 0.5,
+      })
+      expect({
+        color: shape.color,
+        fillColor: shape.fillColor,
+        fill: shape.fill,
+        borderless: shape.borderless,
+        opacity: shape.opacity,
+      }).toEqual(expectedStyle)
+
+      local.endReshape()
+      previewCtx.fill = origFill
+      previewCtx.stroke = origStroke
+      local.destroy()
+    })
+  })
 })

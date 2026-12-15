@@ -31,6 +31,8 @@ export default {
     shapeMosaicUnsupported: 'Screen unreadable, mosaic unavailable',
     shapeFillColorTip: 'Fill {color}',
     shapeFillColorReset: 'Fill matches outline',
+    colorTargetStroke: 'Color: Outline',
+    colorTargetFill: 'Color: Fill',
   },
   toolDesc: {
     select:
@@ -40,9 +42,9 @@ export default {
     laser: 'Temporary ink that fades away; press 8 again to switch crosshair / dot cursor',
     arrow:
       'Arrow pointer line; press 3 again to switch crosshair / dot cursor; drag the midpoint to bend; D cycles dash style',
-    rect: 'Rectangle; press 4 again to switch crosshair / dot cursor; D cycles dash style; F / Shift+F steps fill opacity (on a mask, F returns to a color fill); G / Shift+G cycles fill color; M switches to a mosaic mask',
+    rect: 'Rectangle; press 4 again to switch crosshair / dot cursor; D cycles dash style; F / Shift+F steps fill opacity (on a mask, F returns to a color fill); G switches outline / fill color target (Q / E cycles); M switches to a mosaic mask',
     ellipse:
-      'Ellipse; press 5 again to switch crosshair / dot cursor; D cycles dash style; F / Shift+F steps fill opacity (on a mask, F returns to a color fill); G / Shift+G cycles fill color; M switches to a mosaic mask',
+      'Ellipse; press 5 again to switch crosshair / dot cursor; D cycles dash style; F / Shift+F steps fill opacity (on a mask, F returns to a color fill); G switches outline / fill color target (Q / E cycles); M switches to a mosaic mask',
     line: 'Straight line segment; press 6 again to switch crosshair / dot cursor; drag the midpoint to bend; D cycles dash style',
     eraser: 'Stroke or object erase; press 7 again to switch',
     text: 'Double-click to place, scroll to resize',
@@ -106,8 +108,9 @@ export default {
     recentColors: 'Recent',
     restoreDefaultColor: 'Restore default',
     strokeColorTarget: 'Outline color',
+    strokeColorTargetHint: 'Outline color (G)',
     fillColorTarget: 'Fill color',
-    fillColorTargetHint: 'Fill color (G / Shift+G · right-click to match outline)',
+    fillColorTargetHint: 'Fill color (G · right-click to match outline)',
     eyedropper: 'Pick screen color',
     eyedropperHint: 'Click to pick color · Esc to cancel',
     eyedropperFailed: 'Could not sample screen color',

@@ -73,8 +73,8 @@ export interface KeyboardActions {
   toggleShapeBorder?: () => void
   /** Toggle the mosaic fill of rect / ellipse (M): desktop tiles instead of a flat color. */
   toggleShapeMosaic?: () => void
-  /** Cycle the rect / ellipse fill color (G forward, Shift+G reverse). */
-  cycleShapeFillColor?: (direction: 1 | -1) => void
+  /** Toggle the active color editing target between outline and fill (G). */
+  toggleColorTarget?: () => void
   /** Arrow-key nudge of the current selection (Shift = 10px). */
   nudgeSelected?: (dx: number, dy: number) => boolean
   /** Select every annotation (Ctrl/⌘+A). */
@@ -334,11 +334,12 @@ export function createKeyDownHandler(ctx: KeyboardContext, actions: KeyboardActi
       return
     }
 
-    // Fill color cycle (rect, ellipse): G forward, Shift+G reverse. Works from any tool
-    // so Ctrl / Shift + drag temporary shapes pick it up; Ctrl/Meta/Alt chords pass through.
+    // Color target toggle (outline ↔ fill for rect / ellipse): G, no auto-repeat.
+    // Ctrl/Meta/Alt chords pass through.
     if ((e.key === 'g' || e.key === 'G') && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault()
-      actions.cycleShapeFillColor?.(e.shiftKey ? -1 : 1)
+      if (e.repeat) return
+      actions.toggleColorTarget?.()
       return
     }
 

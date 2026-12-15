@@ -14,6 +14,7 @@ import {
   TOOLBAR_PANEL_HOVER_EVENT,
   TOOLBAR_POINTER_UP_EVENT,
   emitToolbarAction,
+  type ColorTarget,
   type OverlayStateSync,
 } from '../composables/overlayBridge'
 import { isToolbarPinned, resolveToolbarVisibility, type ToolbarVisibility } from '../utils/toolbarSettings'
@@ -42,6 +43,7 @@ const selectionMode = ref<'rect' | 'lasso'>('rect')
 const currentColor = ref('#FFCC02')
 const shapeFillColor = ref<string | null>(null)
 const hasFillableSelection = ref(false)
+const colorTarget = ref<ColorTarget>('stroke')
 const lineWidth = ref(DEFAULT_LINE_WIDTH)
 const textOutline = ref<TextOutlineStyle>(createDefaultTextOutline())
 const whiteboardMode = ref(false)
@@ -76,6 +78,7 @@ function applyOverlayState(state: OverlayStateSync) {
   currentColor.value = state.currentColor
   shapeFillColor.value = state.shapeFillColor ?? null
   hasFillableSelection.value = state.hasFillableSelection ?? false
+  colorTarget.value = state.colorTarget ?? 'stroke'
   lineWidth.value = state.lineWidth
   textOutline.value = normalizeTextOutline(state.textOutline)
   whiteboardMode.value = state.whiteboardMode
@@ -335,6 +338,7 @@ onUnmounted(() => {
       :current-color="currentColor"
       :shape-fill-color="shapeFillColor"
       :has-fillable-selection="hasFillableSelection"
+      :color-target="colorTarget"
       :line-width="lineWidth"
       :text-outline="textOutline"
       :whiteboard-mode="whiteboardMode"
@@ -354,6 +358,7 @@ onUnmounted(() => {
       @select-tool="emitToolbarAction({ type: 'selectTool', tool: $event })"
       @select-color="emitToolbarAction({ type: 'selectColor', color: $event })"
       @select-fill-color="emitToolbarAction({ type: 'selectFillColor', color: $event })"
+      @select-color-target="emitToolbarAction({ type: 'selectColorTarget', target: $event })"
       @start-eyedropper="emitToolbarAction({ type: 'startEyedropper', target: $event })"
       @reorder-colors="onReorderColors"
       @replace-color="onReplaceColor"

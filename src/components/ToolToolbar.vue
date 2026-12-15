@@ -76,6 +76,8 @@ const props = defineProps<{
   shapeFillColor?: string | null
   /** True when the active selection contains at least one fillable shape (rect / ellipse). */
   hasFillableSelection?: boolean
+  /** Active color editing target synced from the overlay (stroke outline vs interior fill). */
+  colorTarget?: 'stroke' | 'fill'
   lineWidth: number
   textOutline: TextOutlineStyle
   whiteboardMode: boolean
@@ -103,6 +105,8 @@ const emit = defineEmits<{
   selectTool: [tool: Tool]
   selectColor: [color: string]
   selectFillColor: [color: string | null]
+  /** Switch the active color editing target between outline and interior fill. */
+  selectColorTarget: [target: 'stroke' | 'fill']
   /** Activate screen eyedropper in the overlay for the active stroke or fill target. */
   startEyedropper: [target: 'stroke' | 'fill']
   /** Dragging a swatch reordered the presets; persist this in the config. */
@@ -153,10 +157,21 @@ const showFillColorTarget = computed(
     props.currentTool === 'ellipse' ||
     (props.currentTool === 'select' && props.hasFillableSelection === true),
 )
-const colorTarget = ref<'stroke' | 'fill'>('stroke')
+const colorTarget = ref<'stroke' | 'fill'>(props.colorTarget ?? 'stroke')
+watch(
+  () => props.colorTarget,
+  (next) => {
+    if (next) colorTarget.value = next
+  },
+)
 watch(showFillColorTarget, (visible) => {
   if (!visible) colorTarget.value = 'stroke'
 })
+
+function selectColorTarget(target: 'stroke' | 'fill') {
+  colorTarget.value = target
+  emit('selectColorTarget', target)
+}
 const effectiveFillColor = computed(() => props.shapeFillColor ?? props.currentColor)
 const isEditingFillColor = computed(() => showFillColorTarget.value && colorTarget.value === 'fill')
 const activeTargetColor = computed(() => (isEditingFillColor.value ? effectiveFillColor.value : props.currentColor))
@@ -1042,10 +1057,10 @@ onUnmounted(() => {
                 class="color-target-chip color-target-chip--stroke"
                 :class="{ 'color-target-chip--active': !isEditingFillColor }"
                 :style="{ '--target-color': currentColor }"
-                :title="t('panel.strokeColorTarget')"
+                :title="t('panel.strokeColorTargetHint')"
                 :aria-label="t('panel.strokeColorTarget')"
                 :aria-pressed="!isEditingFillColor"
-                @click="colorTarget = 'stroke'"
+                @click="selectColorTarget('stroke')"
               />
               <button
                 type="button"
@@ -1056,7 +1071,7 @@ onUnmounted(() => {
                 :title="t('panel.fillColorTargetHint')"
                 :aria-label="t('panel.fillColorTarget')"
                 :aria-pressed="isEditingFillColor"
-                @click="colorTarget = 'fill'"
+                @click="selectColorTarget('fill')"
                 @contextmenu.prevent="resetFillColorToStroke"
               />
             </div>
@@ -1181,10 +1196,10 @@ onUnmounted(() => {
                 class="color-target-chip color-target-chip--stroke"
                 :class="{ 'color-target-chip--active': !isEditingFillColor }"
                 :style="{ '--target-color': currentColor }"
-                :title="t('panel.strokeColorTarget')"
+                :title="t('panel.strokeColorTargetHint')"
                 :aria-label="t('panel.strokeColorTarget')"
                 :aria-pressed="!isEditingFillColor"
-                @click="colorTarget = 'stroke'"
+                @click="selectColorTarget('stroke')"
               />
               <button
                 type="button"
@@ -1195,7 +1210,7 @@ onUnmounted(() => {
                 :title="t('panel.fillColorTargetHint')"
                 :aria-label="t('panel.fillColorTarget')"
                 :aria-pressed="isEditingFillColor"
-                @click="colorTarget = 'fill'"
+                @click="selectColorTarget('fill')"
                 @contextmenu.prevent="resetFillColorToStroke"
               />
             </div>

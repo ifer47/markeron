@@ -16,6 +16,8 @@ export const TOOLBAR_POINTER_UP_EVENT = 'toolbar-pointer-up'
 /** Measured standalone panel height — toolbar webview → overlay (separate JS heaps). */
 export const TOOLBAR_PANEL_HEIGHT_EVENT = 'toolbar-panel-height'
 
+export type ColorTarget = 'stroke' | 'fill'
+
 export interface OverlayStateSync {
   currentTool: Tool
   currentColor: string
@@ -34,6 +36,8 @@ export interface OverlayStateSync {
   shapeFillColor?: string | null
   /** True when the active selection contains at least one fillable shape (rect / ellipse). */
   hasFillableSelection?: boolean
+  /** Active color editing target for rect / ellipse (stroke outline vs interior fill). */
+  colorTarget?: ColorTarget
 }
 
 export type ToolbarAction =
@@ -41,7 +45,8 @@ export type ToolbarAction =
   | { type: 'selectAll' }
   | { type: 'selectColor'; color: string }
   | { type: 'selectFillColor'; color: string | null }
-  | { type: 'startEyedropper'; target: 'stroke' | 'fill' }
+  | { type: 'selectColorTarget'; target: ColorTarget }
+  | { type: 'startEyedropper'; target: ColorTarget }
   | { type: 'updateLineWidth'; width: number }
   | { type: 'updateTextOutline'; textOutline: TextOutlineStyle }
   | { type: 'undo' }

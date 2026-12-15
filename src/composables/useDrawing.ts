@@ -238,7 +238,7 @@ export function useDrawing(
   const shapeFillMode = ref<ShapeFillMode>('color')
   /** Session mosaic tile grain (`fine` / `medium` / `coarse`). */
   const mosaicGrain = ref<MosaicGrain>('medium')
-  /** Session fill color for rect / ellipse (G / Shift+G or toolbar fill target). Null = follow `currentColor`. */
+  /** Session fill color for rect / ellipse (toolbar fill target or G + Q/E). Null = follow `currentColor`. */
   const shapeFillColor = ref<string | null>(null)
 
   /** Live ink buffer needs rebake (declared early for mid-gesture width sync). */
@@ -749,7 +749,7 @@ export function useDrawing(
   }
 
   /**
-   * Set the session fill color for rect / ellipse (G / Shift+G or toolbar fill target),
+   * Set the session fill color for rect / ellipse (toolbar fill target or G + Q/E),
    * and apply it live to an in-progress fillable shape. Passing `null` resets the fill
    * to follow the stroke color (`currentColor`).
    */
@@ -840,7 +840,7 @@ export function useDrawing(
   }
 
   /**
-   * Cycle the fill color of the selected rect / ellipse actions (G / Shift+G).
+   * Cycle the fill color of the selected rect / ellipse actions (Q / E while fill target is active).
    * Returns false when no fillable shape is selected.
    */
   function cycleSelectedFillColor(direction: 1 | -1, palette: readonly string[] = COLOR_PALETTE): boolean {

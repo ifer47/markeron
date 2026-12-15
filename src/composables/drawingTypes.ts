@@ -101,8 +101,8 @@ export interface DrawAction {
    */
   fill?: number
   /**
-   * Independent interior fill color for rect / ellipse (G / Shift+G or toolbar
-   * fill target). Omitted means the fill follows `color`.
+   * Independent interior fill color for rect / ellipse (toolbar fill target or G + Q/E).
+   * Omitted means the fill follows `color`.
    */
   fillColor?: string
   /**

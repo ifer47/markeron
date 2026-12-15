@@ -1634,4 +1634,44 @@ describe('select mode cursor (issue #122)', () => {
       shapeFill: 0.5,
     })
   })
+
+  it('toggles outline/fill color target with G and routes Q/E to the active target', async () => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+
+    // On pen tool, G is ignored and colorTarget stays on stroke.
+    await pressKey({ key: 'g' })
+    expect(native.state?.colorTarget).toBe('stroke')
+
+    // Switch to rect: G toggles to fill, E steps fill color without changing outline color.
+    await pressKey({ key: '4' })
+    const initialStroke = native.state?.currentColor
+    await pressKey({ key: 'g' })
+    expect(native.state?.colorTarget).toBe('fill')
+
+    await pressKey({ key: 'e' })
+    expect(native.state?.currentColor).toBe(initialStroke)
+    expect(native.state?.shapeFillColor).not.toBeNull()
+    const cycledFill = native.state?.shapeFillColor
+
+    // Toolbar selectColorTarget back to stroke routes Q/E to outline color again.
+    await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'selectColorTarget', target: 'stroke' })
+    expect(native.state?.colorTarget).toBe('stroke')
+    await pressKey({ key: 'e' })
+    expect(native.state?.currentColor).not.toBe(initialStroke)
+    expect(native.state?.shapeFillColor).toBe(cycledFill)
+
+    // Switching away from rect resets fill target back to stroke.
+    await pressKey({ key: 'g' })
+    expect(native.state?.colorTarget).toBe('fill')
+
+    // Temporary RMB hold-erase must not lose the fill target once released.
+    await pointerDown({ button: 2, buttons: 2, clientX: 120, clientY: 120 })
+    await pointerUp({ button: 2, buttons: 0, clientX: 120, clientY: 120 })
+    expect(native.state?.currentTool).toBe('rect')
+    expect(native.state?.colorTarget).toBe('fill')
+
+    await pressKey({ key: '1' })
+    expect(native.state?.colorTarget).toBe('stroke')
+  })
 })

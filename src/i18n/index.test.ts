@@ -192,4 +192,17 @@ describe('useI18n', () => {
       }
     })
   })
+
+  describe('color target labels', () => {
+    it('exposes outline/fill target toast and tooltip copy in both locales', () => {
+      const { locale, t } = useI18n()
+      for (const code of ['en', 'zh-CN'] as const) {
+        locale.locale = code
+        expect(t('tools.colorTargetStroke')).not.toBe('tools.colorTargetStroke')
+        expect(t('tools.colorTargetFill')).not.toBe('tools.colorTargetFill')
+        expect(t('panel.strokeColorTargetHint')).not.toBe('panel.strokeColorTargetHint')
+        expect(t('panel.fillColorTargetHint')).not.toBe('panel.fillColorTargetHint')
+      }
+    })
+  })
 })

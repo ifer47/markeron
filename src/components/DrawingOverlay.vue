@@ -36,6 +36,7 @@ import {
   TOOLBAR_POINTER_UP_EVENT,
   TOOLBAR_PANEL_HEIGHT_EVENT,
   emitOverlayState,
+  type ColorTarget,
   type ToolbarAction,
 } from '../composables/overlayBridge'
 import type { AppConfig } from '../types/app'
@@ -304,10 +305,15 @@ function applyColorOrderFromConfig(general?: AppConfig['general']) {
 }
 
 function cycleColor(direction: number) {
+  const step: 1 | -1 = direction < 0 ? -1 : 1
+  if (colorTarget.value === 'fill' && canEditFillColor.value) {
+    cycleShapeFillColor(step, 'keyboard')
+    return
+  }
   // A selection wins over the session color: Q / E recolors the selected shapes.
   // Skip it while a gesture owns the canvas — right-button erase keeps the
   // selection alive, so a mid-erase Q / E must not recolor the selected shapes.
-  if (!isDrawing.value && cycleSelectedColor(direction < 0 ? -1 : 1, colorPalette.value)) {
+  if (!isDrawing.value && cycleSelectedColor(step, colorPalette.value)) {
     showColorTip(currentColor.value)
     schedulePersistDrawingStyle()
     logActionEvent('color cycled', { reason: 'keyboard', direction, target: 'selection' })
@@ -548,6 +554,16 @@ const {
 const textFontSize = computed(() => textSizeForLineWidth(lineWidth.value))
 const eraserCursorSize = computed(() => eraserCursorDiameter(lineWidth.value))
 const textOutline = ref<TextOutlineStyle>(createDefaultTextOutline())
+const colorTarget = ref<ColorTarget>('stroke')
+const hasFillableSelection = computed(() => selectedActions.value.some((action) => isFillableTool(action.tool)))
+const canEditFillColor = computed(
+  () => isFillableTool(currentTool.value) || (currentTool.value === 'select' && hasFillableSelection.value),
+)
+watch(canEditFillColor, (editable) => {
+  if (!editable && !rmbEraseGesture.active && colorTarget.value !== 'stroke') {
+    colorTarget.value = 'stroke'
+  }
+})
 
 const activeTextBoxColor = ref('#FF0000')
 const activeTextBoxFontSize = ref(24)
@@ -2432,6 +2448,17 @@ function showShapeFillColorTip(color: string | null) {
   showTip(t('tools.shapeFillColorTip', { color: label }))
 }
 
+function showColorTargetTip(target: ColorTarget) {
+  showTip(target === 'fill' ? t('tools.colorTargetFill') : t('tools.colorTargetStroke'))
+}
+
+function toggleColorTarget(reason: 'keyboard' = 'keyboard') {
+  if (!canEditFillColor.value) return
+  colorTarget.value = colorTarget.value === 'fill' ? 'stroke' : 'fill'
+  showColorTargetTip(colorTarget.value)
+  logActionEvent('color target toggled', { reason, target: colorTarget.value })
+}
+
 function cycleShapeFillColor(direction: 1 | -1 = 1, reason: 'keyboard' = 'keyboard') {
   if (!isDrawing.value) {
     if (cycleSelectedFillColor(direction, colorPalette.value)) {
@@ -2531,7 +2558,7 @@ const handleDrawingKeyDown = createKeyDownHandler(
     toggleShapeMosaic: () => {
       void toggleShapeMosaicFill('keyboard')
     },
-    cycleShapeFillColor,
+    toggleColorTarget,
     nudgeSelected,
     selectAll: () => {
       selectAllAnnotations('keyboard')
@@ -2790,6 +2817,7 @@ function syncOverlayStateToToolbar() {
     selectionMode: selectionMode.value,
     shapeFillColor: firstFillable ? (firstFillable.fillColor ?? null) : shapeFillColor.value,
     hasFillableSelection: firstFillable !== undefined,
+    colorTarget: canEditFillColor.value ? colorTarget.value : 'stroke',
   })
 }
 
@@ -2813,6 +2841,9 @@ function logToolbarAction(action: ToolbarAction) {
       break
     case 'selectFillColor':
       logActionEvent('shape fill color selected', { reason, color: action.color })
+      break
+    case 'selectColorTarget':
+      logActionEvent('color target selected', { reason, target: action.target })
       break
     case 'startEyedropper':
       logActionEvent('eyedropper started', { reason, target: action.target })
@@ -2921,6 +2952,9 @@ async function handleToolbarAction(action: ToolbarAction) {
       showShapeFillColorTip(action.color)
       schedulePersistDrawingStyle()
       break
+    case 'selectColorTarget':
+      colorTarget.value = canEditFillColor.value ? action.target : 'stroke'
+      break
     case 'startEyedropper':
       await resumeDrawingFromToolbar()
       eyedropperTarget.value = action.target
@@ -2994,6 +3028,7 @@ watch(
     zoomActive,
     selectionMode,
     shapeFillColor,
+    colorTarget,
     selectedActions,
   ],
   () => syncOverlayStateToToolbar(),

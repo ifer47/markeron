@@ -385,4 +385,47 @@ describe('ToolToolbar stroke/fill ring switcher', () => {
     await nextTick()
     expect(onStartEyedropper).toHaveBeenLastCalledWith('fill')
   })
+
+  it('syncs active target from colorTarget prop and emits selectColorTarget on chip clicks', async () => {
+    const colorTargetRef = ref<'stroke' | 'fill'>('stroke')
+    const emittedTargets: Array<'stroke' | 'fill'> = []
+    app = createApp({
+      render: () =>
+        h(ToolToolbar, {
+          pinned: false,
+          standaloneWindow: true,
+          currentTool: 'rect',
+          currentColor: RED,
+          shapeFillColor: BLUE,
+          colorTarget: colorTargetRef.value,
+          lineWidth: 3,
+          textOutline: createDefaultTextOutline(),
+          whiteboardMode: false,
+          canUndo: true,
+          canRedo: true,
+          canClear: true,
+          colors: COLOR_PALETTE,
+          recentColors: [],
+          anchorX: 100,
+          anchorY: 100,
+          pointerX: 100,
+          pointerY: 100,
+          onSelectColorTarget: (target: 'stroke' | 'fill') => emittedTargets.push(target),
+        }),
+    })
+    app.mount(host)
+    await nextTick()
+
+    const strokeChip = host.querySelector<HTMLButtonElement>('[data-color-target="stroke"]')!
+    const fillChip = host.querySelector<HTMLButtonElement>('[data-color-target="fill"]')!
+    expect(strokeChip.getAttribute('aria-pressed')).toBe('true')
+
+    colorTargetRef.value = 'fill'
+    await nextTick()
+    expect(fillChip.getAttribute('aria-pressed')).toBe('true')
+
+    strokeChip.click()
+    await nextTick()
+    expect(emittedTargets).toEqual(['stroke'])
+  })
 })

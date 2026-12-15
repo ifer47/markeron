@@ -5,6 +5,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { useI18n } from '../../i18n'
 import { consumeUpdatedVersion, useUpdater } from '../../composables/useUpdater'
 import { resolvePortableMode } from '../../utils/portable'
+import { FEEDBACK_FORM_URL, GITHUB_ISSUES_URL, GITHUB_REPO_URL } from '../../constants/links'
 import sponsorPayUrl from '../../assets/sponsor-pay.png'
 
 /** Matches package.json / SECURITY.md */
@@ -198,25 +199,10 @@ async function copyContactEmail() {
           </div>
           <button
             class="w-full flex items-center justify-between px-4 py-3 ui-divider-b settings-row-hover-strong transition-colors cursor-pointer bg-transparent border-x-0 border-t-0"
-            @click="openUrl('https://github.com/ifer47/markeron')"
+            @click="openUrl(GITHUB_REPO_URL)"
           >
             <span class="settings-text-row-key">GitHub</span>
-            <span class="flex items-center gap-1.5 settings-text-accent-link">
-              ifer47/markeron
-              <svg
-                class="w-3 h-3 opacity-50"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-                <polyline points="15 3 21 3 21 9" />
-                <line x1="10" y1="14" x2="21" y2="3" />
-              </svg>
-            </span>
+            <span class="settings-text-accent-link">ifer47/markeron</span>
           </button>
           <button
             type="button"
@@ -244,23 +230,18 @@ async function copyContactEmail() {
               <path d="M14 20h6" />
             </svg>
           </button>
-          <button
-            class="w-full flex items-center justify-between px-4 py-3 settings-row-hover-strong transition-colors cursor-pointer bg-transparent border-none"
-            @click="openUrl('https://github.com/ifer47/markeron/issues')"
-          >
+          <div class="flex items-center justify-between px-4 py-3 settings-row-hover transition-colors">
             <span class="settings-text-row-key">{{ t('about.feedback') }}</span>
-            <svg
-              class="w-3.5 h-3.5 settings-text-dim"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <polyline points="9 18 15 12 9 6" />
-            </svg>
-          </button>
+            <div class="flex items-center gap-2">
+              <button type="button" class="settings-inline-link cursor-pointer" @click="openUrl(FEEDBACK_FORM_URL)">
+                {{ t('about.feedbackForm') }}
+              </button>
+              <span class="settings-text-dim" aria-hidden="true">&middot;</span>
+              <button type="button" class="settings-inline-link cursor-pointer" @click="openUrl(GITHUB_ISSUES_URL)">
+                {{ t('about.feedbackGithub') }}
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </div>

@@ -205,4 +205,18 @@ describe('useI18n', () => {
       }
     })
   })
+
+  describe('feedback form labels', () => {
+    it('exposes feedback form copy in both locales', () => {
+      const { locale, t } = useI18n()
+      for (const code of ['en', 'zh-CN'] as const) {
+        locale.locale = code
+        expect(t('about.feedbackForm')).not.toBe('about.feedbackForm')
+        expect(t('about.feedbackGithub')).not.toBe('about.feedbackGithub')
+        expect(t('diagnostics.reportForm')).not.toBe('diagnostics.reportForm')
+        expect(t('diagnostics.formOpened')).not.toBe('diagnostics.formOpened')
+        expect(t('diagnostics.formFailed')).not.toBe('diagnostics.formFailed')
+      }
+    })
+  })
 })

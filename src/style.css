@@ -904,6 +904,25 @@ html.settings .ui-select {
   font-size: var(--settings-fs-body, 13.5px);
 }
 
+.settings-inline-link {
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--ui-accent-link);
+  font: inherit;
+  font-size: var(--settings-fs-body, 13.5px);
+  line-height: inherit;
+  transition: opacity 0.15s ease;
+}
+
+.settings-inline-link:hover,
+.settings-inline-link:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  outline: none;
+}
+
 .settings-text-capture {
   color: var(--ui-text-capture);
   font-size: var(--settings-fs-body, 13.5px);

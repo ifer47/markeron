@@ -480,6 +480,8 @@ export default {
     author: 'Author',
     license: 'License',
     feedback: 'Feedback',
+    feedbackForm: 'Form',
+    feedbackGithub: 'GitHub',
     sponsor: 'Support development',
     sponsorPay: 'Scan to pay',
     sponsorPayTitle: 'WeChat / Alipay QR',
@@ -503,7 +505,7 @@ export default {
   diagnostics: {
     title: 'Diagnostics',
     intro:
-      'When something goes wrong, export a diagnostic bundle so developers can investigate without guessing. Reproduce the issue in annotation mode first, then export or open a GitHub issue.',
+      'When something goes wrong, export a diagnostic bundle so developers can investigate without guessing. Reproduce the issue in annotation mode first, then export and submit via GitHub Issue or the feedback form.',
     privacyNotice:
       'Logs contain only technical data and settings — no account info, file contents, or drawing content.',
     emptyEventsHint:
@@ -521,10 +523,13 @@ export default {
     revealing: 'Opening...',
     revealFailed: 'Could not open the folder',
     reportGithub: 'Open GitHub issue',
+    reportForm: 'Feedback form',
     reporting: 'Opening...',
     issueOpened:
       'GitHub issue page opened. Export JSON first if needed, then drag the file into the issue editor before submitting.',
     issueFailed: 'Could not open GitHub, please try again',
+    formOpened: 'Feedback form opened. Export logs first if you want to attach diagnostic details.',
+    formFailed: 'Could not open feedback form, please try again',
     defaultIssueTitle: 'Bug report',
   },
   tray: {

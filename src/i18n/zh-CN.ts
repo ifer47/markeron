@@ -470,6 +470,8 @@ export default {
     author: '作者',
     license: '开源协议',
     feedback: '反馈问题',
+    feedbackForm: '在线表单',
+    feedbackGithub: 'GitHub',
     sponsor: '赞助开发',
     sponsorPay: '扫码赞助',
     sponsorPayTitle: '微信 / 支付宝收款码',
@@ -491,7 +493,8 @@ export default {
   },
   diagnostics: {
     title: '应用诊断',
-    intro: '遇到异常时，可导出诊断包帮助开发者定位问题。请先在标注模式下复现问题，再导出或提交 GitHub Issue。',
+    intro:
+      '遇到异常时，可导出诊断包帮助开发者定位问题。请先在标注模式下复现问题，再导出并通过 GitHub Issue 或反馈表单提交。',
     privacyNotice: '日志仅包含技术数据与设置项，不含账号、文件内容或绘画内容等敏感信息。',
     emptyEventsHint: '当前没有操作记录。请先在标注模式复现问题，再导出；否则开发者只能看到环境和设置。',
     descriptionTitle: '问题描述',
@@ -506,9 +509,12 @@ export default {
     revealing: '正在打开...',
     revealFailed: '无法打开文件夹',
     reportGithub: '在 GitHub 反馈',
+    reportForm: '通过表单反馈',
     reporting: '正在打开...',
     issueOpened: '已打开 GitHub Issue 页面。若尚未导出，请先「导出日志」，再将 JSON 拖入 Issue 编辑框后提交。',
     issueFailed: '无法打开 GitHub，请稍后重试',
+    formOpened: '已打开反馈表单页面。如需附上诊断信息，请先「导出日志」再提交。',
+    formFailed: '无法打开反馈表单，请稍后重试',
     defaultIssueTitle: 'Bug 反馈',
   },
   tray: {

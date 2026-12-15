@@ -2,6 +2,7 @@
 import { ref, computed, onUnmounted } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { useI18n } from '../../i18n'
+import { FEEDBACK_FORM_URL } from '../../constants/links'
 import type { DiagnosticSummary } from '../../types/diagnostics'
 
 const { t } = useI18n()
@@ -9,6 +10,7 @@ const { t } = useI18n()
 const description = ref('')
 const exporting = ref(false)
 const reporting = ref(false)
+const openingForm = ref(false)
 const revealing = ref(false)
 const lastExportPath = ref<string | null>(null)
 const message = ref<{ type: 'success' | 'error' | 'warn'; text: string } | null>(null)
@@ -94,6 +96,21 @@ async function openGithubIssue() {
   }
 }
 
+async function openFeedbackForm() {
+  if (openingForm.value) return
+  openingForm.value = true
+  message.value = null
+  try {
+    await invoke('open_url', { url: FEEDBACK_FORM_URL })
+    showMessage('success', t('diagnostics.formOpened'))
+  } catch (error) {
+    console.error('Open feedback form failed:', error)
+    showMessage('error', t('diagnostics.formFailed'))
+  } finally {
+    openingForm.value = false
+  }
+}
+
 onUnmounted(() => {
   if (messageTimer) clearTimeout(messageTimer)
 })
@@ -131,14 +148,21 @@ onUnmounted(() => {
     <div class="flex items-center gap-2 flex-wrap">
       <button
         class="settings-btn-accent-primary px-4 py-1.5 rounded-lg cursor-pointer disabled:opacity-50"
-        :disabled="exporting || reporting"
+        :disabled="exporting || reporting || openingForm"
         @click="openGithubIssue"
       >
         {{ reporting ? t('diagnostics.reporting') : t('diagnostics.reportGithub') }}
       </button>
       <button
         class="settings-btn-accent-outline px-4 py-1.5 rounded-lg cursor-pointer disabled:opacity-50"
-        :disabled="exporting || reporting"
+        :disabled="exporting || reporting || openingForm"
+        @click="openFeedbackForm"
+      >
+        {{ openingForm ? t('diagnostics.reporting') : t('diagnostics.reportForm') }}
+      </button>
+      <button
+        class="settings-btn-accent-outline px-4 py-1.5 rounded-lg cursor-pointer disabled:opacity-50"
+        :disabled="exporting || reporting || openingForm"
         @click="exportDiagnostics"
       >
         {{ exporting ? t('diagnostics.exporting') : t('diagnostics.export') }}

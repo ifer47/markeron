@@ -428,6 +428,7 @@ const ALLOWED_URL_PREFIXES: &[&str] = &[
     "https://github.com/",
     "https://apps.microsoft.com/",
     "https://markeron.cn/",
+    "https://www.kdocs.cn/wo/sl/v14GFBPW",
 ];
 
 fn is_allowed_open_url(url: &str) -> bool {
@@ -533,6 +534,7 @@ mod tests {
             "https://apps.microsoft.com/store/detail/markeron/9P123"
         ));
         assert!(is_allowed_open_url("https://markeron.cn/help.html"));
+        assert!(is_allowed_open_url("https://www.kdocs.cn/wo/sl/v14GFBPW"));
     }
 
     #[test]
@@ -542,5 +544,7 @@ mod tests {
         assert!(!is_allowed_open_url("https://afdian.com/a/markeron"));
         assert!(!is_allowed_open_url("https://markeron.cn.evil.com/help"));
         assert!(!is_allowed_open_url("http://markeron.cn/help.html"));
+        assert!(!is_allowed_open_url("https://www.kdocs.cn/wo/sl/other"));
+        assert!(!is_allowed_open_url("http://www.kdocs.cn/wo/sl/v14GFBPW"));
     }
 }

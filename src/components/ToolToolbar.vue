@@ -29,6 +29,7 @@ import {
 } from '../constants/tools'
 import { COLOR_PALETTE } from '../constants/colors'
 import { moveColor, nearestSlotIndex, normalizeHexColor } from '../utils/colorOrder'
+import ColorTargetSwitcher from './ColorTargetSwitcher.vue'
 import ColorPickerPanel from './ColorPickerPanel.vue'
 import {
   TEXT_OUTLINE_WIDTH_LABEL_KEYS,
@@ -76,6 +77,7 @@ const props = defineProps<{
   shapeFillColor?: string | null
   /** True when the active selection contains at least one fillable shape (rect / ellipse). */
   hasFillableSelection?: boolean
+  selectionHasFillColor?: boolean
   /** Active color editing target synced from the overlay (stroke outline vs interior fill). */
   colorTarget?: 'stroke' | 'fill'
   lineWidth: number
@@ -153,6 +155,7 @@ const recentColors = computed(() => props.recentColors ?? [])
 const colorPickerState = ref<{ slotIndex: number | null; initialColor: string } | null>(null)
 const showFillColorTarget = computed(
   () =>
+    props.currentTool === 'pen' ||
     props.currentTool === 'rect' ||
     props.currentTool === 'ellipse' ||
     (props.currentTool === 'select' && props.hasFillableSelection === true),
@@ -168,12 +171,43 @@ watch(showFillColorTarget, (visible) => {
   if (!visible) colorTarget.value = 'stroke'
 })
 
+// Wait for a second click only while the user is still interacting with the
+// switcher. Commit before the next toolbar action reads the color target.
+const DOUBLE_CLICK_MS = 200
+let pendingToggle: ReturnType<typeof setTimeout> | undefined
+
+function cancelPendingToggle() {
+  clearTimeout(pendingToggle)
+  pendingToggle = undefined
+}
+
+function commitPendingToggle(event?: Event) {
+  if (pendingToggle === undefined) return
+  if (event?.target instanceof Element && event.target.closest('[data-color-target-switcher]')) return
+  cancelPendingToggle()
+  selectColorTarget(isEditingFillColor.value ? 'stroke' : 'fill')
+}
+
+function onTargetClick(event?: MouseEvent) {
+  cancelPendingToggle()
+  if (!event || event.detail === 0) {
+    selectColorTarget(isEditingFillColor.value ? 'stroke' : 'fill')
+  } else if (event.detail === 1) {
+    pendingToggle = setTimeout(commitPendingToggle, DOUBLE_CLICK_MS)
+  }
+}
+
+watch([() => props.currentTool, colorTarget, showFillColorTarget], cancelPendingToggle)
+onUnmounted(cancelPendingToggle)
+
 function selectColorTarget(target: 'stroke' | 'fill') {
   colorTarget.value = target
   emit('selectColorTarget', target)
 }
 const effectiveFillColor = computed(() => props.shapeFillColor ?? props.currentColor)
 const isEditingFillColor = computed(() => showFillColorTarget.value && colorTarget.value === 'fill')
+// A picker draft belongs to the target that opened it, including keyboard-driven switches.
+watch(isEditingFillColor, closeColorPicker)
 const activeTargetColor = computed(() => (isEditingFillColor.value ? effectiveFillColor.value : props.currentColor))
 const normalizedCurrentColor = computed(() =>
   (normalizeHexColor(activeTargetColor.value) ?? activeTargetColor.value).toUpperCase(),
@@ -188,9 +222,7 @@ function applyTargetColor(color: string) {
 }
 
 function resetFillColorToStroke() {
-  if (props.shapeFillColor || props.hasFillableSelection) {
-    emit('selectFillColor', null)
-  }
+  emit('selectFillColor', null)
 }
 
 function isCurrentColor(color: string): boolean {
@@ -386,7 +418,7 @@ function onColorPointerMove(e: PointerEvent) {
     color: draggingColor.value ?? colorDrag.base[colorDrag.fromIndex] ?? '',
     x: e.clientX - colorDrag.grabOffsetX - colorDrag.rowRect.left,
     y: e.clientY - colorDrag.grabOffsetY - colorDrag.rowRect.top,
-    size: expanded.value && !showFillColorTarget.value ? 24 : 22,
+    size: 22,
   }
   const slot = nearestSlotIndex(colorDrag.slotCenters, e.clientX)
   if (slot !== -1) previewColors.value = moveColor(colorDrag.base, colorDrag.fromIndex, slot)
@@ -868,6 +900,8 @@ onUnmounted(() => {
               opacity: positioned ? 1 : 0,
             }
       "
+      @click.capture="commitPendingToggle"
+      @pointerdown.capture="commitPendingToggle"
       @mousedown.stop
       @pointerenter="emitPanelHover(true)"
       @pointerleave="onPanelPointerLeave"
@@ -1049,40 +1083,25 @@ onUnmounted(() => {
 
         <!-- Simple colors -->
         <div v-if="!showFullPanel" class="px-3 py-2 ui-divider-h">
-          <div class="flex items-center gap-1.5">
-            <div v-if="showFillColorTarget" class="color-target-switcher" data-color-target-switcher>
-              <button
-                type="button"
-                data-color-target="stroke"
-                class="color-target-chip color-target-chip--stroke"
-                :class="{ 'color-target-chip--active': !isEditingFillColor }"
-                :style="{ '--target-color': currentColor }"
-                :title="t('panel.strokeColorTargetHint')"
-                :aria-label="t('panel.strokeColorTarget')"
-                :aria-pressed="!isEditingFillColor"
-                @click="selectColorTarget('stroke')"
-              />
-              <button
-                type="button"
-                data-color-target="fill"
-                class="color-target-chip color-target-chip--fill"
-                :class="{ 'color-target-chip--active': isEditingFillColor }"
-                :style="{ '--target-color': effectiveFillColor }"
-                :title="t('panel.fillColorTargetHint')"
-                :aria-label="t('panel.fillColorTarget')"
-                :aria-pressed="isEditingFillColor"
-                @click="selectColorTarget('fill')"
-                @contextmenu.prevent="resetFillColorToStroke"
-              />
-            </div>
+          <div class="relative flex items-center gap-1.5">
+            <ColorTargetSwitcher
+              :key="currentTool"
+              :switchable="showFillColorTarget"
+              :can-reset="!!shapeFillColor || !!selectionHasFillColor"
+              :fill="isEditingFillColor"
+              :color="activeTargetColor"
+              @toggle="onTargetClick"
+              @cancel-toggle="cancelPendingToggle"
+              @reset="resetFillColorToStroke"
+              @custom="toggleTempColorPicker"
+            />
             <div class="relative flex-1 min-w-0" :class="{ 'color-row--dragging': draggingColor }" data-color-row>
               <TransitionGroup tag="div" name="color-swatch" class="flex items-center justify-between">
                 <button
                   v-for="(color, index) in displayColors"
                   :key="color"
-                  class="color-swatch-grab shrink-0 p-0 border-none rounded-full bg-transparent relative flex items-center justify-center transition-transform duration-120"
+                  class="size-6 color-swatch-grab shrink-0 p-0 border-none rounded-full bg-transparent relative flex items-center justify-center transition-transform duration-120"
                   :class="[
-                    showFillColorTarget ? 'size-6' : 'w-6.5 h-6.5',
                     isCurrentColor(color) ? 'scale-[1.18]' : draggingColor ? '' : 'hover:scale-[1.18]',
                     draggingColor === color ? 'color-swatch--origin' : '',
                     colorPickerState?.slotIndex === index ? 'color-swatch--editing' : '',
@@ -1094,63 +1113,16 @@ onUnmounted(() => {
                   @contextmenu.prevent="openSlotEditor(index)"
                 >
                   <span
-                    class="rounded-full color-swatch-ring transition-[border-color] duration-120"
-                    :class="[
-                      showFillColorTarget ? 'w-4.5 h-4.5' : 'w-5 h-5',
-                      { 'color-swatch-ring--active': isCurrentColor(color) },
-                    ]"
+                    class="w-4.5 h-4.5 rounded-full color-swatch-ring transition-[border-color] duration-120"
+                    :class="[{ 'color-swatch-ring--active': isCurrentColor(color) }]"
                     :style="{ backgroundColor: color }"
                   />
-                </button>
-                <button
-                  key="custom-color"
-                  type="button"
-                  data-custom-color-trigger
-                  class="shrink-0 p-0 border-none rounded-full bg-transparent cursor-pointer relative flex items-center justify-center transition-transform duration-120 hover:scale-[1.18]"
-                  :class="[
-                    showFillColorTarget ? 'size-6' : 'w-6.5 h-6.5',
-                    { 'color-swatch--editing': colorPickerState && colorPickerState.slotIndex === null },
-                  ]"
-                  :title="t('panel.customColor')"
-                  :aria-label="t('panel.customColor')"
-                  :aria-expanded="colorPickerState !== null && colorPickerState.slotIndex === null"
-                  @click="toggleTempColorPicker"
-                >
-                  <span
-                    class="rounded-full color-picker-ring pointer-events-none flex items-center justify-center shadow-[inset_0_0_2px_rgba(0,0,0,0.5)]"
-                    :class="showFillColorTarget ? 'w-4.5 h-4.5' : 'w-5 h-5'"
-                    style="
-                      background: conic-gradient(
-                        from 90deg,
-                        #ff0000,
-                        #ff8000,
-                        #ffff00,
-                        #80ff00,
-                        #00ff00,
-                        #00ff80,
-                        #00ffff,
-                        #0080ff,
-                        #0000ff,
-                        #8000ff,
-                        #ff00ff,
-                        #ff0080,
-                        #ff0000
-                      );
-                    "
-                  >
-                    <span
-                      class="text-white text-[11px] leading-none font-light"
-                      style="text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6)"
-                      >+</span
-                    >
-                  </span>
                 </button>
                 <button
                   key="eyedropper"
                   type="button"
                   data-eyedropper-trigger
-                  class="shrink-0 p-0 border-none rounded-full bg-transparent cursor-pointer relative flex items-center justify-center overlay-tool-btn"
-                  :class="showFillColorTarget ? 'size-6' : 'w-6.5 h-6.5'"
+                  class="size-6 shrink-0 p-0 border-none rounded-full bg-transparent cursor-pointer relative flex items-center justify-center overlay-tool-btn"
                   :title="t('panel.eyedropper')"
                   :aria-label="t('panel.eyedropper')"
                   @click="triggerEyedropper"
@@ -1188,40 +1160,25 @@ onUnmounted(() => {
               >{{ t('panel.colorSwitch') }} · {{ t('panel.colorReorder') }} · {{ t('panel.colorEditHint') }}</span
             >
           </div>
-          <div class="flex items-center gap-1.5">
-            <div v-if="showFillColorTarget" class="color-target-switcher" data-color-target-switcher>
-              <button
-                type="button"
-                data-color-target="stroke"
-                class="color-target-chip color-target-chip--stroke"
-                :class="{ 'color-target-chip--active': !isEditingFillColor }"
-                :style="{ '--target-color': currentColor }"
-                :title="t('panel.strokeColorTargetHint')"
-                :aria-label="t('panel.strokeColorTarget')"
-                :aria-pressed="!isEditingFillColor"
-                @click="selectColorTarget('stroke')"
-              />
-              <button
-                type="button"
-                data-color-target="fill"
-                class="color-target-chip color-target-chip--fill"
-                :class="{ 'color-target-chip--active': isEditingFillColor }"
-                :style="{ '--target-color': effectiveFillColor }"
-                :title="t('panel.fillColorTargetHint')"
-                :aria-label="t('panel.fillColorTarget')"
-                :aria-pressed="isEditingFillColor"
-                @click="selectColorTarget('fill')"
-                @contextmenu.prevent="resetFillColorToStroke"
-              />
-            </div>
+          <div class="relative flex items-center gap-1.5">
+            <ColorTargetSwitcher
+              :key="currentTool"
+              :switchable="showFillColorTarget"
+              :can-reset="!!shapeFillColor || !!selectionHasFillColor"
+              :fill="isEditingFillColor"
+              :color="activeTargetColor"
+              @toggle="onTargetClick"
+              @cancel-toggle="cancelPendingToggle"
+              @reset="resetFillColorToStroke"
+              @custom="toggleTempColorPicker"
+            />
             <div class="relative flex-1 min-w-0" :class="{ 'color-row--dragging': draggingColor }" data-color-row>
               <TransitionGroup tag="div" name="color-swatch" class="flex items-center justify-between">
                 <button
                   v-for="(color, index) in displayColors"
                   :key="color"
-                  class="color-swatch-grab shrink-0 p-0 border-none rounded-full bg-transparent relative flex items-center justify-center transition-transform duration-120"
+                  class="size-6 color-swatch-grab shrink-0 p-0 border-none rounded-full bg-transparent relative flex items-center justify-center transition-transform duration-120"
                   :class="[
-                    showFillColorTarget ? 'size-6' : 'w-6.5 h-6.5',
                     isCurrentColor(color) ? 'scale-[1.18]' : draggingColor ? '' : 'hover:scale-[1.18]',
                     draggingColor === color ? 'color-swatch--origin' : '',
                     colorPickerState?.slotIndex === index ? 'color-swatch--editing' : '',
@@ -1233,11 +1190,8 @@ onUnmounted(() => {
                   @contextmenu.prevent="openSlotEditor(index)"
                 >
                   <span
-                    class="rounded-full color-swatch-ring transition-[border-color] duration-120"
-                    :class="[
-                      showFillColorTarget ? 'w-4.5 h-4.5' : 'w-5.5 h-5.5',
-                      { 'color-swatch-ring--active': isCurrentColor(color) },
-                    ]"
+                    class="w-4.5 h-4.5 rounded-full color-swatch-ring transition-[border-color] duration-120"
+                    :class="[{ 'color-swatch-ring--active': isCurrentColor(color) }]"
                     :style="{ backgroundColor: color }"
                   />
                   <span
@@ -1252,54 +1206,10 @@ onUnmounted(() => {
                   >
                 </button>
                 <button
-                  key="custom-color"
-                  type="button"
-                  data-custom-color-trigger
-                  class="shrink-0 p-0 border-none rounded-full bg-transparent cursor-pointer relative flex items-center justify-center transition-transform duration-120 hover:scale-[1.18]"
-                  :class="[
-                    showFillColorTarget ? 'size-6' : 'w-6.5 h-6.5',
-                    { 'color-swatch--editing': colorPickerState && colorPickerState.slotIndex === null },
-                  ]"
-                  :title="t('panel.customColor')"
-                  :aria-label="t('panel.customColor')"
-                  :aria-expanded="colorPickerState !== null && colorPickerState.slotIndex === null"
-                  @click="toggleTempColorPicker"
-                >
-                  <span
-                    class="rounded-full color-picker-ring pointer-events-none flex items-center justify-center shadow-[inset_0_0_2px_rgba(0,0,0,0.5)]"
-                    :class="showFillColorTarget ? 'w-4.5 h-4.5' : 'w-5.5 h-5.5'"
-                    style="
-                      background: conic-gradient(
-                        from 90deg,
-                        #ff0000,
-                        #ff8000,
-                        #ffff00,
-                        #80ff00,
-                        #00ff00,
-                        #00ff80,
-                        #00ffff,
-                        #0080ff,
-                        #0000ff,
-                        #8000ff,
-                        #ff00ff,
-                        #ff0080,
-                        #ff0000
-                      );
-                    "
-                  >
-                    <span
-                      class="text-white text-sm leading-none font-light"
-                      style="text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6)"
-                      >+</span
-                    >
-                  </span>
-                </button>
-                <button
                   key="eyedropper"
                   type="button"
                   data-eyedropper-trigger
-                  class="shrink-0 p-0 border-none rounded-full bg-transparent cursor-pointer relative flex items-center justify-center overlay-tool-btn"
-                  :class="showFillColorTarget ? 'size-6' : 'w-6.5 h-6.5'"
+                  class="size-6 shrink-0 p-0 border-none rounded-full bg-transparent cursor-pointer relative flex items-center justify-center overlay-tool-btn"
                   :title="t('panel.eyedropper')"
                   :aria-label="t('panel.eyedropper')"
                   @click="triggerEyedropper"
@@ -1323,7 +1233,7 @@ onUnmounted(() => {
           </div>
         </div>
 
-        <!-- Inline custom color picker (right-click swatch to edit, or + for temporary custom color) -->
+        <!-- Inline custom color picker (right-click swatch to edit, or use the target button for a temporary color) -->
         <ColorPickerPanel
           v-if="colorPickerState"
           :initial-color="colorPickerState.initialColor"
@@ -1461,6 +1371,7 @@ onUnmounted(() => {
           <button
             type="button"
             class="flex-1 min-w-0 flex items-center justify-center gap-1.5 h-8 border-none rounded-lg cursor-pointer overlay-tool-btn text-[11px] font-sans"
+            :aria-expanded="expanded"
             @click="toggleExpanded"
           >
             <component :is="expanded ? ChevronUp : MoreHorizontal" :size="14" />

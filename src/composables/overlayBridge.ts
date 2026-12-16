@@ -36,6 +36,8 @@ export interface OverlayStateSync {
   shapeFillColor?: string | null
   /** True when the active selection contains at least one fillable shape (rect / ellipse). */
   hasFillableSelection?: boolean
+  /** Includes explicit fills beyond the first selected shape shown in the palette. */
+  selectionHasFillColor?: boolean
   /** Active color editing target for rect / ellipse (stroke outline vs interior fill). */
   colorTarget?: ColorTarget
 }

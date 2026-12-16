@@ -557,13 +557,24 @@ const textOutline = ref<TextOutlineStyle>(createDefaultTextOutline())
 const colorTarget = ref<ColorTarget>('stroke')
 const hasFillableSelection = computed(() => selectedActions.value.some((action) => isFillableTool(action.tool)))
 const canEditFillColor = computed(
-  () => isFillableTool(currentTool.value) || (currentTool.value === 'select' && hasFillableSelection.value),
+  () =>
+    currentTool.value === 'pen' ||
+    isFillableTool(currentTool.value) ||
+    (currentTool.value === 'select' && hasFillableSelection.value),
 )
-watch(canEditFillColor, (editable) => {
-  if (!editable && !rmbEraseGesture.active && colorTarget.value !== 'stroke') {
-    colorTarget.value = 'stroke'
-  }
-})
+let toolBeforeModifier: string | null = null
+watch(
+  [currentTool, canEditFillColor],
+  ([tool, editable], [previous]) => {
+    // Temporary tools hide the fill controls without changing the underlying target.
+    if (rmbEraseGesture.active || toolBeforeModifier !== null) return
+    // Only a held RMB eraser can still have a fill target when returning to the pen.
+    const enteringPen = tool === 'pen' && previous !== 'pen' && previous !== 'eraser'
+    if (!editable || enteringPen) colorTarget.value = 'stroke'
+  },
+  // Observe the modifier before restoreToolAfterStroke clears it.
+  { flush: 'sync' },
+)
 
 const activeTextBoxColor = ref('#FF0000')
 const activeTextBoxFontSize = ref(24)
@@ -764,8 +775,8 @@ function restoreToolAfterStroke(options?: { allowAutoRevert?: boolean }) {
     currentTool: currentTool.value,
     allowAutoRevert: options?.allowAutoRevert !== false,
   })
-  toolBeforeModifier = null
   if (next !== null) currentTool.value = next
+  toolBeforeModifier = null
 }
 
 function applyLineWidthsFromConfig(general?: AppConfig['general']) {
@@ -1377,7 +1388,6 @@ async function ensureOverlayLayoutForPointer(e: PointerEvent, buttonBit: number)
   return true
 }
 
-let toolBeforeModifier: string | null = null
 let resizeTimer: ReturnType<typeof setTimeout> | null = null
 let dprMediaQuery: MediaQueryList | null = null
 
@@ -1556,11 +1566,8 @@ function finishMarqueeSelection(clientX: number, clientY: number) {
 
   const hits = useLasso ? findActionsInLasso(points) : findActionsInRect(rect)
   if (marqueeAdditive) {
-    const merged = [...selectedActions.value]
-    for (const action of hits) {
-      if (!merged.includes(action)) merged.push(action)
-    }
-    setSelection(merged)
+    // setSelection deduplicates while preserving the original selection order.
+    setSelection([...selectedActions.value, ...hits])
     // Shift + marquee adds to the selection — also an undoable selection step.
     pushSelectionUndo(selectionBefore)
   } else {
@@ -2817,6 +2824,7 @@ function syncOverlayStateToToolbar() {
     selectionMode: selectionMode.value,
     shapeFillColor: firstFillable ? (firstFillable.fillColor ?? null) : shapeFillColor.value,
     hasFillableSelection: firstFillable !== undefined,
+    selectionHasFillColor: selectedActions.value.some((action) => isFillableTool(action.tool) && !!action.fillColor),
     colorTarget: canEditFillColor.value ? colorTarget.value : 'stroke',
   })
 }
@@ -2944,12 +2952,12 @@ async function handleToolbarAction(action: ToolbarAction) {
     case 'selectFillColor':
       await resumeDrawingFromToolbar()
       if (!isDrawing.value && setSelectedFillColor(action.color)) {
-        showShapeFillColorTip(action.color)
+        if (action.color) showShapeFillColorTip(action.color)
         schedulePersistDrawingStyle()
         break
       }
       setShapeFillColor(action.color)
-      showShapeFillColorTip(action.color)
+      if (action.color) showShapeFillColorTip(action.color)
       schedulePersistDrawingStyle()
       break
     case 'selectColorTarget':

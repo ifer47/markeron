@@ -1,4 +1,4 @@
-import { ref, shallowRef, computed, type Ref } from 'vue'
+import { ref, shallowRef, triggerRef, computed, type Ref } from 'vue'
 import type { EraserMode } from '../utils/eraserMode'
 import type { LaserMode } from '../utils/laserMode'
 import {
@@ -174,6 +174,8 @@ export interface DrawingOptions {
 
 const HIT_GRID_SIZE = 192
 const HIT_GRID_MAX_CELLS = 64
+/** Below this count a linear lasso scan avoids the cost of collecting and sorting candidates. */
+const LASSO_GRID_MIN_ACTIONS = 64
 /** Max distance between two object-eraser footprint samples along the pointer path (CSS px). */
 const OBJECT_ERASER_MAX_STEP_PX = 4
 
@@ -1447,7 +1449,7 @@ export function useDrawing(
   /** Select tool shape: rectangular marquee (default) or free-form lasso. */
   const selectionMode = ref<SelectionMode>('rect')
   /** Live lasso outline (CSS px); null outside a lasso gesture. */
-  const lassoPath = shallowRef<Point[] | null>(null)
+  const lassoPath = shallowRef<readonly Point[] | null>(null)
   /** Actions the live lasso would select; shown with a solid frame until release. */
   const lassoHits = shallowRef<DrawAction[]>([])
   /** Ink-hugging blue glow bitmaps for the current lasso, built once per hit action. */
@@ -1553,6 +1555,18 @@ export function useDrawing(
     historyIndexMap.set(action, history.length - 1)
   }
 
+  /** After ensureHistoryIndex(), removed actions may still have a stale WeakMap entry. */
+  function liveHistoryIndex(action: DrawAction): number {
+    const index = historyIndexMap.get(action)
+    return index !== undefined && history[index] === action ? index : -1
+  }
+
+  function liveActions(actions: DrawAction[]): DrawAction[] {
+    if (!actions.length) return []
+    ensureHistoryIndex()
+    return actions.filter((action) => liveHistoryIndex(action) !== -1)
+  }
+
   let hitGridDirty = true
   const hitGrid = new Map<string, DrawAction[]>()
   let hitGridOverflow: DrawAction[] = []
@@ -1621,8 +1635,7 @@ export function useDrawing(
     nextHitGridOrder = 1
   }
 
-  function getHitGridCells(action: DrawAction): string[] | null {
-    const bbox = action.bbox
+  function getHitGridCells(bbox: DrawAction['bbox']): string[] | null {
     if (!bbox) return null
 
     const startCellX = Math.floor(bbox.x1 / HIT_GRID_SIZE)
@@ -1647,13 +1660,34 @@ export function useDrawing(
     if (idx !== -1) list.splice(idx, 1)
   }
 
-  function addActionToHitGrid(action: DrawAction, order = nextHitGridOrder++) {
-    const cells = getHitGridCells(action)
+  function actionHitGridCells(action: DrawAction) {
+    // Match resolveActionBbox for text restored from scenes with older cached bounds.
+    return getHitGridCells(action.tool === 'text' && action.bbox ? computeTextBbox(action) : action.bbox)
+  }
+
+  function insertHitGridAction(list: DrawAction[], action: DrawAction, previousOrder?: number) {
+    if (previousOrder === undefined) {
+      list.push(action)
+      return
+    }
+
+    // findActionAt merges buckets and overflow back to front, so both must stay in layer order.
+    let low = 0
+    let high = list.length
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2)
+      if ((hitGridOrder.get(list[mid]) ?? 0) < previousOrder) low = mid + 1
+      else high = mid
+    }
+    list.splice(low, 0, action)
+  }
+
+  function addActionToHitGrid(action: DrawAction, previousOrder?: number, cells = actionHitGridCells(action)) {
     hitGridCells.set(action, cells)
-    hitGridOrder.set(action, order)
+    hitGridOrder.set(action, previousOrder ?? nextHitGridOrder++)
 
     if (!cells) {
-      hitGridOverflow.push(action)
+      insertHitGridAction(hitGridOverflow, action, previousOrder)
       return
     }
 
@@ -1664,7 +1698,7 @@ export function useDrawing(
         bucket = []
         hitGrid.set(key, bucket)
       }
-      bucket.push(action)
+      insertHitGridAction(bucket, action, previousOrder)
     }
   }
 
@@ -1700,9 +1734,19 @@ export function useDrawing(
 
   function refreshActionInHitGrid(action: DrawAction, moveToTop = false) {
     if (hitGridDirty) return
-    const prevOrder = hitGridOrder.get(action)
+    const cells = actionHitGridCells(action)
+    const previousOrder = moveToTop ? undefined : hitGridOrder.get(action)
+    if (previousOrder !== undefined) {
+      const prev = hitGridCells.get(action)
+      if (
+        prev === cells ||
+        (prev && cells && prev.length === cells.length && prev.every((key, i) => key === cells[i]))
+      ) {
+        return
+      }
+    }
     removeActionFromHitGrid(action)
-    addActionToHitGrid(action, moveToTop || prevOrder == null ? nextHitGridOrder++ : prevOrder)
+    addActionToHitGrid(action, previousOrder, cells)
   }
 
   function ensureHitGrid() {
@@ -2102,7 +2146,8 @@ export function useDrawing(
     if (liveHits.length > 0) {
       // Ink-hugging preview: a blue halo around each hit action's visible ink. Falls back
       // to a soft solid frame for very large strokes when the bitmap budget is exhausted.
-      const previewHits = liveHits.filter((action) => !selected.includes(action))
+      const selectedSet = selected.length ? new Set(selected) : null
+      const previewHits = selectedSet ? liveHits.filter((action) => !selectedSet.has(action)) : liveHits
       if (previewHits.length > 0) {
         ctx.save()
         const fallback: DrawAction[] = []
@@ -2172,10 +2217,11 @@ export function useDrawing(
   }
 
   function setSelection(actions: DrawAction[]) {
+    if (actions.length) ensureHistoryIndex()
     const unique: DrawAction[] = []
     const seen = new Set<DrawAction>()
     for (const a of actions) {
-      if (seen.has(a) || history.indexOf(a) === -1) continue
+      if (seen.has(a) || liveHistoryIndex(a) === -1) continue
       seen.add(a)
       unique.push(a)
     }
@@ -2263,18 +2309,18 @@ export function useDrawing(
 
   /** True if point lies inside a selected action's bbox (for drag-from-selection-frame). */
   function findSelectedActionAt(p: Point): DrawAction | null {
+    if (selectedActions.value.length === 0) return null
+    ensureHistoryIndex()
     let best: DrawAction | null = null
     let bestIdx = -1
     for (const action of selectedActions.value) {
-      if (history.indexOf(action) === -1) continue
+      const idx = liveHistoryIndex(action)
+      if (idx <= bestIdx) continue
       const bbox = resolveActionBbox(action)
       if (!bbox) continue
       if (p.x < bbox.x1 || p.x > bbox.x2 || p.y < bbox.y1 || p.y > bbox.y2) continue
-      const idx = history.indexOf(action)
-      if (idx >= bestIdx) {
-        bestIdx = idx
-        best = action
-      }
+      bestIdx = idx
+      best = action
     }
     return best
   }
@@ -2294,9 +2340,12 @@ export function useDrawing(
     scheduleRender()
   }
 
-  function setLassoPath(points: Point[] | null) {
+  function setLassoPath(points: readonly Point[] | null) {
     if (!points) clearLassoGlowCache()
-    lassoPath.value = points ? points.map((p) => ({ x: p.x, y: p.y })) : null
+    // DrawingOverlay appends to one array per gesture and replaces it on release/cancel.
+    // Share it with the renderer without copying the entire trail on each pointer event.
+    if (points && points === lassoPath.value) triggerRef(lassoPath)
+    else lassoPath.value = points
     previewDirty = true
     scheduleRender()
   }
@@ -2430,6 +2479,29 @@ export function useDrawing(
     return hits
   }
 
+  /** Use the existing grid for local scans. Large or crowded regions are cheaper to scan in order. */
+  function lassoCandidates(bounds: NonNullable<DrawAction['bbox']>): Set<DrawAction> | null {
+    if (draggingSet.size || history.length < LASSO_GRID_MIN_ACTIONS) return null
+    const cells = getHitGridCells(bounds)
+    if (!cells) return null
+    ensureHitGrid()
+    let count = hitGridOverflow.length
+    if (count >= history.length / 2) return null
+    const buckets: DrawAction[][] = []
+    for (const key of cells) {
+      const bucket = hitGrid.get(key)
+      if (!bucket) continue
+      count += bucket.length
+      if (count >= history.length / 2) return null
+      buckets.push(bucket)
+    }
+    const candidates = new Set(hitGridOverflow)
+    for (const bucket of buckets) {
+      for (const action of bucket) candidates.add(action)
+    }
+    return candidates
+  }
+
   /**
    * Actions enclosed by a free-form lasso outline (≥ 80% of arc length for strokes /
    * outlines, ≥ 60% of area for filled shapes, text, and stamps), so circling an inner
@@ -2438,11 +2510,17 @@ export function useDrawing(
   function findActionsInLasso(points: readonly Point[]): DrawAction[] {
     const lasso = prepareLassoPolygon(points)
     if (!lasso) return []
+    const bounds = { x1: lasso.minX, y1: lasso.minY, x2: lasso.maxX, y2: lasso.maxY }
+    const candidates = lassoCandidates(bounds)
     const hits: DrawAction[] = []
-    for (const action of history) {
+    for (const action of candidates ?? history) {
       const bbox = resolveActionBbox(action)
-      if (!bbox) continue
+      if (!bbox || !bboxesIntersect(bbox, bounds)) continue
       if (actionSelectedByLasso(action, lasso, bbox)) hits.push(action)
+    }
+    if (candidates && hits.length > 1) {
+      ensureHistoryIndex()
+      hits.sort((a, b) => liveHistoryIndex(a) - liveHistoryIndex(b))
     }
     return hits
   }
@@ -3666,7 +3744,7 @@ export function useDrawing(
   }
 
   function beginDragMany(actions: DrawAction[]) {
-    const list = actions.filter((a) => history.indexOf(a) !== -1)
+    const list = liveActions(actions)
     if (list.length === 0) return
 
     draggingActions = list
@@ -3736,14 +3814,43 @@ export function useDrawing(
     scheduleRender()
   }
 
+  /** Raise the group in canvas order, independently of the order it was selected in. */
+  function raiseDraggedActions(actions: DrawAction[]): DrawAction[] {
+    if (actions.length === 1) {
+      const action = actions[0]
+      history.splice(liveHistoryIndex(action), 1)
+      history.push(action)
+      historyIndexDirty = true
+      refreshActionInHitGrid(action, true)
+      return actions
+    }
+
+    // Compact the untouched entries once instead of shifting the array for every removal.
+    const raised: DrawAction[] = []
+    let write = 0
+    for (const action of history) {
+      if (draggingSet.has(action)) raised.push(action)
+      else history[write++] = action
+    }
+    for (const action of raised) history[write++] = action
+    historyIndexDirty = true
+    // Rebuilding on the next hit test avoids repeatedly splicing dense buckets.
+    if (raised.length >= history.length / 2) {
+      hitGridDirty = true
+    } else {
+      for (const action of raised) refreshActionInHitGrid(action, true)
+    }
+    return raised
+  }
+
   function endDrag() {
-    const actions = (
-      draggingActions.length > 0 ? draggingActions : previewAction.value ? [previewAction.value] : []
-    ).filter((action) => history.indexOf(action) !== -1)
+    const actions = liveActions(
+      draggingActions.length > 0 ? draggingActions : previewAction.value ? [previewAction.value] : [],
+    )
     if (actions.length > 0) {
       const hasMoved = dragOffsetX !== 0 || dragOffsetY !== 0
 
-      const beforeSnaps = hasMoved ? actions.map((action) => takeDragSnapshot(action, history.indexOf(action))) : null
+      const beforeSnaps = hasMoved ? actions.map((action) => takeDragSnapshot(action, liveHistoryIndex(action))) : null
 
       if (hasMoved) {
         for (const action of actions) {
@@ -3761,23 +3868,15 @@ export function useDrawing(
       }
 
       // Raise group to top (including zero-move click), preserving relative order.
-      const ordered = [...actions].sort((a, b) => history.indexOf(a) - history.indexOf(b))
-      for (let i = ordered.length - 1; i >= 0; i--) {
-        const idx = history.indexOf(ordered[i])
-        if (idx !== -1) history.splice(idx, 1)
-      }
-      history.push(...ordered)
-      historyIndexDirty = true
-      for (const action of ordered) {
-        refreshActionInHitGrid(action, true)
-      }
+      const ordered = raiseDraggedActions(actions)
       if (hasMoved) resampleMosaicAfterMove(ordered)
 
       if (hasMoved && beforeSnaps) {
+        if (actions.length > 1) ensureHistoryIndex()
         const items = actions.map((action, i) => ({
           action,
           from: beforeSnaps[i],
-          to: takeDragSnapshot(action, history.indexOf(action)),
+          to: takeDragSnapshot(action, actions.length === 1 ? history.length - 1 : liveHistoryIndex(action)),
         }))
         if (items.length === 1) {
           undoStack.push({ type: 'drag', action: items[0].action, from: items[0].from, to: items[0].to })
@@ -4342,7 +4441,7 @@ export function useDrawing(
         return
     }
     // Removed actions cannot be selected; leave any unrelated selection untouched.
-    const available = actions.filter((action) => history.indexOf(action) !== -1)
+    const available = liveActions(actions)
     if (available.length === 0) return
     setSelection(available)
   }
@@ -4352,7 +4451,27 @@ export function useDrawing(
     let moved: DrawAction[] = []
     if (entry.type === 'drag') moved = [entry.action]
     else if (entry.type === 'dragBatch' || entry.type === 'nudge') moved = entry.items.map((item) => item.action)
-    return moved.filter((action) => history.indexOf(action) !== -1)
+    return liveActions(moved)
+  }
+
+  /** Merge the group back into its saved slots without repeatedly shifting the rest of the stack. */
+  function restoreDragBatch(entry: Extract<UndoEntry, { type: 'dragBatch' }>, side: 'from' | 'to') {
+    const moved = new Set<DrawAction>()
+    for (const item of entry.items) {
+      restoreDragSnapshot(item.action, item[side])
+      moved.add(item.action)
+    }
+    const remaining = history.filter((action) => !moved.has(action))
+    const ordered = [...entry.items].sort((a, b) => a[side].index - b[side].index)
+    history.length = 0
+    let next = 0
+    for (const item of ordered) {
+      while (history.length < item[side].index && next < remaining.length) history.push(remaining[next++])
+      history.push(item.action)
+    }
+    while (next < remaining.length) history.push(remaining[next++])
+    historyIndexDirty = true
+    hitGridDirty = true
   }
 
   function undo() {
@@ -4408,22 +4527,7 @@ export function useDrawing(
         refreshActionInHitGrid(item.action)
       }
     } else if (entry.type === 'dragBatch') {
-      for (const item of entry.items) {
-        restoreDragSnapshot(item.action, item.from)
-      }
-      // Restore z-order by original indices (low → high).
-      const byFrom = [...entry.items].sort((a, b) => a.from.index - b.from.index)
-      for (const item of byFrom) {
-        const cur = history.indexOf(item.action)
-        if (cur !== -1) history.splice(cur, 1)
-      }
-      for (const item of byFrom) {
-        const target = Math.min(item.from.index, history.length)
-        history.splice(target, 0, item.action)
-      }
-      historyIndexDirty = true
-      // Reinserted mid-stack: rebuild so hit order follows z-order again (see removeBatch).
-      hitGridDirty = true
+      restoreDragBatch(entry, 'from')
     } else if (entry.type === 'erase') {
       for (const t of entry.targets) {
         t.action.attachedErasers = t.before ? [...t.before] : undefined
@@ -4528,21 +4632,7 @@ export function useDrawing(
         refreshActionInHitGrid(item.action)
       }
     } else if (entry.type === 'dragBatch') {
-      for (const item of entry.items) {
-        restoreDragSnapshot(item.action, item.to)
-      }
-      const byTo = [...entry.items].sort((a, b) => a.to.index - b.to.index)
-      for (const item of byTo) {
-        const cur = history.indexOf(item.action)
-        if (cur !== -1) history.splice(cur, 1)
-      }
-      for (const item of byTo) {
-        const target = Math.min(item.to.index, history.length)
-        history.splice(target, 0, item.action)
-      }
-      historyIndexDirty = true
-      // Reinserted mid-stack: rebuild so hit order follows z-order again (see removeBatch).
-      hitGridDirty = true
+      restoreDragBatch(entry, 'to')
     } else if (entry.type === 'erase') {
       for (const t of entry.targets) {
         t.action.attachedErasers = t.after ? [...t.after] : undefined
@@ -4893,8 +4983,8 @@ export function useDrawing(
         }
       }
 
-      const index = historyIndexMap.get(action)
-      if (index === undefined || index >= history.length || history[index] !== action) continue
+      const index = liveHistoryIndex(action)
+      if (index === -1) continue
       if (!hitTestAction(action, p, extraMargin, fillInterior)) continue
 
       const interiorOnly = fillInterior && isFilledShape(action) && !hitTestAction(action, p, extraMargin, false)

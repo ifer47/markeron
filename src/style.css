@@ -77,7 +77,6 @@ html[data-theme='dark'] {
   --ui-swatch-ring-active: rgba(255, 255, 255, 0.75);
   --ui-swatch-ring-glow: rgba(255, 255, 255, 0.12);
   --ui-picker-ring: rgba(255, 255, 255, 0.2);
-  --ui-picker-ring-hover: rgba(255, 255, 255, 0.4);
   --ui-width-line: rgba(255, 255, 255, 0.4);
   --ui-width-line-active: #ffffff;
   --ui-tool-text: rgba(255, 255, 255, 0.7);
@@ -200,7 +199,6 @@ html[data-theme='light'] {
   --ui-swatch-ring-active: rgba(0, 0, 0, 0.55);
   --ui-swatch-ring-glow: rgba(0, 0, 0, 0.1);
   --ui-picker-ring: rgba(0, 0, 0, 0.18);
-  --ui-picker-ring-hover: rgba(0, 0, 0, 0.35);
   --ui-width-line: rgba(0, 0, 0, 0.4);
   --ui-width-line-active: #111111;
   --ui-tool-text: rgba(0, 0, 0, 0.7);
@@ -543,77 +541,65 @@ html.settings .ui-select {
   box-shadow: 0 0 0 2px var(--ui-swatch-ring);
 }
 
-.color-picker-ring {
-  border: 1px solid var(--ui-picker-ring);
-  transition:
-    border-color 0.12s,
-    transform 0.12s;
-}
-
-.group:hover .color-picker-ring {
-  border-color: var(--ui-picker-ring-hover);
-  transform: scale(1.05);
-}
-
 .color-dot-ring {
   border: 1px solid var(--ui-picker-ring);
 }
 
-/* Dual stroke/fill target switcher for rect & ellipse in ToolToolbar */
 .color-target-switcher {
   position: relative;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 1px;
   width: 28px;
   height: 28px;
   flex-shrink: 0;
-}
-
-.color-target-chip {
-  position: absolute;
-  width: 16px;
-  height: 16px;
-  border-radius: 9999px;
+  margin-right: 6px;
   padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: var(--ui-control-bg-soft);
+  color: var(--ui-tool-text-hover);
   cursor: pointer;
-  border: 1.5px solid var(--ui-swatch-ring);
-  transition:
-    transform 0.12s,
-    border-color 0.12s,
-    box-shadow 0.12s;
 }
 
-.color-target-chip--stroke {
-  top: 0;
+.color-target-feedback {
+  position: absolute;
+  bottom: calc(100% + 4px);
   left: 0;
-  background-color: transparent;
-  box-shadow: inset 0 0 0 3px var(--target-color);
-  z-index: 1;
+  z-index: 5;
+  pointer-events: none;
+  background: var(--ui-toast-bg);
+  color: var(--ui-toast-text);
+  box-shadow: var(--ui-toast-shadow);
+  border-radius: 7px;
+  padding: 5px 9px;
+  font-size: 12px;
 }
 
-.color-target-chip--fill {
-  right: 0;
-  bottom: 0;
-  background-color: var(--target-color);
-  z-index: 1;
+.color-target-indicator {
+  width: 16px;
+  height: 3px;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px var(--ui-swatch-ring);
 }
 
-.color-target-chip--active {
-  z-index: 2;
-  border-color: var(--ui-swatch-ring-active);
-  box-shadow: 0 0 0 2px var(--ui-swatch-ring-glow);
+.color-target-switcher::after {
+  content: '';
+  position: absolute;
+  right: -6px;
+  top: 5px;
+  width: 1px;
+  height: 18px;
+  background: var(--ui-divider);
 }
 
-.color-target-chip--stroke.color-target-chip--active {
-  box-shadow:
-    inset 0 0 0 3px var(--target-color),
-    0 0 0 2px var(--ui-swatch-ring-glow);
+.color-target-switcher:hover {
+  background: var(--ui-control-bg-hover);
 }
 
-.color-target-chip:not(.color-target-chip--active) {
+.color-target-switcher:active svg {
   transform: scale(0.9);
-}
-
-.color-target-chip:not(.color-target-chip--active):hover {
-  transform: scale(1);
 }
 
 /* Overlay panel typography — explicit rgba avoids macOS WebKit opacity text issues */

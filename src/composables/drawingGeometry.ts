@@ -177,6 +177,11 @@ export function computeBbox(action: DrawAction, pad: number): DrawAction['bbox']
     return { x1: b.x0 - pad, y1: b.y0 - pad, x2: b.x1 + pad, y2: b.y1 + pad }
   }
 
+  return paddedPointBounds(pts, pad)
+}
+
+/** Axis-aligned bounds of a non-empty point list, in the points' own coordinate space. */
+function paddedPointBounds(pts: readonly Point[], pad: number): BoxBounds {
   let x1 = pts[0].x,
     y1 = pts[0].y,
     x2 = pts[0].x,
@@ -191,6 +196,20 @@ export function computeBbox(action: DrawAction, pad: number): DrawAction['bbox']
 }
 
 type BoxBounds = { x1: number; y1: number; x2: number; y2: number }
+
+// Subpixel subtraction can round past an exact touch (10.3 - 10 > 0.3).
+// Only widen the cheap rejection box, never the actual hit threshold.
+const HIT_BOX_EPSILON = 1e-7
+
+/** Reject only segments wholly outside one side. Keep tangencies for the exact distance test. */
+function segmentMayTouchBox(a: Point, b: Point, box: BoxBounds): boolean {
+  return !(
+    (a.x < box.x1 && b.x < box.x1) ||
+    (a.x > box.x2 && b.x > box.x2) ||
+    (a.y < box.y1 && b.y < box.y1) ||
+    (a.y > box.y2 && b.y > box.y2)
+  )
+}
 
 /** World AABB of `box` after rotating it about (cx, cy) — picking must cover the paint. */
 function rotatedBounds(box: BoxBounds, cx: number, cy: number, rot: number): BoxBounds {
@@ -1085,8 +1104,13 @@ export function hitTestAction(action: DrawAction, p: Point, extraMargin = 0, fil
     if (pts.length === 1) {
       if (Math.hypot(p.x - pts[0].x, p.y - pts[0].y) <= inkThreshold) return true
     } else {
+      const pad = inkThreshold + HIT_BOX_EPSILON
+      const box = { x1: p.x - pad, y1: p.y - pad, x2: p.x + pad, y2: p.y + pad }
       for (let j = 0, end = pts.length - 1; j < end; j++) {
-        if (distToSeg(p.x, p.y, pts[j].x, pts[j].y, pts[j + 1].x, pts[j + 1].y) <= inkThreshold) return true
+        const a = pts[j]
+        const b = pts[j + 1]
+        if (!segmentMayTouchBox(a, b, box)) continue
+        if (distToSeg(p.x, p.y, a.x, a.y, b.x, b.y) <= inkThreshold) return true
       }
     }
     return false
@@ -1355,6 +1379,33 @@ function ellipseRingSegments(rx: number, ry: number): number {
   return Math.min(256, Math.max(48, Math.ceil(perimeter / 6)))
 }
 
+function footprintTouchesRing(
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+  local: readonly Point[],
+  reach: number,
+): boolean {
+  // The probe has already been rotated into the shape's frame. Screen bounds
+  // would discard real contacts on rotated ellipses and stretched stamps.
+  const box = local.length ? paddedPointBounds(local, reach + HIT_BOX_EPSILON) : null
+  const segments = ellipseRingSegments(rx, ry)
+  let previous = { x: cx + rx, y: cy }
+  for (let i = 1; i <= segments; i++) {
+    const angle = (i / segments) * Math.PI * 2
+    const next = { x: cx + rx * Math.cos(angle), y: cy + ry * Math.sin(angle) }
+    if (
+      (!box || segmentMayTouchBox(previous, next, box)) &&
+      distanceSegmentToConvexPolygon(previous, next, local) <= reach
+    ) {
+      return true
+    }
+    previous = next
+  }
+  return false
+}
+
 /**
  * Quadratic Bézier sample count that keeps the chord error under ~0.1px
  * (long curves need more segments than short ones for the same accuracy).
@@ -1545,15 +1596,7 @@ export function hitTestActionWithFootprint(
       }
       if (local.some(inside)) return true
       // Ellipse is not a polygon: sample its outline, then compare with the footprint.
-      const segments = ellipseRingSegments(rx, ry)
-      let previous = { x: x + rx, y }
-      for (let i = 1; i <= segments; i++) {
-        const angle = (i / segments) * Math.PI * 2
-        const next = { x: x + rx * Math.cos(angle), y: y + ry * Math.sin(angle) }
-        if (distanceSegmentToConvexPolygon(previous, next, local) <= footprint.expand) return true
-        previous = next
-      }
-      return false
+      return footprintTouchesRing(x, y, rx, ry, local, footprint.expand)
     }
     case 'pen':
     case 'highlighter': {
@@ -1682,15 +1725,7 @@ export function hitTestActionWithFootprint(
           if (nx * nx + ny * ny <= 1) return true
         }
       }
-      const segments = ellipseRingSegments(rx, ry)
-      let previous = { x: ellipse.cx + rx, y: ellipse.cy }
-      for (let i = 1; i <= segments; i++) {
-        const angle = (i / segments) * Math.PI * 2
-        const next = { x: ellipse.cx + rx * Math.cos(angle), y: ellipse.cy + ry * Math.sin(angle) }
-        if (distanceSegmentToConvexPolygon(previous, next, local) <= reach) return true
-        previous = next
-      }
-      return false
+      return footprintTouchesRing(ellipse.cx, ellipse.cy, rx, ry, local, reach)
     }
     default:
       return false

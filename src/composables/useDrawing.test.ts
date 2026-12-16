@@ -4,7 +4,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { ref, type Ref } from 'vue'
 import { useDrawing } from './useDrawing'
-import type { Point } from './drawingTypes'
+import type { DrawAction, Point } from './drawingTypes'
 import { setInkTaperEnabled } from '../constants/sweptStylus'
 import type { MosaicRect } from '../utils/mosaic'
 
@@ -1295,6 +1295,53 @@ describe('useDrawing', () => {
       expect(drawing.findActionsInLasso(concave)).toEqual([a])
     })
 
+    it('returns local lasso hits once in layer order across cells, overflow and restored text', () => {
+      const stroke = (x: number): DrawAction => ({
+        tool: 'pen',
+        lineWidth: 3,
+        color: '#FF0000',
+        opacity: 1,
+        points: [
+          { x, y: 40 },
+          { x: x + 20, y: 50 },
+        ],
+        bbox: { x1: x - 20, y1: 20, x2: x + 40, y2: 70 },
+      })
+      const right = stroke(230)
+      const wide = stroke(70)
+      wide.bbox = { x1: -5000, y1: -5000, x2: 5000, y2: 5000 }
+      const crossing = stroke(185)
+      const left = stroke(-70)
+      const text: DrawAction = {
+        ...stroke(3000),
+        tool: 'text',
+        text: 'A',
+        textWidth: 24,
+        fontSize: 16,
+        points: [{ x: 20, y: 40 }],
+      }
+      const distant = Array.from({ length: 80 }, (_, i) => stroke(800 + i * 40))
+      const actions = [right, ...distant, wide, crossing, left, text]
+      drawing.restoreScene({ actions, undo: [], redo: [] })
+      const loop = [
+        { x: -100, y: 0 },
+        { x: 300, y: 0 },
+        { x: 300, y: 100 },
+        { x: -100, y: 100 },
+      ]
+      expect(drawing.findActionsInLasso(loop)).toEqual([right, wide, crossing, left, text])
+
+      drawing.beginDragMany([left, right])
+      drawing.updateDragOffset(0, 500)
+      drawing.endDrag()
+      expect(drawing.findActionsInLasso(loop)).toEqual([wide, crossing, text])
+      expect(drawing.findActionsInLasso(loop.map(({ x, y }) => ({ x, y: y + 500 })))).toEqual([right, left])
+      drawing.undo()
+      expect(drawing.findActionsInLasso(loop)).toEqual([right, wide, crossing, left, text])
+      drawing.redo()
+      expect(drawing.findActionsInLasso(loop)).toEqual([wide, crossing, text])
+    })
+
     it('toggles the selection mode and resets it when select is re-entered', () => {
       expect(drawing.selectionMode.value).toBe('rect')
       expect(drawing.cycleSelectionMode()).toBe('lasso')
@@ -1425,6 +1472,127 @@ describe('useDrawing', () => {
       drawing.redo()
       expect(a.points[0]).toMatchObject({ x: a0.x + 20, y: a0.y + 30 })
       expect(b.points[0]).toMatchObject({ x: b0.x + 20, y: b0.y + 30 })
+    })
+
+    it.each([4, 5])(
+      'keeps the top stroke hittable after editing a lower layer and dragging 2 of %i objects',
+      (count) => {
+        drawing.currentTool.value = 'line'
+        drawing.startDraw({ x: 100, y: 100 })
+        drawing.draw({ x: 340, y: 100 })
+        drawing.endDraw()
+        drawing.startDraw({ x: 200, y: 100 })
+        drawing.draw({ x: 450, y: 100 })
+        drawing.endDraw()
+        addRect(100, 300, 160, 350)
+        addRect(200, 300, 260, 350)
+        if (count === 5) addRect(500, 400, 560, 450)
+
+        drawing.currentTool.value = 'select'
+        drawing.selectAll()
+        const [lower, upper, left, right] = drawing.selectedActions.value
+        const hit = () => drawing.findActionAt({ x: 266, y: 100 })?.action
+        expect(hit()).toBe(upper)
+        drawing.setSelection([lower])
+        expect(drawing.nudgeSelected(1, 0)).toBe(true)
+        expect(hit()).toBe(upper)
+        drawing.undo()
+        expect(hit()).toBe(upper)
+        drawing.redo()
+        expect(hit()).toBe(upper)
+        expect(drawing.setSelectedLineWidth(5.47)).toBe(true)
+        expect(hit()).toBe(upper)
+        drawing.undo()
+        expect(hit()).toBe(upper)
+        drawing.redo()
+        expect(hit()).toBe(upper)
+
+        drawing.beginDragMany([left, right])
+        drawing.updateDragOffset(37, 28)
+        drawing.endDrag()
+        expect(hit()).toBe(upper)
+      },
+    )
+
+    it.each([
+      [160, 160], // Enter a new grid cell.
+      [12250, 40], // Cross the 64-cell limit into overflow.
+      [14000, 160], // Stay in overflow.
+    ])('preserves layer order when nudging a stroke ending at x = %i by %i', (endX, dx) => {
+      drawing.currentTool.value = 'line'
+      for (const [x, end] of [
+        [40, endX],
+        [220, endX + 200],
+      ]) {
+        drawing.startDraw({ x, y: 100 })
+        drawing.draw({ x: end, y: 100 })
+        drawing.endDraw()
+      }
+      const lower = drawing.findActionAt({ x: 60, y: 100 })!.action
+      const upper = drawing.findActionAt({ x: 255, y: 100 })!.action
+      expect(upper).not.toBe(lower)
+      drawing.setSelection([lower])
+      drawing.nudgeSelected(dx, 0)
+      expect(drawing.findActionAt({ x: 60, y: 100 })).toBeNull()
+      expect(drawing.findActionAt({ x: 205, y: 100 })?.action).toBe(lower)
+      expect(drawing.findActionAt({ x: 255, y: 100 })?.action).toBe(upper)
+      drawing.undo()
+      expect(drawing.findActionAt({ x: 60, y: 100 })?.action).toBe(lower)
+      expect(drawing.findActionAt({ x: 255, y: 100 })?.action).toBe(upper)
+      drawing.redo()
+      expect(drawing.findActionAt({ x: 255, y: 100 })?.action).toBe(upper)
+    })
+
+    it('raises interleaved layers in canvas order and restores selection order on undo and redo', () => {
+      for (let i = 0; i < 6; i++) addRect(10 + i, 10, 100 + i, 100)
+      drawing.currentTool.value = 'select'
+      drawing.selectAll()
+      const [a, b, c, d, e, f] = drawing.selectedActions.value
+      const group = [e, a, c]
+      drawing.setSelection(group)
+      drawing.beginDragMany(group)
+      drawing.updateDragOffset(1, 0)
+      drawing.endDrag()
+      const order = () => drawing.findActionsInRect({ x1: -50, y1: -50, x2: 200, y2: 200 })
+      expect(order()).toEqual([b, d, f, a, c, e])
+      expect(drawing.findActionAt({ x: 50, y: 10 })?.action).toBe(e)
+      drawing.undo()
+      expect(order()).toEqual([a, b, c, d, e, f])
+      expect(drawing.findActionAt({ x: 50, y: 10 })?.action).toBe(f)
+      expect(drawing.selectedActions.value).toEqual(group)
+      drawing.redo()
+      expect(order()).toEqual([b, d, f, a, c, e])
+      expect(drawing.selectedActions.value).toEqual(group)
+      expect(drawing.findActionAt({ x: 50, y: 10 })?.action).toBe(e)
+    })
+
+    it('raises a group on a zero-distance click without adding a drag undo step', () => {
+      for (let i = 0; i < 3; i++) addRect(10 + i, 10, 100 + i, 100)
+      drawing.selectAll()
+      const [a, b, c] = drawing.selectedActions.value
+      drawing.beginDragMany([b, a])
+      drawing.endDrag()
+      const order = () => drawing.findActionsInRect({ x1: -50, y1: -50, x2: 200, y2: 200 })
+      expect(order()).toEqual([c, a, b])
+      drawing.undo()
+      expect(order()).toEqual([a, b])
+    })
+
+    it('drops a layer removed during a batch drag, even when its old index is occupied', () => {
+      for (let i = 0; i < 4; i++) addRect(100 * i, 10, 100 * i + 40, 50)
+      drawing.selectAll()
+      const [a, b, c, d] = drawing.selectedActions.value
+      drawing.beginDragMany([c, b, a])
+      drawing.removeAction(1)
+      drawing.updateDragOffset(0, 100)
+      drawing.endDrag()
+      const order = () => drawing.findActionsInRect({ x1: -50, y1: -50, x2: 400, y2: 200 })
+      expect(order()).toEqual([d, a, c])
+      expect(b.points[0].y).toBe(10)
+      drawing.undo()
+      expect(order()).toEqual([a, c, d])
+      drawing.undo()
+      expect(order()).toEqual([a, b, c, d])
     })
 
     it('cancelDrag then removeSelected does not resurrect actions', () => {
@@ -1591,6 +1759,26 @@ describe('useDrawing', () => {
       expect(drawing.findSelectedActionAt({ x: 50, y: 50 })).toBe(a)
       drawing.clearSelection()
       expect(drawing.findSelectedActionAt({ x: 50, y: 50 })).toBeNull()
+    })
+
+    it('picks the topmost selected box after a drag, undo and redo regardless of selection order', () => {
+      addRect(10, 10, 100, 100)
+      const a = drawing.findActionAt({ x: 10, y: 10 })!.action
+      addRect(20, 20, 110, 110)
+      const b = drawing.findActionAt({ x: 20, y: 20 })!.action
+      const pick = () => {
+        drawing.setSelection([b, a])
+        return drawing.findSelectedActionAt({ x: 50, y: 50 })
+      }
+      expect(pick()).toBe(b)
+      drawing.beginDrag(a)
+      drawing.updateDragOffset(5, 5)
+      drawing.endDrag()
+      expect(pick()).toBe(a)
+      drawing.undo()
+      expect(pick()).toBe(b)
+      drawing.redo()
+      expect(pick()).toBe(a)
     })
 
     it('startDraw is a no-op for select tool', () => {

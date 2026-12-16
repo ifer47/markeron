@@ -30,14 +30,15 @@ export default {
     shapeMosaicOn: 'Mosaic mask',
     shapeMosaicUnsupported: 'Screen unreadable, mosaic unavailable',
     shapeFillColorTip: 'Fill {color}',
-    shapeFillColorReset: 'Fill matches outline',
+    shapeFillColorReset: 'Fill now follows the outline color',
+    shapeFillColorFollowing: 'Fill already follows the outline color',
     colorTargetStroke: 'Color: Outline',
     colorTargetFill: 'Color: Fill',
   },
   toolDesc: {
     select:
       'Click or rectangle-marquee to select; press V again for free-form lasso selection; drag to move; drag endpoints/corners to reshape, or the top handle to rotate (Shift: aspect / angle snap; Alt: scale from center); double-press V to select all (again to clear) or Ctrl/⌘+A to select all; Delete removes selection',
-    pen: 'Freehand strokes; press 1 again to switch pen icon / dot cursor; D cycles solid / dashed / dotted',
+    pen: 'Freehand strokes; press 1 again to switch pen icon / dot cursor; D cycles solid / dashed / dotted. Press G to switch between pen and shape fill, then Q / E to change color.',
     highlighter: 'Semi-transparent highlight',
     laser: 'Temporary ink that fades away; press 8 again to switch crosshair / dot cursor',
     arrow:
@@ -108,9 +109,11 @@ export default {
     recentColors: 'Recent',
     restoreDefaultColor: 'Restore default',
     strokeColorTarget: 'Outline color',
-    strokeColorTargetHint: 'Outline color (G)',
+    strokeColorTargetHint:
+      'Outline color (G to switch to fill · double-click for a temporary color · right-click to match fill to outline)',
     fillColorTarget: 'Fill color',
-    fillColorTargetHint: 'Fill color (G · right-click to match outline)',
+    fillColorTargetHint:
+      'Fill color (G to switch to outline · double-click for a temporary color · right-click to match outline)',
     eyedropper: 'Pick screen color',
     eyedropperHint: 'Click to pick color · Esc to cancel',
     eyedropperFailed: 'Could not sample screen color',

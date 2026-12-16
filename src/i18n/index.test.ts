@@ -5,6 +5,12 @@ vi.stubGlobal('navigator', { language: 'en' })
 const { useI18n } = await import('./index')
 
 describe('useI18n', () => {
+  it.each(['en', 'zh-CN'] as const)('shows pen fill shortcuts in %s', (language) => {
+    const { locale, t } = useI18n()
+    locale.locale = language
+    expect(t('toolDesc.pen')).toMatch(/G.*Q \/ E/)
+  })
+
   describe('locale detection', () => {
     it('exposes current locale', () => {
       const { locale } = useI18n()
@@ -200,8 +206,13 @@ describe('useI18n', () => {
         locale.locale = code
         expect(t('tools.colorTargetStroke')).not.toBe('tools.colorTargetStroke')
         expect(t('tools.colorTargetFill')).not.toBe('tools.colorTargetFill')
-        expect(t('panel.strokeColorTargetHint')).not.toBe('panel.strokeColorTargetHint')
-        expect(t('panel.fillColorTargetHint')).not.toBe('panel.fillColorTargetHint')
+        expect(t('tools.shapeFillColorReset')).not.toBe('tools.shapeFillColorReset')
+        expect(t('tools.shapeFillColorFollowing')).not.toBe('tools.shapeFillColorFollowing')
+        expect(t('panel.strokeColorTargetHint')).toContain('G')
+        expect(t('panel.fillColorTargetHint')).toContain('G')
+        for (const key of ['strokeColorTargetHint', 'fillColorTargetHint']) {
+          expect(t('panel.' + key)).toContain(code === 'en' ? 'double-click' : '双击')
+        }
       }
     })
   })

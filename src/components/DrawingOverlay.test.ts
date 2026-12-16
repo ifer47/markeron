@@ -555,6 +555,24 @@ describe('free-form lasso selection', () => {
     expect(native.state?.canClear).toBe(false)
   })
 
+  it('uses the release point even when the last lasso preview excluded the stroke', async () => {
+    native.config.general.selectionMode = 'lasso'
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await pointerDown({ clientX: 90, clientY: 170 })
+    await pointerMove({ clientX: 110, clientY: 170 })
+    await pointerUp({ clientX: 110, clientY: 170 })
+    expect(native.state?.canClear).toBe(true)
+    await pressKey({ key: 'v' })
+    await pointerDown({ clientX: 60, clientY: 60 })
+    await pointerMove({ clientX: 200, clientY: 60 })
+    await pointerMove({ clientX: 200, clientY: 200 })
+    // Only pointer-up turns the upper-right triangle into a square.
+    await pointerUp({ clientX: 60, clientY: 200 })
+    await pressKey({ key: 'Delete' })
+    expect(native.state?.canClear).toBe(false)
+  })
+
   it('starts from the persisted lasso mode', async () => {
     native.config.general.selectionMode = 'lasso'
     await mountOverlay()
@@ -1635,15 +1653,92 @@ describe('select mode cursor (issue #122)', () => {
     })
   })
 
+  it.each(['manual', 'automatic'])('targets the pen color after a %s return from rectangle', async (mode) => {
+    native.config.general.autoRevertToPen = mode === 'automatic'
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await pressKey({ key: '4' })
+    await pressKey({ key: 'g' })
+    await pressKey({ key: 'q' })
+    const preset = native.state?.shapeFillColor
+    const stroke = native.state?.currentColor
+    expect(preset).toBeTruthy()
+    if (mode === 'manual') {
+      await pressKey({ key: '1' })
+    } else {
+      await pointerDown()
+      await pointerUp({ clientX: 180, clientY: 160 })
+    }
+    expect(native.state?.currentTool).toBe('pen')
+    expect(native.state?.colorTarget).toBe('stroke')
+    await pressKey({ key: 'e' })
+    expect(native.state?.currentColor).not.toBe(stroke)
+    expect(native.state?.shapeFillColor).toBe(preset)
+  })
+
+  it.each([
+    ['rect', { ctrlKey: true }],
+    ['ellipse', { shiftKey: true }],
+    ['line', { altKey: true }],
+    ['arrow', { ctrlKey: true, shiftKey: true }],
+    ['eraser', { button: 2, buttons: 2 }],
+  ] as const)('preserves the pen fill target across temporary %s gestures', async (tool, keys) => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await pressKey({ key: 'g' })
+    await pressKey({ key: 'q' })
+    const preset = native.state?.shapeFillColor
+    const stroke = native.state?.currentColor
+    await pointerDown(keys)
+    expect(native.state?.currentTool).toBe(tool)
+    await pointerUp({ button: tool === 'eraser' ? 2 : 0, buttons: 0, clientX: 180, clientY: 160 })
+    expect(native.state?.currentTool).toBe('pen')
+    expect(native.state?.colorTarget).toBe('fill')
+    expect(native.state?.shapeFillColor).toBe(preset)
+    await pressKey({ key: 'e' })
+    expect(native.state?.currentColor).toBe(stroke)
+    expect(native.state?.shapeFillColor).not.toBe(preset)
+  })
+
+  it('reports independent fills across the entire selection and clears them on reset', async () => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await pressKey({ key: '4' })
+    for (const x of [50, 250]) {
+      if (x === 250) await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'selectFillColor', color: '#336699' })
+      await pointerDown({ clientX: x, clientY: 50 })
+      await pointerMove({ clientX: x + 80, clientY: 120 })
+      await pointerUp({ clientX: x + 80, clientY: 120 })
+    }
+    await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'selectAll' })
+    expect(native.state).toMatchObject({
+      hasFillableSelection: true,
+      shapeFillColor: null,
+      selectionHasFillColor: true,
+    })
+    await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'selectFillColor', color: null })
+    expect(native.state?.selectionHasFillColor).toBe(false)
+  })
+
   it('toggles outline/fill color target with G and routes Q/E to the active target', async () => {
     await mountOverlay()
     await sendEvent('overlay-mode-changed', 'drawing')
 
-    // On pen tool, G is ignored and colorTarget stays on stroke.
+    const penColor = native.state?.currentColor
+    await pressKey({ key: 'g' })
+    expect(native.state?.colorTarget).toBe('fill')
+    await pressKey({ key: 'q' })
+    const preset = native.state?.shapeFillColor
+    expect(preset).toBeTruthy()
+    expect(native.state?.currentColor).toBe(penColor)
+    await pointerDown({ ctrlKey: true })
+    expect(native.state?.currentTool).toBe('rect')
+    await pointerUp({ clientX: 180, clientY: 160 })
+    expect(native.state?.currentTool).toBe('pen')
+    expect(native.state?.shapeFillColor).toBe(preset)
     await pressKey({ key: 'g' })
     expect(native.state?.colorTarget).toBe('stroke')
 
-    // Switch to rect: G toggles to fill, E steps fill color without changing outline color.
     await pressKey({ key: '4' })
     const initialStroke = native.state?.currentColor
     await pressKey({ key: 'g' })
@@ -1661,7 +1756,6 @@ describe('select mode cursor (issue #122)', () => {
     expect(native.state?.currentColor).not.toBe(initialStroke)
     expect(native.state?.shapeFillColor).toBe(cycledFill)
 
-    // Switching away from rect resets fill target back to stroke.
     await pressKey({ key: 'g' })
     expect(native.state?.colorTarget).toBe('fill')
 
@@ -1671,7 +1765,8 @@ describe('select mode cursor (issue #122)', () => {
     expect(native.state?.currentTool).toBe('rect')
     expect(native.state?.colorTarget).toBe('fill')
 
-    await pressKey({ key: '1' })
+    await pressKey({ key: '6' })
+    await pressKey({ key: 'g' })
     expect(native.state?.colorTarget).toBe('stroke')
   })
 })

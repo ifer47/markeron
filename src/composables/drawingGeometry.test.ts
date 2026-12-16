@@ -463,6 +463,20 @@ describe('hitTestAction', () => {
   })
 
   describe('pen tool', () => {
+    it('keeps fractional tangencies and tests segments crossing the entire hover box', () => {
+      const action = makeAction({
+        points: [
+          { x: 0.3, y: -100 },
+          { x: 0.3, y: 100 },
+          { x: 200, y: 100 },
+        ],
+      })
+      expect(hitTestAction(action, { x: 10.3, y: 0 })).toBe(true)
+      expect(hitTestAction(action, { x: 10.30000001, y: 0 })).toBe(false)
+      expect(hitTestAction(action, { x: 100, y: 112 }, 2)).toBe(true)
+      expect(hitTestAction(action, { x: 208, y: 108 })).toBe(false)
+    })
+
     it('hits a single-point pen stroke', () => {
       const action = makeAction({
         tool: 'pen',
@@ -1458,6 +1472,21 @@ describe('hitTestActionWithFootprint', () => {
       expect(hitTestActionWithFootprint(ellipse, squareProbe(100, 50, 4))).toBe(false)
     })
 
+    it('counts both the stroke and eraser expansion at the rotated tip of an ellipse', () => {
+      const ellipse = makeAction({
+        tool: 'ellipse',
+        lineWidth: 6,
+        rotation: Math.PI / 2,
+        points: [
+          { x: -500, y: -60 },
+          { x: 500, y: 60 },
+        ],
+      })
+      // The long axis now ends at y=500. Add half the stroke, probe half-size and expansion.
+      expect(hitTestActionWithFootprint(ellipse, squareProbe(0, 509, 4, 2))).toBe(true)
+      expect(hitTestActionWithFootprint(ellipse, squareProbe(0, 509.01, 4, 2))).toBe(false)
+    })
+
     it('erases a filled rect from its interior, but not from outside', () => {
       const rect = makeAction({
         tool: 'rect',
@@ -1609,6 +1638,20 @@ describe('hitTestActionWithFootprint', () => {
       // stampRadius(24, '1') = 24 × 0.82 = 19.68, so a 5px half-square touches at 24.68.
       expect(hitTestActionWithFootprint(action, squareProbe(124.66, 100, 5))).toBe(true)
       expect(hitTestActionWithFootprint(action, squareProbe(124.7, 100, 5))).toBe(false)
+    })
+
+    it('uses only eraser expansion beyond the rim of a rotated, stretched stamp', () => {
+      const stamp = makeAction({
+        tool: 'stamp',
+        points: [{ x: 0, y: 0 }],
+        text: '1',
+        fontSize: 50,
+        stretchX: 2,
+        rotation: Math.PI / 2,
+      })
+      // The stretched radius is 82. All probe vertices are outside the stamp.
+      expect(hitTestActionWithFootprint(stamp, squareProbe(0, 87, 3, 2))).toBe(true)
+      expect(hitTestActionWithFootprint(stamp, squareProbe(0, 87.01, 3, 2))).toBe(false)
     })
 
     it('erases a stamp from inside its filled disc', () => {

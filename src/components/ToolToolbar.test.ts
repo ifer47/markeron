@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, h, nextTick, ref, type App } from 'vue'
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks'
 import ToolToolbar from './ToolToolbar.vue'
+import { useI18n } from '../i18n'
 import { COLOR_PALETTE } from '../constants/colors'
 import { createDefaultTextOutline } from '../constants/textOutline'
 import type { Tool } from '../composables/drawingTypes'
@@ -46,6 +47,7 @@ async function mount(
     currentTool?: Tool
     shapeFillColor?: string | null
     hasFillableSelection?: boolean
+    selectionHasFillColor?: boolean
   } = {},
 ): Promise<HTMLElement[]> {
   app = createApp({
@@ -57,6 +59,7 @@ async function mount(
         currentColor: RED,
         shapeFillColor: options.shapeFillColor ?? null,
         hasFillableSelection: options.hasFillableSelection ?? false,
+        selectionHasFillColor: options.selectionHasFillColor ?? false,
         lineWidth: 3,
         textOutline: createDefaultTextOutline(),
         whiteboardMode: false,
@@ -223,10 +226,10 @@ describe('ToolToolbar color order', () => {
     expect(selected).toEqual([RED])
   })
 
-  it('uses the + button for temporary custom color selection without replacing palette swatches', async () => {
+  it('uses a double-click for temporary custom color selection without replacing palette swatches', async () => {
     await mount()
 
-    host.querySelector<HTMLButtonElement>('[data-custom-color-trigger]')!.click()
+    await doubleClickTarget()
     await nextTick()
 
     const hexInput = host.querySelector<HTMLInputElement>('[data-color-input="hex"]')!
@@ -264,9 +267,148 @@ function unmountApp() {
   app = null
 }
 
-describe('ToolToolbar stroke/fill ring switcher', () => {
-  it('hides the switcher for non-fillable tools and shows it for rect, ellipse, and fillable selection', async () => {
+function clickTarget(detail = 1) {
+  host
+    .querySelector<HTMLButtonElement>('[data-color-target-switcher]')!
+    .dispatchEvent(new MouseEvent('click', { detail }))
+}
+
+async function doubleClickTarget() {
+  const button = host.querySelector<HTMLButtonElement>('[data-color-target-switcher]')!
+  clickTarget()
+  await nextTick()
+  clickTarget(2)
+  await nextTick()
+  button.dispatchEvent(new MouseEvent('dblclick', { detail: 2 }))
+}
+
+describe('ToolToolbar stroke/fill switcher', () => {
+  it('commits a standalone pointer click once', async () => {
+    await mount()
+    vi.useFakeTimers()
+    try {
+      clickTarget()
+      await vi.advanceTimersByTimeAsync(199)
+      expect(host.querySelector('[data-color-target="stroke"]')).not.toBeNull()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(host.querySelector('[data-color-target="fill"]')).not.toBeNull()
+      expect(host.querySelector('[data-color-picker-panel]')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each(['stroke', 'fill'])('keeps the %s icon unchanged throughout a double-click', async (target) => {
+    await mount({ shapeFillColor: BLUE })
+    const button = host.querySelector<HTMLButtonElement>('[data-color-target-switcher]')!
+    if (target === 'fill') button.click()
+    await nextTick()
+    const icon = button.querySelector('svg')!.innerHTML
+    vi.useFakeTimers()
+    try {
+      clickTarget()
+      await vi.advanceTimersByTimeAsync(199)
+      expect(button.querySelector('svg')!.innerHTML).toBe(icon)
+      clickTarget(2)
+      await nextTick()
+      expect(button.querySelector('svg')!.innerHTML).toBe(icon)
+      button.dispatchEvent(new MouseEvent('dblclick', { detail: 2 }))
+      await vi.advanceTimersByTimeAsync(600)
+      expect(button.dataset.colorTarget).toBe(target)
+      expect(host.querySelector('[data-color-picker-panel]')).not.toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('opens the original target when the OS recognizes a slower double-click', async () => {
+    await mount()
+    vi.useFakeTimers()
+    try {
+      clickTarget()
+      await vi.advanceTimersByTimeAsync(300)
+      clickTarget(2)
+      const button = host.querySelector<HTMLButtonElement>('[data-color-target-switcher]')!
+      button.dispatchEvent(new MouseEvent('dblclick', { detail: 2 }))
+      await vi.advanceTimersByTimeAsync(300)
+      expect(button.dataset.colorTarget).toBe('stroke')
+      expect(host.querySelector('[data-color-picker-panel]')).not.toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('routes an immediate swatch click to the new target without waiting for a timer', async () => {
+    const swatches = await mount()
+    clickTarget()
+    swatches[3].click()
+    expect(selectedFill).toEqual([GREEN])
+    expect(selected).toEqual([])
+    await nextTick()
+    expect(host.querySelector('[data-color-picker-panel]')).toBeNull()
+  })
+
+  it('keeps temporary colors available with one click on line tools', async () => {
+    await mount({ currentTool: 'line' })
+    host.querySelector<HTMLButtonElement>('[data-custom-color-trigger]')!.click()
+    await nextTick()
+    expect(host.querySelector('[data-color-picker-panel]')).not.toBeNull()
+  })
+
+  it('shows the active color even when the fill is outside the palette', async () => {
+    await mount({ shapeFillColor: '#336699' })
+    const toggle = host.querySelector<HTMLButtonElement>('[data-color-target-switcher]')!
+    const indicator = () => toggle.querySelector<HTMLElement>('.color-target-indicator')!.style.backgroundColor
+    const stroke = indicator()
+    expect(stroke).toBeTruthy()
+    toggle.click()
+    await nextTick()
+    expect(indicator()).toBe('rgb(51, 102, 153)')
+    toggle.click()
+    await nextTick()
+    expect(indicator()).toBe(stroke)
+  })
+
+  it('discards the open stroke picker when switching to fill and reopens with the fill color', async () => {
+    await mount({ shapeFillColor: BLUE })
+    await doubleClickTarget()
+    await nextTick()
+    expect(host.querySelector('[data-color-picker-panel]')).not.toBeNull()
+    host.querySelector<HTMLButtonElement>('[data-color-target-switcher]')!.click()
+    await nextTick()
+    expect(host.querySelector('[data-color-picker-panel]')).toBeNull()
+    expect(selectedFill).toEqual([])
+    expect(selected).toEqual([])
+    await doubleClickTarget()
+    await nextTick()
+    host.querySelector<HTMLButtonElement>('[data-color-picker-confirm]')!.click()
+    expect(selectedFill).toEqual([BLUE])
+  })
+
+  it('keeps one toggle in both layouts and switches back to stroke from the expanded panel', async () => {
     await mount({ currentTool: 'pen' })
+    const { t } = useI18n()
+    const switcher = () => host.querySelector<HTMLButtonElement>('[data-color-target-switcher]')!
+    expect(host.querySelectorAll('[data-color-target-switcher]')).toHaveLength(1)
+    clickTarget()
+    await nextTick()
+    const more = Array.from(host.querySelectorAll('button')).find((b) => b.textContent?.trim() === t('toolbar.more'))!
+    more.click()
+    await nextTick()
+    expect(more.getAttribute('aria-expanded')).toBe('true')
+    expect(host.querySelectorAll('[data-color-target-switcher]')).toHaveLength(1)
+    expect(switcher().dataset.colorTarget).toBe('fill')
+    switcher().click()
+    await nextTick()
+    expect(switcher().title).toBe(t('panel.strokeColorTargetHint'))
+  })
+
+  it('hides the switcher for line and shows it for pen, rect, ellipse, and fillable selection', async () => {
+    await mount({ currentTool: 'pen' })
+    expect(host.querySelector('[data-color-target-switcher]')).not.toBeNull()
+    unmountApp()
+
+    await mount({ currentTool: 'line' })
     expect(host.querySelector('[data-color-target-switcher]')).toBeNull()
     unmountApp()
 
@@ -278,7 +420,7 @@ describe('ToolToolbar stroke/fill ring switcher', () => {
     expect(host.querySelector('[data-color-target-switcher]')).not.toBeNull()
   })
 
-  it('routes swatch clicks to stroke or fill based on active ring target and resets fill on right-click', async () => {
+  it('routes swatch clicks to stroke or fill based on active target and resets fill on right-click', async () => {
     const swatches = await mount({ currentTool: 'rect', shapeFillColor: BLUE })
 
     // Default target is stroke.
@@ -287,30 +429,59 @@ describe('ToolToolbar stroke/fill ring switcher', () => {
     expect(selectedFill).toEqual([])
 
     // Switch to fill target.
-    const fillChip = host.querySelector<HTMLButtonElement>('[data-color-target="fill"]')!
-    fillChip.click()
+    const toggle = host.querySelector<HTMLButtonElement>('[data-color-target-switcher]')!
+    toggle.click()
     await nextTick()
-    expect(fillChip.getAttribute('aria-pressed')).toBe('true')
+    expect(toggle.getAttribute('aria-pressed')).toBe('true')
 
     swatches[2].click()
     expect(selected).toEqual([GREEN])
     expect(selectedFill).toEqual([YELLOW])
 
-    // Right-clicking the fill chip resets fill to match stroke.
-    fillChip.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    // Right-clicking the switcher resets fill to match stroke.
+    toggle.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
     expect(selectedFill).toEqual([YELLOW, null])
+    await nextTick()
+    expect(host.querySelector('[role="status"]')?.textContent).toBe(useI18n().t('tools.shapeFillColorReset'))
   })
 
-  it('still emits fill reset on right-click for a fillable selection even when session shapeFillColor is null', async () => {
-    await mount({ currentTool: 'select', hasFillableSelection: true, shapeFillColor: null })
+  it('acknowledges repeated resets without changing an already linked fill', async () => {
+    await mount({ shapeFillColor: null })
+    vi.useFakeTimers()
+    try {
+      const toggle = host.querySelector<HTMLButtonElement>('[data-color-target-switcher]')!
+      for (let i = 0; i < 2; i++) {
+        toggle.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(host.querySelector('[role="status"]')?.textContent).toBe(useI18n().t('tools.shapeFillColorFollowing'))
+      }
+      expect(selectedFill).toEqual([])
+      await vi.advanceTimersByTimeAsync(500)
+      expect(host.querySelector('[role="status"]')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 
-    const fillChip = host.querySelector<HTMLButtonElement>('[data-color-target="fill"]')!
-    fillChip.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+  it('reports an already linked selection without resetting the session fill', async () => {
+    await mount({ currentTool: 'select', hasFillableSelection: true })
+    host.querySelector('[data-color-target-switcher]')!.dispatchEvent(new MouseEvent('contextmenu'))
+    await nextTick()
+    expect(selectedFill).toEqual([])
+    expect(host.querySelector('[role="status"]')?.textContent).toBe(useI18n().t('tools.shapeFillColorFollowing'))
+  })
+
+  it('resets a mixed selection even when the first shape has no independent fill', async () => {
+    await mount({ currentTool: 'select', hasFillableSelection: true, selectionHasFillColor: true })
+
+    const toggle = host.querySelector<HTMLButtonElement>('[data-color-target-switcher]')!
+    toggle.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
     expect(selectedFill).toEqual([null])
   })
 
   it('resets target back to stroke when switching away from fillable tools', async () => {
     const toolRef = ref<Tool>('rect')
+    const liveFill = ref<string | null>(BLUE)
     app = createApp({
       render: () =>
         h(ToolToolbar, {
@@ -318,7 +489,7 @@ describe('ToolToolbar stroke/fill ring switcher', () => {
           standaloneWindow: true,
           currentTool: toolRef.value,
           currentColor: RED,
-          shapeFillColor: BLUE,
+          shapeFillColor: liveFill.value,
           lineWidth: 3,
           textOutline: createDefaultTextOutline(),
           whiteboardMode: false,
@@ -338,17 +509,32 @@ describe('ToolToolbar stroke/fill ring switcher', () => {
     app.mount(host)
     await nextTick()
 
-    host.querySelector<HTMLButtonElement>('[data-color-target="fill"]')!.click()
+    host.querySelector<HTMLButtonElement>('[data-color-target-switcher]')!.click()
     await nextTick()
 
+    const reset = () => host.querySelector('[data-color-target-switcher]')!.dispatchEvent(new MouseEvent('contextmenu'))
+    reset()
+    liveFill.value = null
+    await nextTick()
+    expect(host.querySelector('[role="status"]')).not.toBeNull()
+    liveFill.value = GREEN
+    await nextTick()
+    expect(host.querySelector('[role="status"]')).toBeNull()
+    reset()
+    await nextTick()
+    expect(host.querySelector('[role="status"]')).not.toBeNull()
     toolRef.value = 'pen'
+    await nextTick()
+    expect(host.querySelector('[role="status"]')).toBeNull()
+
+    toolRef.value = 'line'
     await nextTick()
     expect(host.querySelector('[data-color-target-switcher]')).toBeNull()
 
     toolRef.value = 'ellipse'
     await nextTick()
     expect(host.querySelector<HTMLButtonElement>('[data-color-target="stroke"]')!.getAttribute('aria-pressed')).toBe(
-      'true',
+      'false',
     )
   })
 
@@ -378,15 +564,13 @@ describe('ToolToolbar stroke/fill ring switcher', () => {
     await nextTick()
     expect(onStartEyedropper).toHaveBeenCalledWith('stroke')
 
-    // Switching to the fill ring routes the eyedropper to fill color.
-    host.querySelector<HTMLButtonElement>('[data-color-target="fill"]')!.click()
-    await nextTick()
+    clickTarget()
     host.querySelector<HTMLButtonElement>('[data-eyedropper-trigger]')!.click()
     await nextTick()
     expect(onStartEyedropper).toHaveBeenLastCalledWith('fill')
   })
 
-  it('syncs active target from colorTarget prop and emits selectColorTarget on chip clicks', async () => {
+  it('syncs active target from colorTarget prop and emits selectColorTarget on toggle', async () => {
     const colorTargetRef = ref<'stroke' | 'fill'>('stroke')
     const emittedTargets: Array<'stroke' | 'fill'> = []
     app = createApp({
@@ -416,15 +600,22 @@ describe('ToolToolbar stroke/fill ring switcher', () => {
     app.mount(host)
     await nextTick()
 
-    const strokeChip = host.querySelector<HTMLButtonElement>('[data-color-target="stroke"]')!
-    const fillChip = host.querySelector<HTMLButtonElement>('[data-color-target="fill"]')!
-    expect(strokeChip.getAttribute('aria-pressed')).toBe('true')
+    const toggle = host.querySelector<HTMLButtonElement>('[data-color-target-switcher]')!
+    expect(toggle.getAttribute('aria-pressed')).toBe('false')
+    const outline = toggle.querySelector('svg')!.innerHTML
 
+    await doubleClickTarget()
+    await nextTick()
+    expect(emittedTargets).toEqual([])
+    expect(toggle.dataset.colorTarget).toBe('stroke')
+    expect(host.querySelector('[data-color-picker-panel]')).not.toBeNull()
     colorTargetRef.value = 'fill'
     await nextTick()
-    expect(fillChip.getAttribute('aria-pressed')).toBe('true')
+    expect(host.querySelector('[data-color-picker-panel]')).toBeNull()
+    expect(toggle.getAttribute('aria-pressed')).toBe('true')
+    expect(toggle.querySelector('svg')!.innerHTML).not.toBe(outline)
 
-    strokeChip.click()
+    toggle.click()
     await nextTick()
     expect(emittedTargets).toEqual(['stroke'])
   })

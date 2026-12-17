@@ -173,7 +173,7 @@ watch(showFillColorTarget, (visible) => {
 
 // Wait for a second click only while the user is still interacting with the
 // switcher. Commit before the next toolbar action reads the color target.
-const DOUBLE_CLICK_MS = 200
+const DOUBLE_CLICK_MS = 150
 let pendingToggle: ReturnType<typeof setTimeout> | undefined
 
 function cancelPendingToggle() {

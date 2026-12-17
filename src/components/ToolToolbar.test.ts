@@ -288,7 +288,7 @@ describe('ToolToolbar stroke/fill switcher', () => {
     vi.useFakeTimers()
     try {
       clickTarget()
-      await vi.advanceTimersByTimeAsync(199)
+      await vi.advanceTimersByTimeAsync(149)
       expect(host.querySelector('[data-color-target="stroke"]')).not.toBeNull()
       await vi.advanceTimersByTimeAsync(1)
       expect(host.querySelector('[data-color-target="fill"]')).not.toBeNull()
@@ -307,7 +307,7 @@ describe('ToolToolbar stroke/fill switcher', () => {
     vi.useFakeTimers()
     try {
       clickTarget()
-      await vi.advanceTimersByTimeAsync(199)
+      await vi.advanceTimersByTimeAsync(149)
       expect(button.querySelector('svg')!.innerHTML).toBe(icon)
       clickTarget(2)
       await nextTick()

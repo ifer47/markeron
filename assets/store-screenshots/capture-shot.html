@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>MarkerOn Alt+S 截图工具条真实截图入口</title>
+    <script>
+      ;(function () {
+        const params = new URLSearchParams(location.search)
+        const locale = params.get('locale') || 'zh-CN'
+        localStorage.setItem('markeron-locale', locale)
+
+        let cbId = 0
+        const rect = { x: 160, y: 120, width: 680, height: 320 }
+        const handlers = {
+          get_config: () => ({
+            shortcuts: {
+              toggleDrawing: 'Ctrl+Shift+D',
+              clearDrawing: 'Ctrl+Shift+C',
+              togglePenetration: 'Ctrl+Shift+X',
+              screenshot: 'Alt+S',
+              pinFromClipboard: 'Alt+D',
+              zoom: 'Alt+Shift+Z',
+            },
+            general: { theme: 'dark', locale },
+          }),
+          get_capture_generation: () => 1,
+          get_capture_default_rect: () => rect,
+          get_capture_window_rects: () => [rect],
+          capture_hover_rect_at_cursor: () => rect,
+          show_capture_window: () => null,
+          get_capture_preview: () => null,
+          'plugin:event|listen': () => 1,
+          'plugin:event|unlisten': () => null,
+        }
+        window.__TAURI_INTERNALS__ = {
+          invoke: function (cmd) {
+            return Promise.resolve(cmd in handlers ? handlers[cmd]() : null)
+          },
+          transformCallback: function (cb) {
+            const id = ++cbId
+            window['_' + id] = cb
+            return id
+          },
+          convertFileSrc: function (p) {
+            return p
+          },
+          metadata: {
+            currentWindow: { label: 'capture' },
+            currentWebview: { windowLabel: 'capture', label: 'capture' },
+          },
+        }
+      })()
+    </script>
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: transparent;
+        width: 1100px;
+        height: 760px;
+        overflow: hidden;
+      }
+      /* Hide backdrop dim/shades/handles when capturing only the floating toolbar stack */
+      .capture-dim,
+      .capture-shade,
+      .capture-selection,
+      .capture-size,
+      .capture-hint-wrap {
+        opacity: 0 !important;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module">
+      import { createApp, h } from 'vue'
+      import '/src/style.css'
+      import CaptureOverlay from '/src/components/CaptureOverlay.vue'
+
+      createApp({
+        render() {
+          return h(CaptureOverlay, { generation: 1, expectFreeze: false })
+        },
+      }).mount('#app')
+    </script>
+  </body>
+</html>

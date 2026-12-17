@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>MarkerOn — 8× 屏幕放大与标注</title>
+  <link rel="stylesheet" href="./studio.css" />
+  <style>
+
+    .s10-stage { padding: 38px 76px 68px; justify-content: center; gap: 44px; }
+    .zoom-showcase {
+      display: grid; grid-template-columns: 0.92fr 1.28fr; gap: 32px; align-items: center;
+      width: 100%; max-width: 1768px; margin: 0 auto;
+    }
+    .z-panel {
+      position: relative; height: 500px; border-radius: 22px; overflow: hidden;
+      background: #101626; border: 1px solid rgba(255, 255, 255, 0.1);
+      box-shadow: 0 28px 66px -20px rgba(0, 0, 0, 0.75);
+      display: flex; flex-direction: column;
+    }
+    .z-panel.magnified {
+      border: 2px solid #3b64fc;
+      box-shadow: 0 0 42px rgba(59, 100, 252, 0.36), 0 32px 76px -20px rgba(0, 0, 0, 0.85);
+    }
+    .z-top {
+      height: 44px; padding: 0 18px; background: #161d30;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      display: flex; align-items: center; justify-content: space-between; font-size: 13px; color: #94a3b8;
+    }
+    .z-badge {
+      padding: 4px 11px; border-radius: 999px; font-family: var(--font-mono); font-size: 12px; font-weight: 700;
+      background: rgba(59, 100, 252, 0.22); color: #93b0ff; border: 1px solid rgba(110, 143, 255, 0.4);
+    }
+    .dense-code {
+      position: relative; flex: 1; padding: 22px 24px;
+      font-family: var(--font-mono); font-size: 12px; line-height: 1.85; color: #64748b;
+    }
+    .focus-lines {
+      margin: 4px -10px; padding: 6px 10px; border-radius: 8px;
+      border: 2px solid #3b64fc; background: rgba(59, 100, 252, 0.12);
+      box-shadow: 0 0 24px rgba(59, 100, 252, 0.32); color: #e2e8f0;
+    }
+    .zoomed-code {
+      position: relative; flex: 1; padding: 54px 48px;
+      font-family: var(--font-mono); font-size: 25px; line-height: 1.95; color: #e2e8f0;
+      background: radial-gradient(circle at 70% 30%, rgba(59, 100, 252, 0.1), transparent 65%), #111828;
+    }
+    .zoom-hl {
+      position: relative; display: inline-block; padding: 2px 12px; margin: -2px -12px;
+      border-radius: 7px; background: rgba(255, 204, 2, 0.24);
+    }
+    .zoom-num {
+      position: relative; display: inline-block; padding: 0 12px; margin: 0 -8px;
+    }
+    .zoom-num::after {
+      content: ''; position: absolute; inset: -4px -2px;
+      border: 4px solid #ff3b30; border-radius: 50%;
+    }
+    .kw { color: #93b0ff; } .num { color: #fde047; font-weight: 700; } .str { color: #86efac; } .cmt { color: #64748b; }
+
+    .steps-bar {
+      width: 100%; max-width: 1768px; margin: 0 auto;
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px;
+    }
+    .step-card {
+      padding: 18px 20px; border-radius: 16px;
+      background: rgba(20, 29, 49, 0.78); border: 1px solid rgba(255, 255, 255, 0.085);
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .step-top { display: flex; align-items: center; justify-content: space-between; }
+    .step-title { font-size: 16px; font-weight: 700; color: var(--ink); }
+    .step-desc { font-size: 13.5px; color: var(--muted); line-height: 1.45; }
+  
+  </style>
+</head>
+<body>
+  <div class="canvas">
+    
+    
+  <div class="stage s10-stage">
+    <div class="header" style="margin-bottom:0">
+      <div class="eyebrow"><span class="dot"></span>SCREEN ZOOM · UP TO 8×</div>
+      <h1 class="title" style="font-size:48px">冻结屏幕，最高 8 倍无损放大讲解</h1>
+      <p class="subtitle">类似 ZoomIt 的演示级放大镜：平滑平移、滚轮缩放，单击即可直接在放大画面上标注</p>
+    </div>
+
+    <div class="zoom-showcase">
+      <div class="z-panel">
+        <div class="z-top"><span>worker-pool.ts</span><span>原始桌面视图 (1.0×)</span></div>
+        <div class="dense-code">
+          <div>import { createPool } from './scheduler'</div>
+          <div>import { metrics } from './telemetry'</div>
+          <div>export function initWorkerPool(env: RuntimeEnv) {</div>
+          <div>&nbsp;&nbsp;const queueLimit = env.isProd ? 2048 : 256</div>
+          <div>&nbsp;&nbsp;const retryBackoffMs = [100, 250, 500, 1200]</div>
+          <div class="focus-lines">
+            <div>&nbsp;&nbsp;const maxConcurrency = 4 // bottleneck!</div>
+            <div>&nbsp;&nbsp;const batchSize = 32</div>
+            <div>&nbsp;&nbsp;const timeoutMs = 15000</div>
+            <div>&nbsp;&nbsp;return createPool({ maxConcurrency, batchSize })</div>
+          </div>
+          <div>&nbsp;&nbsp;// flush metrics every 10s</div>
+          <div>&nbsp;&nbsp;metrics.gauge('pool.limit', queueLimit)</div>
+          <div>&nbsp;&nbsp;return retryBackoffMs.length</div>
+          <div>}</div>
+        </div>
+      </div>
+
+      <div class="z-panel magnified">
+        <div class="z-top"><span>worker-pool.ts</span><span class="z-badge">放大并冻结标注中 · 3.5×</span></div>
+        <div class="zoomed-code">
+          <div><span class="zoom-hl"><span class="stamp-dot" style="top:-16px;left:-16px;background:#FF3B30">1</span><span class="kw">const</span> maxConcurrency = <span class="zoom-num"><span class="num">4</span></span></span> <span class="cmt">// bottleneck!</span></div>
+          <div><span class="kw">const</span> batchSize = <span class="num">32</span></div>
+          <div><span class="kw">const</span> timeoutMs = <span class="num">15000</span></div>
+          <div><span class="kw">return</span> createPool({ maxConcurrency, batchSize })</div>
+
+          <!-- Blue curved arrow from clean dark space below code up to 4 -->
+          <svg viewBox="0 0 980 456" width="100%" height="100%" style="position:absolute;inset:0;pointer-events:none">
+            <path d="M 520 342 Q 418 342, 396 120" fill="none" stroke="#007AFF" stroke-width="4.5" stroke-linecap="round"/>
+            <polygon points="395,106 386,126 407,124" fill="#007AFF"/>
+            <text x="538" y="350" fill="#60A5FA" font-size="25" font-weight="800" font-family="Segoe UI, PingFang SC, sans-serif">这里修改并发上限</text>
+          </svg>
+        </div>
+      </div>
+    </div>
+
+    <div class="steps-bar">
+      
+        <div class="step-card">
+          <div class="step-top"><span class="step-title">启动冻结放大</span><kbd class="sm accent">Alt+Shift+Z</kbd></div>
+          <div class="step-desc">也可从工具栏放大镜按钮或托盘触发</div>
+        </div>
+        <div class="step-card">
+          <div class="step-top"><span class="step-title">丝滑平移与 1–8× 缩放</span><kbd class="sm accent">移动 / 滚轮</kbd></div>
+          <div class="step-desc">支持方向键 ↑ / ↓ 精准调节倍率</div>
+        </div>
+        <div class="step-card">
+          <div class="step-top"><span class="step-title">冻结画面并直接标注</span><kbd class="sm accent">左键单击</kbd></div>
+          <div class="step-desc">任意工具键 1–8 / V / T / N 立即切换</div>
+        </div>
+        <div class="step-card">
+          <div class="step-top"><span class="step-title">回到平移或退出放大</span><kbd class="sm accent">Esc</kbd></div>
+          <div class="step-desc">平移时已画笔迹跟随画面，原有标注不丢失</div>
+        </div>
+    </div>
+  </div>
+    <div class="brand-mark"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="17" height="17" aria-hidden="true"><path fill="#6e92ff" d="M659.456 412.928l-6.058667-6.058667a233.6 233.6 0 0 0-101.973333-57.557333c-124.032-33.194667-243.157333 37.12-276.992 163.413333-1.834667 6.826667-2.816 14.506667-4.437333 33.749334-6.570667 79.786667-25.344 139.306667-76.8 199.68 96.426667 37.888 210.688 64.597333 297.557333 64.597333a234.88 234.88 0 0 0 227.114667-293.546667 234.538667 234.538667 0 0 0-58.410667-104.277333zM567.04 265.216l210.730667-163.84a42.666667 42.666667 0 0 1 56.32 3.456l127.786666 127.744a42.666667 42.666667 0 0 1 3.498667 56.362667l-163.84 210.688a320.170667 320.170667 0 0 1-310.741333 396.458666C341.333333 896.085333 149.333333 832 42.666667 768c169.813333-128 130.005333-205.226667 149.333333-277.333333 45.141333-168.533333 206.592-266.965333 374.997333-225.450667h0.042667z m145.621333 80.213333c2.773333 2.645333 5.546667 5.418667 8.234667 8.234667l48.426667 48.384 105.6-135.765333-74.496-74.496-135.765334 105.6 48 48z"/></svg><span>MarkerOn</span></div>
+    
+    <div class="taskbar" aria-hidden="true">
+      <!-- Windows Start -->
+      <div class="tb-icon">
+        <svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor">
+          <rect x="1" y="1" width="7.2" height="7.2" rx="1"/>
+          <rect x="9.8" y="1" width="7.2" height="7.2" rx="1"/>
+          <rect x="1" y="9.8" width="7.2" height="7.2" rx="1"/>
+          <rect x="9.8" y="9.8" width="7.2" height="7.2" rx="1"/>
+        </svg>
+      </div>
+      <!-- Search -->
+      <div class="tb-icon">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/>
+        </svg>
+      </div>
+      <!-- Active Workspace Window -->
+      <div class="tb-icon active">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+          <rect x="3" y="4" width="18" height="15" rx="2.5"/><line x1="3" y1="9" x2="21" y2="9"/>
+        </svg>
+      </div>
+      <!-- Browser -->
+      <div class="tb-icon">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+          <circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>
+        </svg>
+      </div>
+      <!-- System Tray + MarkerOn Tray Icon + Clock -->
+      <div class="tb-tray">
+        <div class="tb-tray-app"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="15" height="15" aria-hidden="true"><path fill="#6e92ff" d="M659.456 412.928l-6.058667-6.058667a233.6 233.6 0 0 0-101.973333-57.557333c-124.032-33.194667-243.157333 37.12-276.992 163.413333-1.834667 6.826667-2.816 14.506667-4.437333 33.749334-6.570667 79.786667-25.344 139.306667-76.8 199.68 96.426667 37.888 210.688 64.597333 297.557333 64.597333a234.88 234.88 0 0 0 227.114667-293.546667 234.538667 234.538667 0 0 0-58.410667-104.277333zM567.04 265.216l210.730667-163.84a42.666667 42.666667 0 0 1 56.32 3.456l127.786666 127.744a42.666667 42.666667 0 0 1 3.498667 56.362667l-163.84 210.688a320.170667 320.170667 0 0 1-310.741333 396.458666C341.333333 896.085333 149.333333 832 42.666667 768c169.813333-128 130.005333-205.226667 149.333333-277.333333 45.141333-168.533333 206.592-266.965333 374.997333-225.450667h0.042667z m145.621333 80.213333c2.773333 2.645333 5.546667 5.418667 8.234667 8.234667l48.426667 48.384 105.6-135.765333-74.496-74.496-135.765334 105.6 48 48z"/></svg></div>
+        <div class="tb-clock"><span>14:30</span><span>2026/12/17</span></div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

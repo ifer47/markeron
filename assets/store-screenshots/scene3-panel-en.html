@@ -1,504 +1,149 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=1920, height=1080">
-<title>MarkerOn - Settings Panel</title>
-<style>
-* { margin: 0; padding: 0; box-sizing: border-box; }
-html {
-  overflow: hidden; height: 100vh;
-  background:
-    radial-gradient(ellipse 80% 60% at 30% 70%, rgba(20, 60, 120, 0.7) 0%, transparent 70%),
-    radial-gradient(ellipse 60% 50% at 70% 40%, rgba(40, 80, 160, 0.5) 0%, transparent 60%),
-    radial-gradient(ellipse 90% 80% at 50% 50%, rgba(10, 30, 80, 0.8) 0%, transparent 80%),
-    linear-gradient(135deg, #0a0e1a 0%, #0d1528 30%, #111d3a 60%, #0a1020 100%);
-}
-body {
-  width: 1920px;
-  height: 1080px;
-  /* overflow: hidden; */
-  font-family: -apple-system, "Segoe UI", system-ui, sans-serif;
-  background: transparent;
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
+  <meta charset="UTF-8" />
+  <title>MarkerOn — Floating Tool Panel</title>
+  <link rel="stylesheet" href="./studio.css" />
+  <style>
 
-/* Desktop background - matching scene1 */
-.desktop-bg {
-  display: none;
-}
-/* Main row: equal-height left + right */
-.main-row {
-  position: relative;
-  z-index: 50;
-  display: flex;
-  align-items: stretch;
-  gap: 80px;
-}
+    .s3-stage { padding: 44px 96px 76px; justify-content: center; }
+    .s3-grid {
+      display: grid; grid-template-columns: 820px 1fr; gap: 72px; align-items: center;
+      width: 100%; max-width: 1728px; margin: 0 auto;
+    }
+    .panel-stage {
+      position: relative; height: 780px; border-radius: 28px; padding: 36px 40px;
+      background:
+        radial-gradient(560px 440px at 50% 48%, rgba(59, 100, 252, 0.22), transparent 72%),
+        linear-gradient(180deg, rgba(20, 29, 49, 0.76), rgba(12, 18, 32, 0.88));
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      display: grid; grid-template-columns: 1fr 1fr; gap: 28px; align-items: center;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 30px 70px -24px rgba(0, 0, 0, 0.72);
+    }
+    .panel-col-view {
+      display: flex; flex-direction: column; align-items: center; gap: 16px;
+    }
+    .panel-tag {
+      display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px;
+      border-radius: 999px; background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(110, 143, 255, 0.3); color: #c7d7ff; font-size: 13px; font-weight: 600;
+    }
+    .panel-tag i { width: 7px; height: 7px; border-radius: 50%; background: var(--brand-soft); display: block; }
+    .panel-real {
+      width: 348px; height: auto; border-radius: 18px;
+      box-shadow: 0 32px 72px -16px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.12);
+    }
 
-/* The Settings Panel - matching actual app UI (TOOLBAR_PANEL_WIDTH = 320) */
-.settings-panel {
-  width: 320px;
-  flex-shrink: 0;
-  background: rgba(30,30,32,0.97);
-  border-radius: 16px;
-  border: 1px solid rgba(255,255,255,0.08);
-  box-shadow: 0 16px 64px rgba(0,0,0,0.6), 0 4px 16px rgba(0,0,0,0.3);
-  padding: 0;
-  overflow: hidden;
-}
-
-/* Drag handle */
-.panel-drag {
-  height: 10px;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  cursor: grab;
-}
-.panel-drag-indicator {
-  width: 32px;
-  height: 3px;
-  border-radius: 2px;
-  background: rgba(255,255,255,0.12);
-}
-
-/* Action row - always visible in the real panel */
-.action-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 4px 12px 8px;
-}
-.action-btn {
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border-radius: 9px;
-  border: none;
-  background: rgba(255,255,255,0.05);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  color: rgba(255,255,255,0.72);
-}
-.action-btn svg {
-  width: 15px;
-  height: 15px;
-  stroke: currentColor;
-  stroke-width: 2;
-  fill: none;
-}
-.action-btn.active {
-  background: rgba(10,132,255,0.28);
-  color: #fff;
-  box-shadow: inset 0 0 0 1px rgba(10,132,255,0.5);
-}
-
-/* Panel content */
-.panel-content {
-  padding: 0 14px 12px;
-}
-
-/* Section: Tools */
-.section-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 8px;
-}
-.section-title {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.5px;
-  color: rgba(255,255,255,0.9);
-}
-.section-hint {
-  font-size: 10px;
-  color: rgba(255,255,255,0.3);
-}
-
-.tools-grid {
-  display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 4px;
-  margin-bottom: 10px;
-}
-.tool-btn {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  height: 47px;
-  padding: 8px 2px 6px;
-  border-radius: 10px;
-  background: rgba(255,255,255,0.05);
-  border: none;
-  cursor: pointer;
-  position: relative;
-  gap: 3px;
-}
-.tool-btn.active {
-  background: rgba(10,132,255,0.3);
-  box-shadow: inset 0 0 0 1.5px rgba(10,132,255,0.5);
-}
-.tool-btn svg {
-  width: 18px;
-  height: 18px;
-  stroke: rgba(255,255,255,0.8);
-  stroke-width: 2;
-  fill: none;
-}
-.tool-btn.active svg { stroke: #fff; }
-.tool-btn .tool-label {
-  font-size: 10px;
-  line-height: 1;
-  color: rgba(255,255,255,0.5);
-}
-.tool-btn.active .tool-label { color: rgba(255,255,255,0.9); }
-.tool-btn .tool-shortcut {
-  position: absolute;
-  top: 3px;
-  right: 5px;
-  font-size: 8px;
-  color: rgba(255,255,255,0.25);
-}
-
-/* Section: Colors */
-.section-sep {
-  height: 1px;
-  background: rgba(255,255,255,0.06);
-  margin: 0 -14px 10px;
-}
-.color-section-title,
-.width-section-title {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.5px;
-  color: rgba(255,255,255,0.9);
-  margin-bottom: 8px;
-}
-.color-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 10px;
-}
-.color-dot {
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border-radius: 50%;
-  cursor: pointer;
-  border: none;
-  background: transparent;
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.color-swatch {
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  box-shadow: inset 0 0 0 1px rgba(255,255,255,0.12);
-}
-.color-dot.active .color-swatch {
-  box-shadow: inset 0 0 0 1px rgba(255,255,255,0.4), 0 0 0 2px rgba(255,255,255,0.16);
-}
-.color-dot.active::after {
-  content: '✓';
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #fff;
-  font-size: 11px;
-  font-weight: 700;
-  text-shadow: 0 0 2px rgba(0,0,0,0.5);
-}
-.color-picker {
-  width: 24px;
-  height: 24px;
-  color: #fff;
-  font-size: 11px;
-  font-weight: 300;
-  text-shadow: 0 1px 2px rgba(0,0,0,0.6);
-  background: conic-gradient(from 90deg, #ff0000, #ff8000, #ffff00, #80ff00, #00ff00, #00ff80, #00ffff, #0080ff, #0000ff, #8000ff, #ff00ff, #ff0080, #ff0000);
-  box-shadow: inset 0 0 2px rgba(0,0,0,0.5);
-}
-
-/* Section: Line Width */
-.width-row {
-  display: flex;
-  gap: 4px;
-  margin-bottom: 0;
-}
-.width-btn {
-  flex: 1;
-  height: 32px;
-  border-radius: 8px;
-  background: rgba(255,255,255,0.05);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-}
-.width-btn.active {
-  background: rgba(10,132,255,0.35);
-  box-shadow: inset 0 0 0 1.5px rgba(10,132,255,0.5);
-}
-.width-bar {
-  border-radius: 2px;
-  background: rgba(255,255,255,0.7);
-}
-.width-btn.active .width-bar { background: #fff; }
-
-/* More / collapse */
-.more-btn {
-  width: 100%;
-  height: 32px;
-  margin-top: 10px;
-  padding: 0;
-  border: none;
-  border-radius: 8px;
-  background: rgba(255,255,255,0.04);
-  color: rgba(255,255,255,0.7);
-  font-family: inherit;
-  font-size: 11px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  cursor: pointer;
-}
-.more-btn svg {
-  width: 14px;
-  height: 14px;
-  stroke: currentColor;
-  stroke-width: 2;
-  fill: none;
-}
-
-/* Right side feature descriptions */
-.features-side {
-  max-width: 440px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-}
-.features-side .accent-line {
-  width: 32px;
-  height: 3px;
-  background: #FF3B30;
-  border-radius: 2px;
-  margin-bottom: 18px;
-}
-.features-side h2 {
-  font-size: 36px;
-  font-weight: 700;
-  color: #fff;
-  line-height: 1.35;
-  margin-bottom: 12px;
-}
-.features-side .sub {
-  font-size: 16px;
-  color: rgba(255,255,255,0.35);
-  margin-bottom: 40px;
-}
-.feature-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 16px;
-  margin-bottom: 28px;
-}
-.feature-icon {
-  width: 38px;
-  height: 38px;
-  border-radius: 10px;
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.feature-icon svg {
-  width: 20px;
-  height: 20px;
-  stroke-width: 2;
-  fill: none;
-}
-.feature-text h4 {
-  font-size: 15px;
-  font-weight: 600;
-  color: rgba(255,255,255,0.9);
-  margin-bottom: 4px;
-}
-.feature-text p {
-  font-size: 13px;
-  color: rgba(255,255,255,0.35);
-  line-height: 1.5;
-}
-
-/* Windows 11 Taskbar */
-.taskbar {
-  position: absolute;
-  bottom: calc(-1 * var(--oy, 0px));
-  left: calc(-1 * var(--ox, 0px));
-  right: calc(-1 * var(--ox, 0px));
-  height: 48px;
-  background: rgba(32, 32, 32, 0.85);
-  backdrop-filter: blur(20px);
-  border-top: 1px solid rgba(255,255,255,0.08);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  z-index: 1;
-}
-.taskbar-icon {
-  width: 40px;
-  height: 40px;
-  border-radius: 4px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: rgba(255,255,255,0.9);
-  position: relative;
-}
-.taskbar-icon.active { background: rgba(255,255,255,0.08); }
-.taskbar-icon.active::after {
-  content: '';
-  position: absolute;
-  bottom: 4px;
-  width: 16px;
-  height: 3px;
-  border-radius: 2px;
-  background: #60cdff;
-}
-.taskbar-time {
-  position: absolute;
-  right: 16px;
-  color: rgba(255,255,255,0.9);
-  font-size: 12px;
-  text-align: right;
-  line-height: 1.4;
-}
-
-/* MarkerOn branding */
-.markeron-brand {
-  position: absolute;
-  bottom: calc(70px - var(--oy, 0px));
-  right: calc(40px - var(--ox, 0px));
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: rgba(255,255,255,0.25);
-  font-size: 13px;
-  z-index: 100;
-}
-.markeron-brand svg { width: 16px; height: 16px; }
-/* Real ToolToolbar render: the wrapper keeps only the drop shadow. */
-.panel-shot { display: block; width: 100%; height: auto; }
-.settings-panel { align-self: flex-start; border: 0; }
-</style>
+    .feat-list { display: flex; flex-direction: column; gap: 18px; margin-top: 30px; }
+    .feat-item {
+      display: flex; align-items: flex-start; gap: 18px; padding: 20px 22px;
+      border-radius: 16px; background: rgba(20, 29, 49, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .feat-dot {
+      width: 38px; height: 38px; border-radius: 11px; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+    .feat-dot i { width: 12px; height: 12px; border-radius: 50%; display: block; }
+    .feat-t { font-size: 19px; font-weight: 680; color: var(--ink); }
+    .feat-d { margin-top: 5px; font-size: 15px; line-height: 1.5; color: var(--muted); }
+  
+  </style>
 </head>
 <body>
+  <div class="canvas">
+    
+    
+  <div class="stage s3-stage">
+    <div class="s3-grid">
+      <div class="panel-stage">
+        <div class="panel-col-view">
+          <div class="panel-tag"><i></i>Default · Compact Bar</div>
+          <img class="panel-real" src="./panel-compact-en.png" alt="MarkerOn Compact Toolbar" />
+        </div>
+        <div class="panel-col-view">
+          <div class="panel-tag"><i style="background:#34c759"></i>Expanded · Full Panel</div>
+          <img class="panel-real" src="./panel-en.png" alt="MarkerOn Expanded Toolbar" />
+        </div>
+      </div>
 
-<div class="desktop-bg"></div>
-<!-- Main row wrapper -->
-<div class="main-row">
-
-<!-- The Actual Settings Panel -->
-<div class="settings-panel">
-  <!-- Real ToolToolbar render — regenerate with scripts/shot-panel.mjs -->
-  <img class="panel-shot" src="panel-en.png" alt="MarkerOn toolbar panel" width="320" height="378" />
-</div>
-
-<!-- Right side features -->
-<div class="features-side">
-  <div class="accent-line"></div>
-  <h2>Intuitive Panel<br>What You See Is What You Get</h2>
-  <div class="sub">Press <kbd style="background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.1); border-radius:4px; padding:1px 5px; font-family:inherit; font-size:13px; color:rgba(255,255,255,0.5);">Space</kbd> to open the toolbar. Tools, colors, and stroke widths — all in one place.</div>
-
-  <div class="feature-item">
-    <div class="feature-icon" style="background:rgba(255,59,48,0.12);">
-      <svg viewBox="0 0 24 24" stroke="#FF3B30"><circle cx="12" cy="12" r="3"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
-    </div>
-    <div class="feature-text">
-      <h4>8 Preset Colors + Custom</h4>
-      <p>Press Q / E to cycle, or open the picker for any color</p>
+      <div>
+        <div class="header left">
+          <div class="eyebrow"><span class="dot"></span>INDEPENDENT FLOATING TOOLBAR</div>
+          <h1 class="title" style="font-size:48px">Compact by default, expandable on demand</h1>
+          <p class="subtitle">Drag anywhere as an independent floating window — stay minimal or expand for full tool labels & hints</p>
+        </div>
+        <div class="feat-list">
+          
+            <div class="feat-item">
+              <div class="feat-dot" style="background:#FF3B301f"><i style="background:#FF3B30;box-shadow:0 0 12px #FF3B30"></i></div>
+              <div>
+                <div class="feat-t">10-action top control row</div>
+                <div class="feat-d">Switch Drawing / Click-Through, Select, Undo/Redo, Clear, Whiteboard, Copy, Pin & Close</div>
+              </div>
+            </div>
+            <div class="feat-item">
+              <div class="feat-dot" style="background:#007AFF1f"><i style="background:#007AFF;box-shadow:0 0 12px #007AFF"></i></div>
+              <div>
+                <div class="feat-t">Stroke & fill color target + eyedropper</div>
+                <div class="feat-d">Drag to reorder 8 presets, right-click to customize, and sample any pixel on screen</div>
+              </div>
+            </div>
+            <div class="feat-item">
+              <div class="feat-dot" style="background:#34C7591f"><i style="background:#34C759;box-shadow:0 0 12px #34C759"></i></div>
+              <div>
+                <div class="feat-t">9-step width ladder + one-click zoom</div>
+                <div class="feat-d">1.15px → 9.2px geometric steps remembered per tool, plus instant 8× screen magnifier</div>
+              </div>
+            </div>
+            <div class="feat-item">
+              <div class="feat-dot" style="background:#5856D61f"><i style="background:#5856D6;box-shadow:0 0 12px #5856D6"></i></div>
+              <div>
+                <div class="feat-t">Zero clutter over your presentation</div>
+                <div class="feat-d">Summon with Space or pin it above every window in compact or expanded layout</div>
+              </div>
+            </div>
+        </div>
+      </div>
     </div>
   </div>
-
-  <div class="feature-item">
-    <div class="feature-icon" style="background:rgba(10,132,255,0.12);">
-      <svg viewBox="0 0 24 24" stroke="#007AFF"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/></svg>
-    </div>
-    <div class="feature-text">
-      <h4>9 Stroke Width Levels</h4>
-      <p>Fine to bold, precise control for any annotation</p>
+    <div class="brand-mark"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="17" height="17" aria-hidden="true"><path fill="#6e92ff" d="M659.456 412.928l-6.058667-6.058667a233.6 233.6 0 0 0-101.973333-57.557333c-124.032-33.194667-243.157333 37.12-276.992 163.413333-1.834667 6.826667-2.816 14.506667-4.437333 33.749334-6.570667 79.786667-25.344 139.306667-76.8 199.68 96.426667 37.888 210.688 64.597333 297.557333 64.597333a234.88 234.88 0 0 0 227.114667-293.546667 234.538667 234.538667 0 0 0-58.410667-104.277333zM567.04 265.216l210.730667-163.84a42.666667 42.666667 0 0 1 56.32 3.456l127.786666 127.744a42.666667 42.666667 0 0 1 3.498667 56.362667l-163.84 210.688a320.170667 320.170667 0 0 1-310.741333 396.458666C341.333333 896.085333 149.333333 832 42.666667 768c169.813333-128 130.005333-205.226667 149.333333-277.333333 45.141333-168.533333 206.592-266.965333 374.997333-225.450667h0.042667z m145.621333 80.213333c2.773333 2.645333 5.546667 5.418667 8.234667 8.234667l48.426667 48.384 105.6-135.765333-74.496-74.496-135.765334 105.6 48 48z"/></svg><span>MarkerOn</span></div>
+    
+    <div class="taskbar" aria-hidden="true">
+      <!-- Windows Start -->
+      <div class="tb-icon">
+        <svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor">
+          <rect x="1" y="1" width="7.2" height="7.2" rx="1"/>
+          <rect x="9.8" y="1" width="7.2" height="7.2" rx="1"/>
+          <rect x="1" y="9.8" width="7.2" height="7.2" rx="1"/>
+          <rect x="9.8" y="9.8" width="7.2" height="7.2" rx="1"/>
+        </svg>
+      </div>
+      <!-- Search -->
+      <div class="tb-icon">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/>
+        </svg>
+      </div>
+      <!-- Active Workspace Window -->
+      <div class="tb-icon active">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+          <rect x="3" y="4" width="18" height="15" rx="2.5"/><line x1="3" y1="9" x2="21" y2="9"/>
+        </svg>
+      </div>
+      <!-- Browser -->
+      <div class="tb-icon">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+          <circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>
+        </svg>
+      </div>
+      <!-- System Tray + MarkerOn Tray Icon + Clock -->
+      <div class="tb-tray">
+        <div class="tb-tray-app"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="15" height="15" aria-hidden="true"><path fill="#6e92ff" d="M659.456 412.928l-6.058667-6.058667a233.6 233.6 0 0 0-101.973333-57.557333c-124.032-33.194667-243.157333 37.12-276.992 163.413333-1.834667 6.826667-2.816 14.506667-4.437333 33.749334-6.570667 79.786667-25.344 139.306667-76.8 199.68 96.426667 37.888 210.688 64.597333 297.557333 64.597333a234.88 234.88 0 0 0 227.114667-293.546667 234.538667 234.538667 0 0 0-58.410667-104.277333zM567.04 265.216l210.730667-163.84a42.666667 42.666667 0 0 1 56.32 3.456l127.786666 127.744a42.666667 42.666667 0 0 1 3.498667 56.362667l-163.84 210.688a320.170667 320.170667 0 0 1-310.741333 396.458666C341.333333 896.085333 149.333333 832 42.666667 768c169.813333-128 130.005333-205.226667 149.333333-277.333333 45.141333-168.533333 206.592-266.965333 374.997333-225.450667h0.042667z m145.621333 80.213333c2.773333 2.645333 5.546667 5.418667 8.234667 8.234667l48.426667 48.384 105.6-135.765333-74.496-74.496-135.765334 105.6 48 48z"/></svg></div>
+        <div class="tb-clock"><span>2:30 PM</span><span>12/17/2026</span></div>
+      </div>
     </div>
   </div>
-
-  <div class="feature-item">
-    <div class="feature-icon" style="background:rgba(52,199,89,0.12);">
-      <svg viewBox="0 0 24 24" stroke="#34C759"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/></svg>
-    </div>
-    <div class="feature-text">
-      <h4>Full Keyboard Control</h4>
-      <p>No menus needed — number keys + modifiers cover every action</p>
-    </div>
-  </div>
-
-  <div class="feature-item">
-    <div class="feature-icon" style="background:rgba(88,86,214,0.12);">
-      <svg viewBox="0 0 24 24" stroke="#5856D6"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
-    </div>
-    <div class="feature-text">
-      <h4>Full Undo / Redo</h4>
-      <p>Ctrl+Z to undo, Ctrl+Shift+Z to redo — supports delete and clear recovery</p>
-    </div>
-  </div>
-</div>
-
-</div><!-- end .main-row -->
-
-<!-- Taskbar -->
-<div class="taskbar">
-  <div class="taskbar-icon">
-    <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><rect x="1" y="1" width="8" height="8" rx="1"/><rect x="11" y="1" width="8" height="8" rx="1"/><rect x="1" y="11" width="8" height="8" rx="1"/><rect x="11" y="11" width="8" height="8" rx="1"/></svg>
-  </div>
-  <div class="taskbar-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></div>
-  <div class="taskbar-icon active"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/></svg></div>
-  <div class="taskbar-icon active"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><ellipse cx="12" cy="12" rx="5" ry="10"/></svg></div>
-  <div class="taskbar-time">
-    <div>3:42 PM</div>
-    <div style="font-size:11px;">4/10/2026</div>
-  </div>
-</div>
-
-<!-- Branding -->
-<div class="markeron-brand">
-  <svg viewBox="0 0 1024 1024" fill="currentColor"><path d="M659.498667 412.8l-6.101334-6.058667a233.6 233.6 0 0 0-101.973333-57.557333c-124.032-33.237333-243.157333 37.077333-276.992 163.413333-1.834667 6.826667-2.816 14.506667-4.437333 33.749334-6.570667 79.786667-25.344 139.306667-76.8 199.68 96.426667 37.888 210.688 64.597333 297.557333 64.597333a234.88 234.88 0 0 0 226.56-174.037333 234.538667 234.538667 0 0 0-57.856-223.786667z m-92.501334-147.712l210.730667-163.925333a42.666667 42.666667 0 0 1 56.32 3.541333l127.786667 127.744a42.666667 42.666667 0 0 1 3.498666 56.32l-163.84 210.730667a320.213333 320.213333 0 0 1-310.741333 396.458666C341.333333 895.957333 149.333333 831.872 42.666667 767.872c169.813333-128 130.005333-205.226667 149.333333-277.333333 45.141333-168.533333 206.592-267.008 374.997333-225.450667zM712.533333 345.258667c2.816 2.688 5.546667 5.461333 8.277334 8.234666L769.28 401.92l105.6-135.765333-74.496-74.496-135.765333 105.6L712.533333 345.258667z"/></svg>
-  MarkerOn
-</div>
-
-<script>
-(function fitToScreen() {
-  var s = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
-  var ox = (window.innerWidth - 1920 * s) / 2;
-  var oy = (window.innerHeight - 1080 * s) / 2;
-  document.body.style.transformOrigin = 'top left';
-  document.body.style.transform = 'translate(' + ox + 'px,' + oy + 'px) scale(' + s + ')';
-  document.documentElement.style.setProperty('--ox', (ox / s) + 'px');
-  document.documentElement.style.setProperty('--oy', (oy / s) + 'px');
-  window.addEventListener('resize', fitToScreen);
-})();
-</script>
 </body>
 </html>

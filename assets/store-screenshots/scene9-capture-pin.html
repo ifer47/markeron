@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>MarkerOn — 截图与置顶贴图</title>
+  <link rel="stylesheet" href="./studio.css" />
+  <style>
+
+    .s9-stage { padding: 40px 76px 72px; }
+    .s9-grid {
+      flex: 1; display: grid; grid-template-columns: 1.48fr 1fr; gap: 28px;
+      width: 100%; max-width: 1768px; margin: 0 auto; align-items: stretch;
+    }
+    .stage-card {
+      padding: 24px 26px 26px; display: flex; flex-direction: column; gap: 18px;
+    }
+    .stage-bar {
+      display: flex; align-items: center; justify-content: space-between;
+      font-size: 14px; font-weight: 640; color: #93b0ff;
+    }
+    .capture-viewport {
+      position: relative; flex: 1; border-radius: 16px; overflow: hidden;
+      background: #0d121f; border: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    /* Dimmed frozen desktop behind selection */
+    .frozen-bg {
+      position: absolute; inset: 0; padding: 26px 30px; opacity: 0.34; filter: saturate(0.7);
+      font-family: var(--font-mono); font-size: 14px; line-height: 1.9; color: #94a3b8;
+    }
+    /* Bright active selection region */
+    .sel-region {
+      position: absolute; left: 72px; top: 82px; width: 790px; height: 344px;
+      background: #141a29; border: 2px solid #007aff; border-radius: 4px;
+      box-shadow: 0 0 0 9999px rgba(4, 8, 18, 0.48), 0 24px 60px rgba(0, 0, 0, 0.65);
+      overflow: visible;
+    }
+    .cap-endpoint-box {
+      position: relative; display: inline-block; padding: 1px 10px; margin: -1px -4px;
+      border: 2.5px solid #ff3b30; border-radius: 6px; background: rgba(255, 59, 48, 0.12);
+    }
+    .cap-arrow-note {
+      display: inline-flex; align-items: center; gap: 8px; margin-left: 12px;
+      font-family: var(--font-sans); font-size: 15px; font-weight: 700; color: #ff6b5b; vertical-align: middle;
+    }
+    .sel-size {
+      position: absolute; top: -32px; left: 0;
+      padding: 4px 10px; border-radius: 6px; background: #0f172a; border: 1px solid rgba(255,255,255,0.14);
+      font-family: var(--font-mono); font-size: 12px; color: #e2e8f0;
+    }
+    .h-dot {
+      position: absolute; width: 9px; height: 9px; background: #fff; border: 2px solid #007aff; border-radius: 2px;
+    }
+    .h-tl { top: -5px; left: -5px; } .h-tr { top: -5px; right: -5px; }
+    .h-bl { bottom: -5px; left: -5px; } .h-br { bottom: -5px; right: -5px; }
+
+    .code-inner { padding: 24px 28px; font-family: var(--font-mono); font-size: 15px; line-height: 2.05; color: #cbd5e1; }
+    .code-head {
+      display: flex; align-items: center; justify-content: space-between;
+      padding-bottom: 14px; margin-bottom: 14px; border-bottom: 1px solid rgba(255,255,255,0.08);
+      font-family: var(--font-sans); font-size: 13px; color: #94a3b8;
+    }
+    .kw { color: #93b0ff; } .str { color: #86efac; } .num { color: #fde047; } .cmt { color: #64748b; }
+
+    /* Authentic real CaptureOverlay toolbar + property sub-bar screenshot */
+    .cap-toolbar-real {
+      position: absolute; right: -8px; bottom: -116px;
+      width: 676px; height: auto; display: block;
+      filter: drop-shadow(0 18px 36px rgba(0, 0, 0, 0.72));
+    }
+
+    /* Right column: Floating Pin Window */
+    .pin-stage {
+      flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 26px;
+      padding: 12px 10px;
+    }
+    .pin-window {
+      position: relative; width: 100%; max-width: 520px; border-radius: 14px;
+      background: #141a29; border: 2px solid #3b64fc;
+      box-shadow: 0 0 38px rgba(59, 100, 252, 0.48), 0 26px 60px rgba(0, 0, 0, 0.72);
+      overflow: hidden;
+    }
+    .pin-hud {
+      position: absolute; top: 12px; right: 12px;
+      display: inline-flex; align-items: center; gap: 8px; padding: 5px 11px;
+      border-radius: 999px; background: rgba(15, 23, 42, 0.88);
+      border: 1px solid rgba(255, 255, 255, 0.16); font-family: var(--font-mono); font-size: 12px; color: #e2e8f0;
+    }
+    .pin-hud .dot-g { width: 7px; height: 7px; border-radius: 50%; background: #34c759; }
+    .pin-body { padding: 24px 24px 22px; }
+    .pin-title { font-size: 16px; font-weight: 700; color: #f8fafc; margin-bottom: 6px; }
+    .pin-sub { font-size: 13px; color: #94a3b8; margin-bottom: 18px; }
+    .pin-metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    .pm { padding: 12px; border-radius: 10px; background: rgba(255,255,255,0.045); border: 1px solid rgba(255,255,255,0.07); }
+    .pm b { display: block; font-size: 22px; color: #f8fafc; }
+    .pm span { font-size: 12px; color: #8b9bb4; }
+
+    .pin-specs { width: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .ps-item {
+      padding: 14px 16px; border-radius: 12px; background: rgba(255, 255, 255, 0.035);
+      border: 1px solid rgba(255, 255, 255, 0.08); display: flex; flex-direction: column; gap: 6px;
+    }
+    .ps-item span { font-size: 13.5px; color: #cbd5e1; }
+  
+  </style>
+</head>
+<body>
+  <div class="canvas">
+    
+    
+  <div class="stage s9-stage">
+    <div class="header" style="margin-bottom:34px;gap:22px">
+      <div class="eyebrow"><span class="dot"></span>SCREENSHOT & LIVE PIN</div>
+      <h1 class="title" style="font-size:48px">冻结截图、即时标注，一键贴在桌面</h1>
+      <p class="subtitle">按 Alt+S 框选区域并直接在截图上画框打码，双击选区或按 Alt+D 置顶贴图参考</p>
+    </div>
+
+    <div class="s9-grid">
+      <!-- Left: Alt+S Screenshot + Inline Annotation + Mosaic -->
+      <div class="card stage-card">
+        <div class="stage-bar"><span>Alt+S 区域截图 · 内置标注与马赛克</span><kbd class="sm accent">Alt+S</kbd></div>
+        <div class="capture-viewport">
+          <div class="frozen-bg">
+            <div>// workspace / markeron-release / pipeline.ts</div>
+            <div>export const regions = ['us-east-1', 'eu-central-1', 'ap-northeast-1']</div>
+            <div>export const cacheTTL = 3600</div>
+          </div>
+
+          <div class="sel-region">
+            <div class="sel-size">790 × 356 px</div>
+            <span class="h-dot h-tl"></span><span class="h-dot h-tr"></span>
+            <span class="h-dot h-bl"></span><span class="h-dot h-br"></span>
+
+            <div class="code-inner">
+              <div class="code-head"><span>API 配置与发布清单 — VS Code</span><span>deploy.config.ts</span></div>
+              <div><span class="kw">export const</span> deployConfig = {</div>
+              <div>&nbsp;&nbsp;endpoint: <span class="cap-endpoint-box"><span class="stamp-dot" style="top:-14px;left:-14px;width:24px;height:24px;font-size:12px;background:#FF3B30">1</span><span class="str">'https://api.markeron.cn/v2/release'</span></span><span class="cap-arrow-note">← 检查生产环境端点</span></div>
+              <div>&nbsp;&nbsp;timeoutMs: <span class="num">8000</span>,</div>
+              <div>&nbsp;&nbsp;API_SECRET: <span class="mosaic-inline" style="width:246px;height:24px"></span>,</div>
+              <div>&nbsp;&nbsp;telemetry: <span class="kw">false</span>, <span class="cmt">// local-first</span></div>
+              <div>}</div>
+            </div>
+
+            <!-- Real Alt+S CaptureOverlay Toolbar + Property Sub-bar -->
+            <img class="cap-toolbar-real" src="./capture-bar-zh.png" alt="MarkerOn Alt+S Capture Toolbar" />
+          </div>
+        </div>
+      </div>
+
+      <!-- Right: Floating Pin Window -->
+      <div class="card stage-card">
+        <div class="stage-bar"><span>Alt+D / 双击选区 · 交互式置顶贴图</span><kbd class="sm accent">Alt+D</kbd></div>
+        <div class="pin-stage">
+          <div class="pin-window">
+            <div class="pin-hud"><span class="dot-g"></span><span>125% · 90% · LOCK</span></div>
+            <div class="pin-body">
+              <div class="pin-title">置顶贴图窗口</div>
+              <div class="pin-sub">参考对比不再反复切屏</div>
+              <div class="pin-metrics">
+                <div class="pm"><b>1.5 MB</b><span>Installer</span></div>
+                <div class="pm"><b style="color:#34c759">99.9%</b><span>Uptime</span></div>
+                <div class="pm"><b style="color:#60a5fa">8×</b><span>Max Zoom</span></div>
+              </div>
+              <svg viewBox="0 0 460 110" width="100%" height="110" style="margin-top:16px">
+                <path d="M 6 92 C 80 86, 150 64, 230 58 C 310 52, 370 28, 452 16" fill="none" stroke="#3b64fc" stroke-width="3.5" stroke-linecap="round"/>
+                <circle cx="452" cy="16" r="5" fill="#60a5fa"/>
+                <ellipse cx="395" cy="28" rx="46" ry="20" fill="none" stroke="#FF3B30" stroke-width="2.6"/>
+              </svg>
+            </div>
+          </div>
+
+          <div class="pin-specs">
+            <div class="ps-item"><div><kbd class="sm">滚轮</kbd></div><span>以鼠标为中心缩放</span></div><div class="ps-item"><div><kbd class="sm">Ctrl+滚轮</kbd></div><span>调节 10%–100% 透明度</span></div><div class="ps-item"><div><kbd class="sm">L</kbd></div><span>锁定 / 解锁贴图位置</span></div><div class="ps-item"><div><kbd class="sm">Ctrl+0</kbd></div><span>一键重置缩放与透明度</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+    <div class="brand-mark"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="17" height="17" aria-hidden="true"><path fill="#6e92ff" d="M659.456 412.928l-6.058667-6.058667a233.6 233.6 0 0 0-101.973333-57.557333c-124.032-33.194667-243.157333 37.12-276.992 163.413333-1.834667 6.826667-2.816 14.506667-4.437333 33.749334-6.570667 79.786667-25.344 139.306667-76.8 199.68 96.426667 37.888 210.688 64.597333 297.557333 64.597333a234.88 234.88 0 0 0 227.114667-293.546667 234.538667 234.538667 0 0 0-58.410667-104.277333zM567.04 265.216l210.730667-163.84a42.666667 42.666667 0 0 1 56.32 3.456l127.786666 127.744a42.666667 42.666667 0 0 1 3.498667 56.362667l-163.84 210.688a320.170667 320.170667 0 0 1-310.741333 396.458666C341.333333 896.085333 149.333333 832 42.666667 768c169.813333-128 130.005333-205.226667 149.333333-277.333333 45.141333-168.533333 206.592-266.965333 374.997333-225.450667h0.042667z m145.621333 80.213333c2.773333 2.645333 5.546667 5.418667 8.234667 8.234667l48.426667 48.384 105.6-135.765333-74.496-74.496-135.765334 105.6 48 48z"/></svg><span>MarkerOn</span></div>
+    
+    <div class="taskbar" aria-hidden="true">
+      <!-- Windows Start -->
+      <div class="tb-icon">
+        <svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor">
+          <rect x="1" y="1" width="7.2" height="7.2" rx="1"/>
+          <rect x="9.8" y="1" width="7.2" height="7.2" rx="1"/>
+          <rect x="1" y="9.8" width="7.2" height="7.2" rx="1"/>
+          <rect x="9.8" y="9.8" width="7.2" height="7.2" rx="1"/>
+        </svg>
+      </div>
+      <!-- Search -->
+      <div class="tb-icon">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/>
+        </svg>
+      </div>
+      <!-- Active Workspace Window -->
+      <div class="tb-icon active">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+          <rect x="3" y="4" width="18" height="15" rx="2.5"/><line x1="3" y1="9" x2="21" y2="9"/>
+        </svg>
+      </div>
+      <!-- Browser -->
+      <div class="tb-icon">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+          <circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>
+        </svg>
+      </div>
+      <!-- System Tray + MarkerOn Tray Icon + Clock -->
+      <div class="tb-tray">
+        <div class="tb-tray-app"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="15" height="15" aria-hidden="true"><path fill="#6e92ff" d="M659.456 412.928l-6.058667-6.058667a233.6 233.6 0 0 0-101.973333-57.557333c-124.032-33.194667-243.157333 37.12-276.992 163.413333-1.834667 6.826667-2.816 14.506667-4.437333 33.749334-6.570667 79.786667-25.344 139.306667-76.8 199.68 96.426667 37.888 210.688 64.597333 297.557333 64.597333a234.88 234.88 0 0 0 227.114667-293.546667 234.538667 234.538667 0 0 0-58.410667-104.277333zM567.04 265.216l210.730667-163.84a42.666667 42.666667 0 0 1 56.32 3.456l127.786666 127.744a42.666667 42.666667 0 0 1 3.498667 56.362667l-163.84 210.688a320.170667 320.170667 0 0 1-310.741333 396.458666C341.333333 896.085333 149.333333 832 42.666667 768c169.813333-128 130.005333-205.226667 149.333333-277.333333 45.141333-168.533333 206.592-266.965333 374.997333-225.450667h0.042667z m145.621333 80.213333c2.773333 2.645333 5.546667 5.418667 8.234667 8.234667l48.426667 48.384 105.6-135.765333-74.496-74.496-135.765334 105.6 48 48z"/></svg></div>
+        <div class="tb-clock"><span>14:30</span><span>2026/12/17</span></div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

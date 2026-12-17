@@ -1,495 +1,179 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=1920, height=1080">
-<title>MarkerOn - Desktop Annotation Scene</title>
-<style>
-* { margin: 0; padding: 0; box-sizing: border-box; }
-html {
-  overflow: hidden; height: 100vh;
-  background:
-    radial-gradient(ellipse 80% 60% at 30% 70%, rgba(20, 60, 120, 0.7) 0%, transparent 70%),
-    radial-gradient(ellipse 60% 50% at 70% 40%, rgba(40, 80, 160, 0.5) 0%, transparent 60%),
-    radial-gradient(ellipse 90% 80% at 50% 50%, rgba(10, 30, 80, 0.8) 0%, transparent 80%),
-    linear-gradient(135deg, #0a0e1a 0%, #0d1528 30%, #111d3a 60%, #0a1020 100%);
-}
-body {
-  width: 1920px;
-  height: 1080px;
-  /* overflow: hidden; */
-  font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
-  background: transparent;
-  position: relative;
-}
+  <meta charset="UTF-8" />
+  <title>MarkerOn — 桌面标注场景</title>
+  <link rel="stylesheet" href="./studio.css" />
+  <style>
 
-/* Windows 11 Desktop Wallpaper - Dark Blue Abstract */
-.desktop-bg {
-  display: none;
-}
+    .s1-stage { padding: 38px 84px 68px; justify-content: center; gap: 48px; }
+    .workspace {
+      position: relative; width: 1620px; height: 670px; margin: 0 auto;
+    }
+    .win-ppt {
+      position: absolute; left: 20px; top: 14px; width: 850px; height: 548px; z-index: 1;
+    }
+    .ppt-body { padding: 48px 54px; background: #ffffff; height: calc(100% - 40px); }
+    .ppt-title-row { display: flex; align-items: center; gap: 18px; flex-wrap: nowrap; }
+    .ppt-title-box {
+      position: relative; display: inline-block; padding: 8px 18px; margin: -8px -18px;
+      border: 3.5px solid #ff3b30; border-radius: 10px;
+      font-size: 38px; font-weight: 800; color: #0f172a; letter-spacing: -0.02em; line-height: 1.15;
+    }
+    .ppt-callout {
+      font-size: 24px; font-weight: 800; color: #ff3b30; white-space: nowrap; margin-left: 16px;
+    }
+    .ppt-sub { font-size: 16px; color: #64748b; margin-top: 16px; margin-bottom: 34px; }
+    .ppt-list { list-style: none; display: flex; flex-direction: column; gap: 24px; }
+    .ppt-list li { font-size: 20px; color: #1e293b; display: flex; align-items: center; gap: 12px; font-weight: 500; }
+    .ppt-list li::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #3b64fc; flex-shrink: 0; }
 
-/* Windows 11 Taskbar */
-.taskbar {
-  position: absolute;
-  bottom: calc(-1 * var(--oy, 0px));
-  left: calc(-1 * var(--ox, 0px));
-  right: calc(-1 * var(--ox, 0px));
-  height: 48px;
-  background: rgba(32, 32, 32, 0.85);
-  backdrop-filter: blur(20px);
-  border-top: 1px solid rgba(255,255,255,0.08);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  z-index: 1;
-}
-.taskbar-icon {
-  width: 40px;
-  height: 40px;
-  border-radius: 4px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: rgba(255,255,255,0.9);
-}
-.taskbar-icon:hover { background: rgba(255,255,255,0.1); }
-.taskbar-icon.active { background: rgba(255,255,255,0.08); }
-.taskbar-icon.active::after {
-  content: '';
-  position: absolute;
-  bottom: 4px;
-  width: 16px;
-  height: 3px;
-  border-radius: 2px;
-  background: #60cdff;
-}
-.taskbar-icon { position: relative; }
-.taskbar-time {
-  position: absolute;
-  right: 16px;
-  color: rgba(255,255,255,0.9);
-  font-size: 12px;
-  text-align: right;
-  line-height: 1.4;
-}
+    .win-dash {
+      position: absolute; right: 20px; top: 112px; width: 920px; height: 526px; z-index: 2;
+    }
+    .dash-body { padding: 26px 28px; background: #f8fafc; height: calc(100% - 40px); }
+    .kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 18px; }
+    .kpi {
+      position: relative; background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px 18px;
+    }
+    .kpi.kpi-dashed {
+      border: 3px dashed #34c759; background: rgba(52, 199, 89, 0.08);
+    }
+    .kpi-l { font-size: 13px; color: #64748b; }
+    .kpi-v { font-size: 30px; font-weight: 760; color: #0f172a; margin-top: 4px; }
+    .kpi-v.g { color: #16a34a; }
+    .kpi-d { font-size: 12px; color: #16a34a; margin-top: 4px; font-weight: 600; }
+    .chart-box {
+      position: relative; background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 18px 20px; height: 280px;
+    }
+    .chart-t { font-size: 14px; font-weight: 650; color: #334155; margin-bottom: 10px; }
 
-/* Windows 11 Window Style */
-.win-window {
-  position: absolute;
-  border-radius: 8px;
-  overflow: hidden;
-  box-shadow: 0 8px 32px rgba(0,0,0,0.5), 0 2px 8px rgba(0,0,0,0.3);
-  border: 1px solid rgba(255,255,255,0.08);
-}
-.win-titlebar {
-  height: 32px;
-  display: flex;
-  align-items: center;
-  padding: 0 12px;
-  background: #2b2b2b;
-  font-size: 12px;
-  color: rgba(255,255,255,0.9);
-  gap: 8px;
-  user-select: none;
-}
-.win-titlebar-icon {
-  width: 16px;
-  height: 16px;
-  border-radius: 2px;
-}
-.win-controls {
-  display: flex;
-  margin-left: auto;
-  margin-right: -12px;
-}
-.win-btn {
-  width: 46px;
-  height: 32px;
-  border: none;
-  background: transparent;
-  color: rgba(255,255,255,0.8);
-  font-size: 10px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.win-btn svg { width: 10px; height: 10px; stroke: currentColor; stroke-width: 1.2; fill: none; }
-.win-btn-close svg { stroke-width: 1.2; }
-
-/* Window 1: Presentation */
-.window-ppt {
-  top: 140px;
-  left: 280px;
-  width: 860px;
-  height: 620px;
-}
-.window-ppt .win-titlebar { background: #1e1e1e; }
-.window-ppt .win-titlebar-icon { background: #d44527; }
-.ppt-content {
-  background: #1e1e1e;
-  padding: 20px;
-  height: calc(100% - 32px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.ppt-slide {
-  background: #fff;
-  width: 100%;
-  height: 100%;
-  border-radius: 2px;
-  padding: 48px 56px;
-  position: relative;
-}
-.ppt-slide h1 {
-  font-size: 36px;
-  font-weight: 700;
-  color: #1a1a2e;
-  margin-bottom: 8px;
-}
-.ppt-slide .subtitle {
-  font-size: 14px;
-  color: #666;
-  margin-bottom: 36px;
-}
-.ppt-slide .data-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 16px;
-  font-size: 15px;
-  color: #333;
-}
-.ppt-slide .data-row .dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #1a1a2e;
-  flex-shrink: 0;
-}
-.ppt-slide .highlight-text {
-  background: #fff3cd;
-  padding: 2px 6px;
-  font-weight: 600;
-}
-.ppt-slide .data-bar {
-  height: 18px;
-  background: linear-gradient(90deg, #f59e0b, #f59e0b);
-  border-radius: 3px;
-  margin-top: 4px;
-  margin-bottom: -16px;
-  width: 220px;
-}
-
-/* Window 2: Browser Dashboard */
-.window-browser {
-  top: 280px;
-  left: 740px;
-  width: 880px;
-  height: 560px;
-}
-.window-browser .win-titlebar { background: #202124; }
-.browser-tabs {
-  height: 34px;
-  background: #202124;
-  display: flex;
-  align-items: flex-end;
-  padding: 0 8px;
-}
-.browser-tab {
-  height: 28px;
-  background: #35363a;
-  border-radius: 8px 8px 0 0;
-  padding: 0 16px;
-  display: flex;
-  align-items: center;
-  font-size: 12px;
-  color: rgba(255,255,255,0.8);
-  gap: 6px;
-}
-.browser-tab.active { background: #292a2d; }
-.browser-tab .tab-icon { width: 14px; height: 14px; border-radius: 2px; background: #4285f4; }
-.browser-url-bar {
-  height: 36px;
-  background: #292a2d;
-  display: flex;
-  align-items: center;
-  padding: 0 16px;
-  gap: 12px;
-}
-.browser-url-input {
-  flex: 1;
-  height: 28px;
-  background: #35363a;
-  border-radius: 20px;
-  padding: 0 16px;
-  font-size: 13px;
-  color: rgba(255,255,255,0.6);
-  display: flex;
-  align-items: center;
-}
-.browser-nav-btn { color: rgba(255,255,255,0.5); font-size: 16px; }
-.dashboard-content {
-  background: #f8f9fa;
-  height: calc(100% - 32px - 34px - 36px);
-  padding: 28px 32px;
-  overflow: hidden;
-}
-.dashboard-content h2 {
-  font-size: 18px;
-  font-weight: 600;
-  color: #1a1a2e;
-  margin-bottom: 20px;
-}
-.dashboard-cards {
-  display: flex;
-  gap: 20px;
-  margin-bottom: 24px;
-}
-.dash-card {
-  flex: 1;
-  background: #fff;
-  border-radius: 12px;
-  padding: 18px 22px;
-  box-shadow: 0 1px 3px rgba(0,0,0,0.06);
-}
-.dash-card .label { font-size: 12px; color: #888; margin-bottom: 6px; }
-.dash-card .value { font-size: 28px; font-weight: 700; color: #1a1a2e; }
-.dash-card .change { font-size: 13px; margin-top: 4px; }
-.dash-card .change.up { color: #22c55e; }
-.dash-card .change.down { color: #ef4444; }
-.chart-area {
-  background: #fff;
-  border-radius: 12px;
-  padding: 20px 24px;
-  box-shadow: 0 1px 3px rgba(0,0,0,0.06);
-  height: 200px;
-  position: relative;
-}
-.chart-area .chart-title { font-size: 13px; color: #888; margin-bottom: 16px; }
-.chart-line {
-  position: absolute;
-  bottom: 30px;
-  left: 24px;
-  right: 24px;
-  height: 120px;
-}
-
-/* === MarkerOn Annotation Overlay === */
-.annotation-layer {
-  position: absolute;
-  inset: 0;
-  z-index: 100;
-  pointer-events: none;
-}
-.annotation-layer svg {
-  width: 100%;
-  height: 100%;
-}
-
-/* MarkerOn Bottom Tooltip */
-.markeron-tooltip {
-  position: absolute;
-  bottom: 70px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 200;
-  background: rgba(28,28,30,0.94);
-  border-radius: 10px;
-  padding: 8px 18px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: rgba(255,255,255,0.8);
-  font-size: 13px;
-  border: 1px solid rgba(255,255,255,0.1);
-  box-shadow: 0 4px 20px rgba(0,0,0,0.4);
-}
-.tooltip-icon {
-  width: 18px;
-  height: 18px;
-  stroke: rgba(255,255,255,0.8);
-  stroke-width: 2;
-  fill: none;
-}
-
-/* MarkerOn branding */
-.markeron-brand {
-  position: absolute;
-  bottom: calc(70px - var(--oy, 0px));
-  right: calc(40px - var(--ox, 0px));
-  z-index: 200;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: rgba(255,255,255,0.35);
-  font-size: 13px;
-}
-.markeron-brand svg { width: 16px; height: 16px; }
-</style>
+    .overlay-svg { position: absolute; inset: 0; width: 1620px; height: 700px; z-index: 5; pointer-events: none; }
+    .tool-pill {
+      position: absolute; left: 50%; bottom: 0; transform: translateX(-50%); z-index: 6;
+      display: inline-flex; align-items: center; gap: 10px; padding: 10px 20px;
+      border-radius: 999px; background: rgba(18, 24, 38, 0.94);
+      border: 1px solid rgba(255, 255, 255, 0.14); color: #e2e8f0; font-size: 14px; font-weight: 560;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+    }
+    .tool-dot { width: 9px; height: 9px; border-radius: 50%; background: #ff3b30; box-shadow: 0 0 10px #ff3b30; }
+  
+  </style>
 </head>
 <body>
-
-<div class="desktop-bg"></div>
-
-<!-- Windows 11 Window 1: Presentation App -->
-<div class="win-window window-ppt">
-  <div class="win-titlebar">
-    <div class="win-titlebar-icon" style="background:#d44527;"></div>
-    <span>季度报告.pptx — 演示文稿</span>
-    <div class="win-controls">
-      <div class="win-btn"><svg viewBox="0 0 10 1"><line x1="0" y1="0.5" x2="10" y2="0.5"/></svg></div>
-      <div class="win-btn"><svg viewBox="0 0 10 10"><rect x="0.5" y="0.5" width="9" height="9" rx="1"/></svg></div>
-      <div class="win-btn win-btn-close"><svg viewBox="0 0 10 10"><line x1="0" y1="0" x2="10" y2="10"/><line x1="10" y1="0" x2="0" y2="10"/></svg></div>
+  <div class="canvas">
+    
+    
+  <div class="stage s1-stage">
+    <div class="header" style="margin-bottom:0">
+      <div class="eyebrow"><span class="dot"></span>LIVE DESKTOP ANNOTATION</div>
+      <h1 class="title" style="font-size:48px">在任意窗口上方，直接圈点批注</h1>
+      <p class="subtitle">覆盖演示文稿、浏览器与代码编辑器，标注层始终置顶，按 X 一键穿透操作下层应用</p>
     </div>
-  </div>
-  <div class="ppt-content">
-    <div class="ppt-slide">
-      <h1>Q4 季度业务总结</h1>
-      <div class="subtitle">2025 年第四季度关键指标与成果</div>
-      <div class="data-row"><span class="dot"></span> 营收同比增长 32%，超出目标 8 个百分点</div>
-      <div class="data-row"><span class="dot"></span> 新增企业客户 <span class="highlight-text">156 家</span></div>
-      <div class="data-bar"></div>
-      <div class="data-row"><span class="dot"></span> 产品 NPS 提分提升至 72 分</div>
-      <div class="data-row"><span class="dot"></span> 团队规模扩展至 48 人</div>
-    </div>
-  </div>
-</div>
-
-<!-- Windows 11 Window 2: Browser Dashboard -->
-<div class="win-window window-browser">
-  <div class="win-titlebar">
-    <span style="opacity:0.6;">●</span>
-    <span>数据仪表盘 — Chrome</span>
-    <div class="win-controls">
-      <div class="win-btn"><svg viewBox="0 0 10 1"><line x1="0" y1="0.5" x2="10" y2="0.5"/></svg></div>
-      <div class="win-btn"><svg viewBox="0 0 10 10"><rect x="0.5" y="0.5" width="9" height="9" rx="1"/></svg></div>
-      <div class="win-btn win-btn-close"><svg viewBox="0 0 10 10"><line x1="0" y1="0" x2="10" y2="10"/><line x1="10" y1="0" x2="0" y2="10"/></svg></div>
-    </div>
-  </div>
-  <div class="browser-tabs">
-    <div class="browser-tab active">
-      <div class="tab-icon"></div>
-      <span>数据仪表盘</span>
-    </div>
-  </div>
-  <div class="browser-url-bar">
-    <span class="browser-nav-btn">←</span>
-    <span class="browser-nav-btn">→</span>
-    <span class="browser-nav-btn">↻</span>
-    <div class="browser-url-input">🔒 dashboard.example.com/analytics</div>
-  </div>
-  <div class="dashboard-content">
-    <div class="dashboard-cards">
-      <div class="dash-card">
-        <div class="label">总用户</div>
-        <div class="value">12,847</div>
-        <div class="change up">↑ 12.5%</div>
+    <div class="workspace">
+      <div class="app-window win-ppt">
+        <div class="app-chrome"><div class="win-dots"><i></i><i></i><i></i></div><span>季度复盘.pptx — 演示文稿</span></div>
+        <div class="ppt-body">
+          <div class="ppt-title-row">
+            <span class="ppt-title-box">
+              <span class="stamp-dot" style="top:-15px;left:-15px;background:#FF3B30">1</span>
+              Q4 季度业务总结
+            </span>
+            <span class="ppt-callout">核心亮点!</span>
+          </div>
+          <div class="ppt-sub">核心指标与下一阶段重点</div>
+          <ul class="ppt-list">
+            <li><span>营收同比增长 32%，超出目标 8 个百分点</span></li>
+            <li><span class="hl-yellow">新增企业客户 156 家，续费率 94%</span></li>
+            <li><span class="hl-orange">产品 NPS 评分提升至 72 分</span></li>
+            <li><span>团队规模扩展至 48 人</span></li>
+          </ul>
+        </div>
       </div>
-      <div class="dash-card">
-        <div class="label">日活跃</div>
-        <div class="value">3,621</div>
-        <div class="change up">↑ 8.3%</div>
+
+      <div class="app-window win-dash">
+        <div class="app-chrome">
+          <div class="win-dots"><i></i><i></i><i></i></div>
+          <span>数据仪表盘 — Chrome</span>
+          <span class="app-url">dashboard.example.com/analytics</span>
+        </div>
+        <div class="dash-body">
+          <div class="kpis">
+            <div class="kpi"><div class="kpi-l">总用户</div><div class="kpi-v">12,847</div><div class="kpi-d">↑ 12.5%</div></div>
+            <div class="kpi"><div class="kpi-l">日活跃</div><div class="kpi-v">3,621</div><div class="kpi-d">↑ 8.3%</div></div>
+            <div class="kpi kpi-dashed">
+              <span class="stamp-dot" style="top:-14px;left:-14px;background:#007AFF">2</span>
+              <div class="kpi-l">转化率</div><div class="kpi-v g">18.5%</div><div class="kpi-d">↑ 2.1%</div>
+            </div>
+          </div>
+          <div class="chart-box">
+            <div class="chart-t">用户增长趋势</div>
+            <svg viewBox="0 0 820 210" width="100%" height="210">
+              <defs>
+                <linearGradient id="s1g" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#007aff" stop-opacity="0.22"/>
+                  <stop offset="100%" stop-color="#007aff" stop-opacity="0"/>
+                </linearGradient>
+              </defs>
+              <line x1="0" y1="42" x2="820" y2="42" stroke="#e2e8f0"/>
+              <line x1="0" y1="108" x2="820" y2="108" stroke="#e2e8f0"/>
+              <line x1="0" y1="174" x2="820" y2="174" stroke="#e2e8f0"/>
+              <path d="M 10 166 C 180 156, 320 134, 470 110 C 600 88, 710 58, 810 30 L 810 196 L 10 196 Z" fill="url(#s1g)"/>
+              <path d="M 10 166 C 180 156, 320 134, 470 110 C 600 88, 710 58, 810 30" fill="none" stroke="#007aff" stroke-width="3.5" stroke-linecap="round"/>
+              <!-- Red ellipse anchored right on the chart peak -->
+              <ellipse cx="660" cy="82" rx="146" ry="44" fill="none" stroke="#FF3B30" stroke-width="3.4" transform="rotate(-11 660 82)"/>
+              <text x="646" y="160" text-anchor="middle" fill="#16A34A" font-size="18" font-weight="750">增长趋势明显</text>
+            </svg>
+          </div>
+        </div>
       </div>
-      <div class="dash-card">
-        <div class="label">转化率</div>
-        <div class="value" style="color:#22c55e;">18.5%</div>
-        <div class="change up">↑ 2.1%</div>
-      </div>
-    </div>
-    <div class="chart-area">
-      <div class="chart-title">用户增长趋势</div>
-      <svg class="chart-line" viewBox="0 0 700 120" preserveAspectRatio="none">
-        <path d="M0,100 C50,95 100,90 150,85 C200,80 250,78 300,70 C350,62 400,55 450,45 C500,40 550,30 600,25 C650,20 700,15 700,10"
-          fill="none" stroke="#4285f4" stroke-width="2.5" stroke-linecap="round"/>
-        <path d="M0,100 C50,95 100,90 150,85 C200,80 250,78 300,70 C350,62 400,55 450,45 C500,40 550,30 600,25 C650,20 700,15 700,10 L700,120 L0,120 Z"
-          fill="url(#chartGradient)" opacity="0.15"/>
-        <defs>
-          <linearGradient id="chartGradient" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#4285f4"/>
-            <stop offset="100%" stop-color="#4285f4" stop-opacity="0"/>
-          </linearGradient>
-        </defs>
+
+      <!-- Curved blue arrow from clean dark space above Chrome to Conversion KPI -->
+      <svg class="overlay-svg" viewBox="0 0 1620 700">
+        <path d="M 1244 54 Q 1358 54, 1410 162" fill="none" stroke="#007AFF" stroke-width="3.4" stroke-linecap="round"/>
+        <polygon points="1415,172 1400,161 1415,154" fill="#007AFF"/>
+        <text x="1228" y="61" text-anchor="end" fill="#60A5FA" font-size="20" font-weight="700">关键数据对比</text>
       </svg>
+
+      <div class="tool-pill"><span class="tool-dot"></span><span>画笔 · Ctrl+Shift+X 穿透</span></div>
     </div>
   </div>
-</div>
-
-<!-- MarkerOn Annotation Overlay -->
-<svg class="annotation-layer" viewBox="0 0 1920 1080" xmlns="http://www.w3.org/2000/svg">
-  <!-- Red rectangle around Q4 title -->
-  <rect x="346" y="235" width="310" height="52" rx="3"
-    fill="none" stroke="#FF3B30" stroke-width="3"/>
-
-  <!-- Red text "重点!" next to the title -->
-  <text x="670" y="275" font-family="Microsoft YaHei, sans-serif" font-size="30" font-weight="700" fill="#FF3B30">重点!</text>
-
-  <!-- Yellow highlight over "156 家" text -->
-  <rect x="465" y="380" width="60" height="24" rx="2"
-    fill="rgba(255,204,2,0.35)" stroke="none"/>
-
-  <!-- Freehand pen stroke - a wavy underline under the data row -->
-  <path d="M357,446 Q390,440 430,446 T520,446"
-    fill="none" stroke="#FF3B30" stroke-width="2.5" stroke-linecap="round"/>
-
-  <!-- Green dashed rectangle around conversion rate card in dashboard -->
-  <rect x="1324" y="405" width="269" height="125" rx="6"
-    fill="none" stroke="#34C759" stroke-width="2.5" stroke-dasharray="8,5"/>
-
-  <!-- Blue arrow pointing to the conversion rate -->
-  <line x1="1660" y1="467" x2="1610" y2="467" stroke="#007AFF" stroke-width="3"/>
-  <polygon points="1610,459 1590,467 1610,475" fill="#007AFF"/>
-
-  <!-- Blue text annotation next to arrow -->
-  <text x="1670" y="473" font-family="Microsoft YaHei, sans-serif" font-size="16" font-weight="600" fill="#007AFF">关键数据对比</text>
-
-  <!-- Red freehand circle around the chart trend -->
-  <ellipse cx="1400" cy="650" rx="150" ry="40"
-    fill="none" stroke="#FF3B30" stroke-width="2.5" transform="rotate(-6, 1400, 650)"
-    stroke-dasharray="0" stroke-linecap="round"/>
-
-  <!-- Green text near the chart -->
-  <text x="1300" y="715" font-family="Microsoft YaHei, sans-serif" font-size="15" fill="#34C759">○ 增长趋势明显</text>
-</svg>
-
-<!-- MarkerOn Tooltip -->
-<div class="markeron-tooltip">
-  <svg class="tooltip-icon" viewBox="0 0 24 24"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/></svg>
-  <span>画笔</span>
-</div>
-
-<!-- Taskbar -->
-<div class="taskbar">
-  <div class="taskbar-icon">
-    <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><rect x="1" y="1" width="8" height="8" rx="1"/><rect x="11" y="1" width="8" height="8" rx="1"/><rect x="1" y="11" width="8" height="8" rx="1"/><rect x="11" y="11" width="8" height="8" rx="1"/></svg>
+    <div class="brand-mark"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="17" height="17" aria-hidden="true"><path fill="#6e92ff" d="M659.456 412.928l-6.058667-6.058667a233.6 233.6 0 0 0-101.973333-57.557333c-124.032-33.194667-243.157333 37.12-276.992 163.413333-1.834667 6.826667-2.816 14.506667-4.437333 33.749334-6.570667 79.786667-25.344 139.306667-76.8 199.68 96.426667 37.888 210.688 64.597333 297.557333 64.597333a234.88 234.88 0 0 0 227.114667-293.546667 234.538667 234.538667 0 0 0-58.410667-104.277333zM567.04 265.216l210.730667-163.84a42.666667 42.666667 0 0 1 56.32 3.456l127.786666 127.744a42.666667 42.666667 0 0 1 3.498667 56.362667l-163.84 210.688a320.170667 320.170667 0 0 1-310.741333 396.458666C341.333333 896.085333 149.333333 832 42.666667 768c169.813333-128 130.005333-205.226667 149.333333-277.333333 45.141333-168.533333 206.592-266.965333 374.997333-225.450667h0.042667z m145.621333 80.213333c2.773333 2.645333 5.546667 5.418667 8.234667 8.234667l48.426667 48.384 105.6-135.765333-74.496-74.496-135.765334 105.6 48 48z"/></svg><span>MarkerOn</span></div>
+    
+    <div class="taskbar" aria-hidden="true">
+      <!-- Windows Start -->
+      <div class="tb-icon">
+        <svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor">
+          <rect x="1" y="1" width="7.2" height="7.2" rx="1"/>
+          <rect x="9.8" y="1" width="7.2" height="7.2" rx="1"/>
+          <rect x="1" y="9.8" width="7.2" height="7.2" rx="1"/>
+          <rect x="9.8" y="9.8" width="7.2" height="7.2" rx="1"/>
+        </svg>
+      </div>
+      <!-- Search -->
+      <div class="tb-icon">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/>
+        </svg>
+      </div>
+      <!-- Active Workspace Window -->
+      <div class="tb-icon active">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+          <rect x="3" y="4" width="18" height="15" rx="2.5"/><line x1="3" y1="9" x2="21" y2="9"/>
+        </svg>
+      </div>
+      <!-- Browser -->
+      <div class="tb-icon">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+          <circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>
+        </svg>
+      </div>
+      <!-- System Tray + MarkerOn Tray Icon + Clock -->
+      <div class="tb-tray">
+        <div class="tb-tray-app"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="15" height="15" aria-hidden="true"><path fill="#6e92ff" d="M659.456 412.928l-6.058667-6.058667a233.6 233.6 0 0 0-101.973333-57.557333c-124.032-33.194667-243.157333 37.12-276.992 163.413333-1.834667 6.826667-2.816 14.506667-4.437333 33.749334-6.570667 79.786667-25.344 139.306667-76.8 199.68 96.426667 37.888 210.688 64.597333 297.557333 64.597333a234.88 234.88 0 0 0 227.114667-293.546667 234.538667 234.538667 0 0 0-58.410667-104.277333zM567.04 265.216l210.730667-163.84a42.666667 42.666667 0 0 1 56.32 3.456l127.786666 127.744a42.666667 42.666667 0 0 1 3.498667 56.362667l-163.84 210.688a320.170667 320.170667 0 0 1-310.741333 396.458666C341.333333 896.085333 149.333333 832 42.666667 768c169.813333-128 130.005333-205.226667 149.333333-277.333333 45.141333-168.533333 206.592-266.965333 374.997333-225.450667h0.042667z m145.621333 80.213333c2.773333 2.645333 5.546667 5.418667 8.234667 8.234667l48.426667 48.384 105.6-135.765333-74.496-74.496-135.765334 105.6 48 48z"/></svg></div>
+        <div class="tb-clock"><span>14:30</span><span>2026/12/17</span></div>
+      </div>
+    </div>
   </div>
-  <div class="taskbar-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></div>
-  <div class="taskbar-icon active"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/></svg></div>
-  <div class="taskbar-icon active"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><ellipse cx="12" cy="12" rx="5" ry="10"/></svg></div>
-  <div class="taskbar-time">
-    <div>15:42</div>
-    <div style="font-size:11px;">2026/4/10</div>
-  </div>
-</div>
-
-<!-- MarkerOn Branding -->
-<div class="markeron-brand">
-  <svg viewBox="0 0 1024 1024" fill="currentColor"><path d="M659.498667 412.8l-6.101334-6.058667a233.6 233.6 0 0 0-101.973333-57.557333c-124.032-33.237333-243.157333 37.077333-276.992 163.413333-1.834667 6.826667-2.816 14.506667-4.437333 33.749334-6.570667 79.786667-25.344 139.306667-76.8 199.68 96.426667 37.888 210.688 64.597333 297.557333 64.597333a234.88 234.88 0 0 0 226.56-174.037333 234.538667 234.538667 0 0 0-57.856-223.786667z m-92.501334-147.712l210.730667-163.925333a42.666667 42.666667 0 0 1 56.32 3.541333l127.786667 127.744a42.666667 42.666667 0 0 1 3.498666 56.32l-163.84 210.730667a320.213333 320.213333 0 0 1-310.741333 396.458666C341.333333 895.957333 149.333333 831.872 42.666667 767.872c169.813333-128 130.005333-205.226667 149.333333-277.333333 45.141333-168.533333 206.592-267.008 374.997333-225.450667zM712.533333 345.258667c2.816 2.688 5.546667 5.461333 8.277334 8.234666L769.28 401.92l105.6-135.765333-74.496-74.496-135.765333 105.6L712.533333 345.258667z"/></svg>
-  MarkerOn
-</div>
-
-<script>
-(function fitToScreen() {
-  var s = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
-  var ox = (window.innerWidth - 1920 * s) / 2;
-  var oy = (window.innerHeight - 1080 * s) / 2;
-  document.body.style.transformOrigin = 'top left';
-  document.body.style.transform = 'translate(' + ox + 'px,' + oy + 'px) scale(' + s + ')';
-  document.documentElement.style.setProperty('--ox', (ox / s) + 'px');
-  document.documentElement.style.setProperty('--oy', (oy / s) + 'px');
-  window.addEventListener('resize', fitToScreen);
-})();
-</script>
 </body>
 </html>

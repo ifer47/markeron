@@ -1,331 +1,167 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=1920, height=1080">
-<title>MarkerOn - Edit &amp; Refine</title>
-<style>
-* { margin: 0; padding: 0; box-sizing: border-box; }
-html {
-  overflow: hidden; height: 100vh;
-  background:
-    radial-gradient(ellipse 80% 60% at 30% 70%, rgba(20, 60, 120, 0.7) 0%, transparent 70%),
-    radial-gradient(ellipse 60% 50% at 70% 40%, rgba(40, 80, 160, 0.5) 0%, transparent 60%),
-    radial-gradient(ellipse 90% 80% at 50% 50%, rgba(10, 30, 80, 0.8) 0%, transparent 80%),
-    linear-gradient(135deg, #0a0e1a 0%, #0d1528 30%, #111d3a 60%, #0a1020 100%);
-}
-body {
-  width: 1920px;
-  height: 1080px;
-  font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
-  background: transparent;
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 60px 100px 40px;
-}
-.desktop-bg {
-  display: none;
-}
+  <meta charset="UTF-8" />
+  <title>MarkerOn — Precision Editing</title>
+  <link rel="stylesheet" href="./studio.css" />
+  <style>
 
-.header {
-  text-align: center;
-  margin-bottom: 50px;
-}
-.header .accent-line {
-  width: 40px;
-  height: 4px;
-  background: #FF3B30;
-  border-radius: 2px;
-  margin: 0 auto 20px;
-}
-.header h1 {
-  font-size: 44px;
-  font-weight: 700;
-  color: #fff;
-  letter-spacing: 1px;
-  margin-bottom: 14px;
-}
-.header .subtitle {
-  font-size: 16px;
-  color: rgba(255,255,255,0.45);
-}
-.header .subtitle kbd {
-  background: rgba(255,255,255,0.1);
-  border: 1px solid rgba(255,255,255,0.15);
-  border-radius: 4px;
-  padding: 1px 6px;
-  font-size: 13px;
-  font-family: inherit;
-  color: rgba(255,255,255,0.6);
-}
-
-/* Windows 11 Taskbar */
-.taskbar {
-  position: absolute;
-  bottom: calc(-1 * var(--oy, 0px));
-  left: calc(-1 * var(--ox, 0px));
-  right: calc(-1 * var(--ox, 0px));
-  height: 48px;
-  background: rgba(32, 32, 32, 0.85);
-  backdrop-filter: blur(20px);
-  border-top: 1px solid rgba(255,255,255,0.08);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  z-index: 1;
-}
-.taskbar-icon {
-  width: 40px;
-  height: 40px;
-  border-radius: 4px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: rgba(255,255,255,0.9);
-  position: relative;
-}
-.taskbar-icon.active { background: rgba(255,255,255,0.08); }
-.taskbar-icon.active::after {
-  content: '';
-  position: absolute;
-  bottom: 4px;
-  width: 16px;
-  height: 3px;
-  border-radius: 2px;
-  background: #60cdff;
-}
-.taskbar-time {
-  position: absolute;
-  right: 16px;
-  color: rgba(255,255,255,0.9);
-  font-size: 12px;
-  text-align: right;
-  line-height: 1.4;
-}
-
-/* MarkerOn branding */
-.markeron-brand {
-  position: absolute;
-  bottom: calc(70px - var(--oy, 0px));
-  right: calc(40px - var(--ox, 0px));
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: rgba(255,255,255,0.25);
-  font-size: 13px;
-  z-index: 100;
-}
-.markeron-brand svg { width: 16px; height: 16px; }
-
-/* Precision grid */
-.precision-grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 20px;
-  width: 1680px;
-  height: 620px;
-  margin: 20px auto 0;
-}
-.shape-card {
-  background: rgba(255,255,255,0.04);
-  border: 1px solid rgba(255,255,255,0.07);
-  border-radius: 16px;
-  padding: 24px 26px;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-.shape-card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 6px;
-}
-.shape-card-head h3 {
-  font-size: 17px;
-  font-weight: 600;
-  color: rgba(255,255,255,0.92);
-}
-.shape-key {
-  min-width: 26px;
-  height: 26px;
-  padding: 0 7px;
-  border-radius: 6px;
-  background: rgba(255,255,255,0.06);
-  border: 1px solid rgba(255,255,255,0.1);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 11px;
-  color: rgba(255,255,255,0.45);
-  font-weight: 500;
-  white-space: nowrap;
-}
-.shape-card-desc {
-  font-size: 12.5px;
-  line-height: 1.6;
-  color: rgba(255,255,255,0.35);
-  margin-bottom: 14px;
-  min-height: 40px;
-}
-.shape-demo {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  align-items: center;
-  gap: 10px;
-}
-.shape-caption {
-  margin-top: 10px;
-  font-size: 11.5px;
-  line-height: 1.55;
-  color: rgba(255,255,255,0.28);
-}
-</style>
+    .s8-stage { padding: 42px 76px 72px; }
+    .four-grid {
+      flex: 1; display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px;
+      width: 100%; max-width: 1768px; margin: 0 auto;
+    }
+    .f-card { padding: 26px 24px 22px; display: flex; flex-direction: column; justify-content: space-between; }
+    .viz-box { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  
+  </style>
 </head>
 <body>
-
-<div class="desktop-bg"></div>
-
-<div class="header">
-  <div class="accent-line"></div>
-  <h1>Draw now, refine later</h1>
-  <div class="subtitle">Marquee editing · hold to straighten · text outline · click-through the window below</div>
-</div>
-
-<div class="precision-grid">
-    <!-- 1. Select & marquee -->
-    <div class="shape-card">
-      <div class="shape-card-head"><h3>Select &amp; marquee</h3><div class="shape-key">V</div></div>
-      <div class="shape-card-desc">Marquee or click to select, then drag to move; drag corners to resize, the top dot to rotate</div>
-      <div class="shape-demo">
-        <svg width="300" height="200" viewBox="0 0 300 200" fill="none">
-          <ellipse cx="150" cy="112" rx="72" ry="36" stroke="#34C759" stroke-width="3.4" stroke-dasharray="13 9.75"/>
-          <rect x="62" y="62" width="176" height="100" stroke="#007AFF" stroke-opacity="0.95" stroke-width="1.5" stroke-dasharray="6 4"/>
-          <line x1="150" y1="62" x2="150" y2="34" stroke="#007AFF" stroke-opacity="0.75" stroke-width="1"/>
-          <circle cx="150" cy="34" r="5.5" fill="#FFFFFF" fill-opacity="0.95" stroke="#007AFF" stroke-opacity="0.95" stroke-width="1"/>
-          <rect x="58" y="58" width="8" height="8" fill="#FFFFFF" fill-opacity="0.95" stroke="#007AFF" stroke-opacity="0.95" stroke-width="1"/>
-          <rect x="234" y="58" width="8" height="8" fill="#FFFFFF" fill-opacity="0.95" stroke="#007AFF" stroke-opacity="0.95" stroke-width="1"/>
-          <rect x="234" y="158" width="8" height="8" fill="#FFFFFF" fill-opacity="0.95" stroke="#007AFF" stroke-opacity="0.95" stroke-width="1"/>
-          <rect x="58" y="158" width="8" height="8" fill="#FFFFFF" fill-opacity="0.95" stroke="#007AFF" stroke-opacity="0.95" stroke-width="1"/>
-        </svg>
-      </div>
-      <div class="shape-caption">Shift: aspect / angle snap · Alt: scale from center · Delete removes</div>
+  <div class="canvas">
+    
+    
+  <div class="stage s8-stage">
+    <div class="header" style="margin-bottom:38px;gap:22px">
+      <div class="eyebrow"><span class="dot"></span>PRECISION EDITING</div>
+      <h1 class="title" style="font-size:48px">Draw first, refine effortlessly</h1>
+      <p class="subtitle">Marquee & lasso select · Hold to straighten · Auto-contrast text outline · Click-through mode</p>
     </div>
 
-    <!-- 2. Hold to straighten -->
-    <div class="shape-card">
-      <div class="shape-card-head"><h3>Hold to straighten</h3><div class="shape-key">0.5s</div></div>
-      <div class="shape-card-desc">Hold the pen or highlighter still for ~0.5s to straighten; drag the midpoint to bend</div>
-      <div class="shape-demo">
-        <svg width="300" height="200" viewBox="0 0 300 200" fill="none">
-          <path d="M16,52 q10,-16 20,0 t20,0 t20,0 t20,0 t20,0" stroke="#FF3B30" stroke-width="3.4" stroke-linecap="round"/>
-          <text x="16" y="24" font-family="inherit" font-size="12" fill="rgba(255,255,255,0.4)">freehand</text>
-          <path d="M132,52 h20" stroke="rgba(255,255,255,0.45)" stroke-width="1.6" stroke-linecap="round"/>
-          <path d="M147,47 l6,5 l-6,5" stroke="rgba(255,255,255,0.45)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
-          <path d="M168,52 h116" stroke="#FF3B30" stroke-width="3.4" stroke-linecap="round"/>
-          <text x="168" y="24" font-family="inherit" font-size="12" fill="rgba(255,255,255,0.4)">straight</text>
-          <path d="M16,160 Q150,112 284,160" stroke="#FF3B30" stroke-width="3.4" fill="none" stroke-linecap="round"/>
-          <rect x="10" y="118" width="292" height="64" stroke="#007AFF" stroke-opacity="0.8" stroke-width="1.5" stroke-dasharray="6 4"/>
-          <circle cx="16" cy="160" r="4" fill="#FFFFFF" fill-opacity="0.95" stroke="#007AFF" stroke-opacity="0.95" stroke-width="1"/>
-          <circle cx="151" cy="136" r="4.5" fill="#FFFFFF" fill-opacity="0.95" stroke="#007AFF" stroke-opacity="0.95" stroke-width="1"/>
-          <circle cx="284" cy="160" r="4" fill="#FFFFFF" fill-opacity="0.95" stroke="#007AFF" stroke-opacity="0.95" stroke-width="1"/>
-        </svg>
+    <div class="four-grid">
+      <div class="card f-card">
+        <div class="card-head">
+          <div><div class="card-title">Marquee & Lasso Select</div><div class="card-desc">Press V for box select, V again for free-form lasso; V×2 or Ctrl+A selects all</div></div>
+          <kbd>V</kbd>
+        </div>
+        <div class="viz-box">
+          <svg viewBox="0 0 320 260" width="100%" height="260">
+            <!-- Marquee selection frame copied from useDrawing.drawSelectionOverlay -->
+            <line x1="160" y1="36" x2="160" y2="66" stroke="#007AFF" stroke-width="1.5"/>
+            <circle cx="160" cy="34" r="6" fill="#FFFFFF" stroke="#007AFF" stroke-width="2"/>
+            <rect x="64" y="66" width="192" height="106" fill="rgba(0,122,255,0.08)" stroke="#007AFF" stroke-width="1.6" stroke-dasharray="6 4"/>
+            <ellipse cx="160" cy="119" rx="76" ry="38" fill="none" stroke="#34C759" stroke-width="3.4" stroke-dasharray="11 8" stroke-linecap="round"/>
+            <rect x="60" y="62" width="8" height="8" fill="#FFFFFF" stroke="#007AFF" stroke-width="1.5"/>
+            <rect x="252" y="62" width="8" height="8" fill="#FFFFFF" stroke="#007AFF" stroke-width="1.5"/>
+            <rect x="60" y="168" width="8" height="8" fill="#FFFFFF" stroke="#007AFF" stroke-width="1.5"/>
+            <rect x="252" y="168" width="8" height="8" fill="#FFFFFF" stroke="#007AFF" stroke-width="1.5"/>
+            <!-- Free-form lasso hint underneath -->
+            <path d="M 88 214 C 92 192, 162 190, 210 202 C 254 212, 242 238, 174 238 C 118 238, 84 230, 88 214 Z" fill="rgba(59,100,252,0.14)" stroke="#6e8fff" stroke-width="1.8" stroke-dasharray="5 4"/>
+          </svg>
+        </div>
+        <div class="card-foot">Shift lock aspect/angle · Alt center resize · Delete to remove</div>
       </div>
-      <div class="shape-caption">After straightening, drag the midpoint dot to bend it back into an arc</div>
-    </div>
 
-    <!-- 3. Text outline -->
-    <div class="shape-card">
-      <div class="shape-card-head"><h3>Text outline</h3><div class="shape-key">5 sizes</div></div>
-      <div class="shape-card-desc">Auto-picks the opposite color so text reads on both dark and light backgrounds</div>
-      <div class="shape-demo">
-        <svg width="300" height="200" viewBox="0 0 300 200" fill="none">
-          <rect x="8" y="8" width="284" height="70" rx="10" fill="#17171B"/>
-          <text x="150" y="55" text-anchor="middle" font-family="inherit" font-size="32" font-weight="700" fill="#FF3B30" stroke="#FFFFFF" stroke-width="6" stroke-linejoin="round" paint-order="stroke">Text outline</text>
-          <circle cx="26" cy="26" r="4" fill="#FFFFFF" fill-opacity="0.9" stroke="#007AFF" stroke-width="1.2"/>
-          <rect x="8" y="92" width="284" height="70" rx="10" fill="#FBFAF7"/>
-          <text x="150" y="139" text-anchor="middle" font-family="inherit" font-size="32" font-weight="700" fill="#FF3B30" stroke="#17171B" stroke-width="6" stroke-linejoin="round" paint-order="stroke">Text outline</text>
-          <circle cx="26" cy="110" r="4" fill="#17171B" fill-opacity="0.9" stroke="#007AFF" stroke-width="1.2"/>
-          <g font-family="inherit" font-size="13" fill="rgba(255,255,255,0.4)" text-anchor="middle">
-            <text x="38" y="188" stroke="#FFFFFF" stroke-width="1" stroke-opacity="0.3" paint-order="stroke">1</text>
-            <text x="90" y="188" stroke="#FFFFFF" stroke-width="2" stroke-opacity="0.3" paint-order="stroke">2</text>
-            <text x="142" y="188" stroke="#FFFFFF" stroke-width="3" stroke-opacity="0.3" paint-order="stroke">3</text>
-            <text x="194" y="188" stroke="#FFFFFF" stroke-width="5" stroke-opacity="0.3" paint-order="stroke">5</text>
-            <text x="246" y="188" stroke="#FFFFFF" stroke-width="8" stroke-opacity="0.3" paint-order="stroke">8</text>
-          </g>
-        </svg>
+      <div class="card f-card">
+        <div class="card-head">
+          <div><div class="card-title">Hold to Straighten</div><div class="card-desc">Pause 0.5s while drawing to snap gentle arcs straight; drag midpoint to curve</div></div>
+          <kbd class="sm">0.5s</kbd>
+        </div>
+        <div class="viz-box">
+          <svg viewBox="0 0 320 260" width="100%" height="260">
+            <text x="32" y="68" fill="#8b9bb4" font-size="13">Gentle arc</text>
+            <path d="M 32 96 Q 82 82, 134 98" fill="none" stroke="#FF3B30" stroke-width="4" stroke-linecap="round"/>
+            <text x="150" y="100" fill="#64748b" font-size="18">→</text>
+            <text x="180" y="68" fill="#8b9bb4" font-size="13">Hold 0.5s → straight</text>
+            <line x1="180" y1="95" x2="290" y2="95" stroke="#FF3B30" stroke-width="4" stroke-linecap="round"/>
+            <!-- Midpoint bend -->
+            <rect x="30" y="148" width="260" height="72" rx="6" fill="none" stroke="#007AFF" stroke-width="1.4" stroke-dasharray="6 4"/>
+            <path d="M 48 198 Q 160 154, 272 198" fill="none" stroke="#FF3B30" stroke-width="4" stroke-linecap="round"/>
+            <circle cx="48" cy="198" r="5" fill="#FFFFFF" stroke="#007AFF" stroke-width="2"/>
+            <circle cx="160" cy="176" r="6" fill="#FFFFFF" stroke="#007AFF" stroke-width="2.5"/>
+            <circle cx="272" cy="198" r="5" fill="#FFFFFF" stroke="#007AFF" stroke-width="2"/>
+          </svg>
+        </div>
+        <div class="card-foot">Waves & corners stay hand-drawn; hold Alt for instant straight lines</div>
       </div>
-      <div class="shape-caption">1 / 2 / 3 / 5 / 8 px widths, custom color</div>
-    </div>
 
-    <!-- 4. Click-through -->
-    <div class="shape-card">
-      <div class="shape-card-head"><h3>Click-through</h3><div class="shape-key">X</div></div>
-      <div class="shape-card-desc">The annotation layer stops catching the mouse, so you can operate the window underneath</div>
-      <div class="shape-demo">
-        <svg width="300" height="200" viewBox="0 0 300 200" fill="none">
-          <rect x="6" y="6" width="138" height="128" rx="10" fill="#101018" stroke="#007AFF" stroke-width="1.5" stroke-dasharray="6 4"/>
-          <rect x="20" y="24" width="110" height="94" rx="6" fill="#1C1C22" stroke="rgba(255,255,255,0.08)"/>
-          <rect x="20" y="24" width="110" height="16" rx="6" fill="rgba(255,255,255,0.06)"/>
-          <rect x="32" y="52" width="60" height="6" rx="3" fill="rgba(255,255,255,0.10)"/>
-          <rect x="32" y="66" width="84" height="6" rx="3" fill="rgba(255,255,255,0.10)"/>
-          <rect x="32" y="88" width="52" height="18" rx="4" fill="rgba(0,122,255,0.35)"/>
-          <ellipse cx="104" cy="86" rx="20" ry="13" stroke="#FF3B30" stroke-width="2.6" stroke-dasharray="10 7.5"/>
-          <path d="M132,108 l10,10 M142,108 l-10,10" stroke="#FF3B30" stroke-width="2.2" stroke-linecap="round"/>
-          <text x="75" y="154" text-anchor="middle" font-family="inherit" font-size="12" fill="rgba(255,255,255,0.45)">Annotating · clicks blocked</text>
-
-          <rect x="156" y="6" width="138" height="128" rx="10" fill="#101018" stroke="rgba(255,255,255,0.08)"/>
-          <rect x="170" y="24" width="110" height="94" rx="6" fill="#1C1C22" stroke="rgba(255,255,255,0.08)"/>
-          <rect x="170" y="24" width="110" height="16" rx="6" fill="rgba(255,255,255,0.06)"/>
-          <rect x="182" y="52" width="60" height="6" rx="3" fill="rgba(255,255,255,0.10)"/>
-          <rect x="182" y="66" width="84" height="6" rx="3" fill="rgba(255,255,255,0.10)"/>
-          <rect x="182" y="88" width="52" height="18" rx="4" fill="#007AFF"/>
-          <ellipse cx="254" cy="86" rx="20" ry="13" stroke="#FF3B30" stroke-width="2.6" stroke-dasharray="10 7.5" opacity="0.55"/>
-          <path d="M202,92 l0,17 l5,-4.5 l3.5,7 l4,-2 l-3.5,-6.5 l6,0 z" fill="#FFFFFF" stroke="#17171B" stroke-width="1.2" stroke-linejoin="round"/>
-          <text x="225" y="154" text-anchor="middle" font-family="inherit" font-size="12" fill="rgba(255,255,255,0.45)">Click-through · clicks land</text>
-        </svg>
+      <div class="card f-card">
+        <div class="card-head">
+          <div><div class="card-title">Auto-Contrast Outline</div><div class="card-desc">Text automatically gets a contrasting outline so labels stay readable anywhere</div></div>
+          <kbd>T</kbd>
+        </div>
+        <div class="viz-box">
+          <svg viewBox="0 0 320 260" width="100%" height="260">
+            <rect x="22" y="42" width="276" height="68" rx="12" fill="#111622" stroke="rgba(255,255,255,0.12)"/>
+            <text x="160" y="88" text-anchor="middle" fill="#FF3B30" stroke="#FFFFFF" stroke-width="5.5" paint-order="stroke" font-size="32" font-weight="800">Annotation</text>
+            <rect x="22" y="124" width="276" height="68" rx="12" fill="#f8fafc"/>
+            <text x="160" y="170" text-anchor="middle" fill="#FF3B30" stroke="#0f172a" stroke-width="5.5" paint-order="stroke" font-size="32" font-weight="800">Annotation</text>
+            <g transform="translate(0, 224)" font-family="Cascadia Mono, monospace" font-size="13" text-anchor="middle">
+              <text x="64" fill="#64748b">1</text>
+              <text x="112" fill="#64748b">2</text>
+              <text x="160" fill="#93b0ff" font-weight="700">3</text>
+              <text x="208" fill="#64748b">5</text>
+              <text x="256" fill="#64748b">8</text>
+            </g>
+          </svg>
+        </div>
+        <div class="card-foot">5 outline widths (1 / 2 / 3 / 5 / 8 px) with custom color option</div>
       </div>
-      <div class="shape-caption">Press X to resume editing; two Esc tuck it away, ink is always kept</div>
+
+      <div class="card f-card">
+        <div class="card-head">
+          <div><div class="card-title">Click-Through Mode</div><div class="card-desc">Press X or ` to interact with apps underneath while keeping annotations visible</div></div>
+          <kbd>X</kbd>
+        </div>
+        <div class="viz-box">
+          <svg viewBox="0 0 320 260" width="100%" height="260">
+            <!-- Left: Drawing -->
+            <rect x="16" y="42" width="134" height="140" rx="12" fill="#121826" stroke="#007AFF" stroke-width="1.6" stroke-dasharray="6 4"/>
+            <rect x="34" y="66" width="76" height="10" rx="5" fill="#334155"/>
+            <rect x="34" y="86" width="56" height="10" rx="5" fill="#1e293b"/>
+            <rect x="34" y="128" width="66" height="24" rx="6" fill="#1e3a5f"/>
+            <ellipse cx="110" cy="112" rx="22" ry="18" fill="none" stroke="#FF3B30" stroke-width="2.5" stroke-dasharray="6 4"/>
+            <text x="83" y="210" text-anchor="middle" fill="#8b9bb4" font-size="12">Drawing · captures input</text>
+            <!-- Right: Click-through -->
+            <rect x="170" y="42" width="134" height="140" rx="12" fill="#121826" stroke="rgba(255,255,255,0.14)" stroke-width="1.5"/>
+            <rect x="188" y="66" width="76" height="10" rx="5" fill="#334155"/>
+            <rect x="188" y="86" width="56" height="10" rx="5" fill="#1e293b"/>
+            <rect x="188" y="128" width="66" height="24" rx="6" fill="#007AFF"/>
+            <ellipse cx="264" cy="112" rx="22" ry="18" fill="none" stroke="#FF3B30" stroke-width="2.5" stroke-dasharray="6 4"/>
+            <!-- Pointer clicking button -->
+            <path d="M 218 136 L 218 162 L 225 156 L 231 168 L 236 165 L 230 153 L 239 152 Z" fill="#FFFFFF" stroke="#0f172a" stroke-width="1.5"/>
+            <text x="237" y="210" text-anchor="middle" fill="#93b0ff" font-size="12" font-weight="650">Click-through · reaches app</text>
+          </svg>
+        </div>
+        <div class="card-foot">Global Ctrl+Shift+X toggles anytime; Esc twice tucks ink away</div>
+      </div>
     </div>
   </div>
-
-<!-- Taskbar -->
-<div class="taskbar">
-  <div class="taskbar-icon">
-    <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><rect x="1" y="1" width="8" height="8" rx="1"/><rect x="11" y="1" width="8" height="8" rx="1"/><rect x="1" y="11" width="8" height="8" rx="1"/><rect x="11" y="11" width="8" height="8" rx="1"/></svg>
+    <div class="brand-mark"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="17" height="17" aria-hidden="true"><path fill="#6e92ff" d="M659.456 412.928l-6.058667-6.058667a233.6 233.6 0 0 0-101.973333-57.557333c-124.032-33.194667-243.157333 37.12-276.992 163.413333-1.834667 6.826667-2.816 14.506667-4.437333 33.749334-6.570667 79.786667-25.344 139.306667-76.8 199.68 96.426667 37.888 210.688 64.597333 297.557333 64.597333a234.88 234.88 0 0 0 227.114667-293.546667 234.538667 234.538667 0 0 0-58.410667-104.277333zM567.04 265.216l210.730667-163.84a42.666667 42.666667 0 0 1 56.32 3.456l127.786666 127.744a42.666667 42.666667 0 0 1 3.498667 56.362667l-163.84 210.688a320.170667 320.170667 0 0 1-310.741333 396.458666C341.333333 896.085333 149.333333 832 42.666667 768c169.813333-128 130.005333-205.226667 149.333333-277.333333 45.141333-168.533333 206.592-266.965333 374.997333-225.450667h0.042667z m145.621333 80.213333c2.773333 2.645333 5.546667 5.418667 8.234667 8.234667l48.426667 48.384 105.6-135.765333-74.496-74.496-135.765334 105.6 48 48z"/></svg><span>MarkerOn</span></div>
+    
+    <div class="taskbar" aria-hidden="true">
+      <!-- Windows Start -->
+      <div class="tb-icon">
+        <svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor">
+          <rect x="1" y="1" width="7.2" height="7.2" rx="1"/>
+          <rect x="9.8" y="1" width="7.2" height="7.2" rx="1"/>
+          <rect x="1" y="9.8" width="7.2" height="7.2" rx="1"/>
+          <rect x="9.8" y="9.8" width="7.2" height="7.2" rx="1"/>
+        </svg>
+      </div>
+      <!-- Search -->
+      <div class="tb-icon">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/>
+        </svg>
+      </div>
+      <!-- Active Workspace Window -->
+      <div class="tb-icon active">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+          <rect x="3" y="4" width="18" height="15" rx="2.5"/><line x1="3" y1="9" x2="21" y2="9"/>
+        </svg>
+      </div>
+      <!-- Browser -->
+      <div class="tb-icon">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+          <circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>
+        </svg>
+      </div>
+      <!-- System Tray + MarkerOn Tray Icon + Clock -->
+      <div class="tb-tray">
+        <div class="tb-tray-app"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="15" height="15" aria-hidden="true"><path fill="#6e92ff" d="M659.456 412.928l-6.058667-6.058667a233.6 233.6 0 0 0-101.973333-57.557333c-124.032-33.194667-243.157333 37.12-276.992 163.413333-1.834667 6.826667-2.816 14.506667-4.437333 33.749334-6.570667 79.786667-25.344 139.306667-76.8 199.68 96.426667 37.888 210.688 64.597333 297.557333 64.597333a234.88 234.88 0 0 0 227.114667-293.546667 234.538667 234.538667 0 0 0-58.410667-104.277333zM567.04 265.216l210.730667-163.84a42.666667 42.666667 0 0 1 56.32 3.456l127.786666 127.744a42.666667 42.666667 0 0 1 3.498667 56.362667l-163.84 210.688a320.170667 320.170667 0 0 1-310.741333 396.458666C341.333333 896.085333 149.333333 832 42.666667 768c169.813333-128 130.005333-205.226667 149.333333-277.333333 45.141333-168.533333 206.592-266.965333 374.997333-225.450667h0.042667z m145.621333 80.213333c2.773333 2.645333 5.546667 5.418667 8.234667 8.234667l48.426667 48.384 105.6-135.765333-74.496-74.496-135.765334 105.6 48 48z"/></svg></div>
+        <div class="tb-clock"><span>2:30 PM</span><span>12/17/2026</span></div>
+      </div>
+    </div>
   </div>
-  <div class="taskbar-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></div>
-  <div class="taskbar-icon active"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/></svg></div>
-  <div class="taskbar-icon active"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><ellipse cx="12" cy="12" rx="5" ry="10"/></svg></div>
-  <div class="taskbar-time">
-    <div>15:42</div>
-    <div style="font-size:11px;">2026/4/10</div>
-  </div>
-</div>
-
-<!-- MarkerOn Branding -->
-<div class="markeron-brand">
-  <svg viewBox="0 0 1024 1024" fill="currentColor"><path d="M659.498667 412.8l-6.101334-6.058667a233.6 233.6 0 0 0-101.973333-57.557333c-124.032-33.237333-243.157333 37.077333-276.992 163.413333-1.834667 6.826667-2.816 14.506667-4.437333 33.749334-6.570667 79.786667-25.344 139.306667-76.8 199.68 96.426667 37.888 210.688 64.597333 297.557333 64.597333a234.88 234.88 0 0 0 226.56-174.037333 234.538667 234.538667 0 0 0-57.856-223.786667z m-92.501334-147.712l210.730667-163.925333a42.666667 42.666667 0 0 1 56.32 3.541333l127.786667 127.744a42.666667 42.666667 0 0 1 3.498666 56.32l-163.84 210.730667a320.213333 320.213333 0 0 1-310.741333 396.458666C341.333333 895.957333 149.333333 831.872 42.666667 767.872c169.813333-128 130.005333-205.226667 149.333333-277.333333 45.141333-168.533333 206.592-267.008 374.997333-225.450667zM712.533333 345.258667c2.816 2.688 5.546667 5.461333 8.277334 8.234666L769.28 401.92l105.6-135.765333-74.496-74.496-135.765333 105.6L712.533333 345.258667z"/></svg>
-  MarkerOn
-</div>
-
-<script>
-(function fitToScreen() {
-  var s = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
-  var ox = (window.innerWidth - 1920 * s) / 2;
-  var oy = (window.innerHeight - 1080 * s) / 2;
-  document.body.style.transformOrigin = 'top left';
-  document.body.style.transform = 'translate(' + ox + 'px,' + oy + 'px) scale(' + s + ')';
-  document.documentElement.style.setProperty('--ox', (ox / s) + 'px');
-  document.documentElement.style.setProperty('--oy', (oy / s) + 'px');
-  window.addEventListener('resize', fitToScreen);
-})();
-</script>
 </body>
 </html>

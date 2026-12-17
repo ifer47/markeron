@@ -1,0 +1,475 @@
+/* MarkerOn Studio Marketing Design System — 1920×1080 @ 1.5× (2880×1620)
+ * Luminous Desktop Glass & Editorial Depth aesthetic with authentic Windows 11 taskbar.
+ */
+:root {
+  --bg-0: #060b18;
+  --bg-1: #0b142c;
+  --bg-2: #112046;
+  --surface: rgba(17, 26, 48, 0.78);
+  --surface-strong: rgba(21, 31, 56, 0.9);
+  --surface-subtle: rgba(255, 255, 255, 0.04);
+  --line: rgba(255, 255, 255, 0.1);
+  --line-strong: rgba(255, 255, 255, 0.17);
+  --specular: rgba(255, 255, 255, 0.11);
+
+  --ink: #f8fafc;
+  --ink-2: #dbe4f3;
+  --muted: #93a4c0;
+  --faint: #6c7d99;
+
+  --brand: #3b64fc;
+  --brand-soft: #6e92ff;
+  --brand-glow: rgba(59, 100, 252, 0.34);
+
+  /* Authentic MarkerOn COLOR_PALETTE */
+  --c-red: #ff3b30;
+  --c-orange: #ff6b35;
+  --c-yellow: #ffcc02;
+  --c-green: #34c759;
+  --c-blue: #007aff;
+  --c-purple: #5856d6;
+
+  --font-sans:
+    'Segoe UI Variable Display', 'Segoe UI', -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC',
+    'HarmonyOS Sans SC', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
+  --font-mono: 'Cascadia Mono', 'SF Mono', ui-monospace, Consolas, monospace;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  width: 1920px;
+  height: 1080px;
+  overflow: hidden;
+  background: var(--bg-0);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+.canvas {
+  position: relative;
+  width: 1920px;
+  height: 1080px;
+  overflow: hidden;
+  /* Rich luminous sapphire-navy desktop wallpaper with directional studio bloom */
+  background:
+    radial-gradient(1100px 680px at 50% 42%, rgba(44, 88, 224, 0.34), transparent 66%),
+    radial-gradient(880px 560px at 18% 18%, rgba(59, 100, 252, 0.2), transparent 62%),
+    radial-gradient(860px 580px at 84% 78%, rgba(88, 86, 214, 0.22), transparent 64%),
+    radial-gradient(640px 420px at 14% 84%, rgba(0, 122, 255, 0.16), transparent 60%),
+    linear-gradient(155deg, #050a16 0%, #0b1634 48%, #071024 100%);
+  display: flex;
+  flex-direction: column;
+}
+
+/* Subtle architectural dot grid fading into the vignette */
+.canvas::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 48px 0;
+  background-image: radial-gradient(rgba(165, 188, 232, 0.12) 1px, transparent 1px);
+  background-size: 30px 30px;
+  mask-image: radial-gradient(ellipse 84% 78% at 50% 46%, #000 32%, transparent 100%);
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* Subtle top specular hairline */
+.canvas::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 180px;
+  right: 180px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(124, 158, 255, 0.55), transparent);
+  pointer-events: none;
+  z-index: 3;
+}
+
+/* Ambient hand-drawn MarkerOn ink strokes in outer negative space */
+.ambient-ink {
+  position: absolute;
+  inset: 0 0 48px 0;
+  width: 1920px;
+  height: 1032px;
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* Main stage optically centered above the 48px Windows 11 taskbar */
+.stage {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 46px 86px 76px;
+}
+
+/* Header block */
+.header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 24px;
+  margin-bottom: 40px;
+}
+
+.header.left {
+  align-items: flex-start;
+  text-align: left;
+  gap: 22px;
+  margin-bottom: 36px;
+}
+
+.eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(59, 100, 252, 0.16);
+  border: 1px solid rgba(118, 152, 255, 0.34);
+  color: #a3beff;
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  box-shadow: 0 4px 18px rgba(59, 100, 252, 0.18);
+}
+
+.eyebrow .dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--brand-soft);
+  box-shadow: 0 0 10px var(--brand);
+}
+
+.title {
+  font-size: 52px;
+  font-weight: 780;
+  line-height: 1.14;
+  letter-spacing: -0.025em;
+  color: var(--ink);
+  text-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
+}
+
+.subtitle {
+  font-size: 19px;
+  font-weight: 420;
+  line-height: 1.5;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.header.left .subtitle {
+  justify-content: flex-start;
+}
+
+/* Tactile keycaps */
+kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  flex-shrink: 0;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-bottom: 2px solid rgba(0, 0, 0, 0.55);
+  color: #e2e8f0;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  vertical-align: middle;
+}
+
+kbd.sm {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  font-size: 12px;
+  border-radius: 5px;
+}
+
+kbd.accent {
+  background: rgba(59, 100, 252, 0.26);
+  border-color: rgba(118, 152, 255, 0.48);
+  color: #d4e2ff;
+}
+
+/* Elevated glass card */
+.card {
+  position: relative;
+  border-radius: 20px;
+  background: linear-gradient(180deg, rgba(24, 36, 66, 0.78) 0%, rgba(13, 21, 40, 0.88) 100%);
+  border: 1px solid var(--line);
+  box-shadow:
+    inset 0 1px 0 var(--specular),
+    0 26px 60px -24px rgba(0, 0, 0, 0.75);
+  backdrop-filter: blur(16px);
+}
+
+.card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.card-title {
+  font-size: 20px;
+  font-weight: 680;
+  color: var(--ink);
+  letter-spacing: -0.01em;
+}
+
+.card-desc {
+  margin-top: 8px;
+  font-size: 14px;
+  line-height: 1.56;
+  color: var(--muted);
+}
+
+.card-foot {
+  font-size: 13px;
+  color: var(--faint);
+  padding-top: 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+/* Reusable DOM-anchored annotation primitives (zero drift across zh/en) */
+.hl-yellow {
+  position: relative;
+  display: inline;
+  background: linear-gradient(
+    180deg,
+    transparent 8%,
+    rgba(255, 204, 2, 0.44) 8%,
+    rgba(255, 204, 2, 0.44) 94%,
+    transparent 94%
+  );
+  padding: 2px 6px;
+  margin: 0 -4px;
+  border-radius: 5px;
+  box-decoration-break: clone;
+}
+
+.hl-orange {
+  position: relative;
+  display: inline;
+  background: linear-gradient(
+    180deg,
+    transparent 8%,
+    rgba(255, 107, 53, 0.3) 8%,
+    rgba(255, 107, 53, 0.3) 94%,
+    transparent 94%
+  );
+  padding: 2px 6px;
+  margin: 0 -4px;
+  border-radius: 5px;
+  box-decoration-break: clone;
+}
+
+.stamp-dot {
+  position: absolute;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 800;
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+  z-index: 5;
+}
+
+.mosaic-inline {
+  display: inline-block;
+  vertical-align: middle;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background-image:
+    linear-gradient(90deg, #475569 0 14px, #94a3b8 14px 28px, #64748b 28px 42px, #cbd5e1 42px 56px, #334155 56px 70px),
+    linear-gradient(90deg, #94a3b8 0 14px, #334155 14px 28px, #cbd5e1 28px 42px, #475569 42px 56px, #64748b 56px 70px);
+  background-size:
+    70px 50%,
+    70px 50%;
+  background-position:
+    0 0,
+    0 100%;
+  background-repeat: repeat-x;
+}
+
+/* Subtle brand watermark above taskbar on right */
+.brand-mark {
+  position: absolute;
+  right: 32px;
+  bottom: 62px;
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: rgba(186, 204, 238, 0.56);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.brand-mark svg {
+  width: 17px;
+  height: 17px;
+  display: block;
+}
+
+/* Authentic Windows 11 Acrylic Taskbar */
+.taskbar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 48px;
+  z-index: 100;
+  background: rgba(20, 24, 34, 0.86);
+  backdrop-filter: blur(24px);
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.tb-icon {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(241, 245, 249, 0.88);
+}
+
+.tb-icon.active {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.tb-icon.active::after {
+  content: '';
+  position: absolute;
+  bottom: 3px;
+  width: 16px;
+  height: 3px;
+  border-radius: 99px;
+  background: #60a5fa;
+}
+
+.tb-tray {
+  position: absolute;
+  right: 18px;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  color: rgba(226, 232, 240, 0.82);
+}
+
+.tb-tray-app {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  background: rgba(59, 100, 252, 0.18);
+  border: 1px solid rgba(110, 143, 255, 0.32);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tb-clock {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 1.25;
+  font-size: 11.5px;
+  color: rgba(226, 232, 240, 0.85);
+}
+
+/* Realistic clean desktop window mockup */
+.app-window {
+  border-radius: 16px;
+  background: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow:
+    0 36px 90px -18px rgba(0, 0, 0, 0.78),
+    0 0 0 1px rgba(15, 23, 42, 0.35);
+  overflow: hidden;
+  color: #0f172a;
+}
+
+.app-chrome {
+  height: 40px;
+  background: #161b26;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  padding: 0 16px;
+  gap: 12px;
+  color: #94a3b8;
+  font-size: 13px;
+}
+
+.win-dots {
+  display: flex;
+  gap: 7px;
+}
+
+.win-dots i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  display: block;
+}
+
+.win-dots i:nth-child(1) {
+  background: #ff5f57;
+}
+.win-dots i:nth-child(2) {
+  background: #febc2e;
+}
+.win-dots i:nth-child(3) {
+  background: #28c840;
+}
+
+.app-url {
+  margin-left: 8px;
+  padding: 4px 12px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #cbd5e1;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}

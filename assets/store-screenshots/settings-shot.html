@@ -16,6 +16,8 @@
     -->
     <script>
       ;(function () {
+        const locale = new URLSearchParams(location.search).get('locale') || 'zh-CN'
+        localStorage.setItem('markeron-locale', locale)
         let cbId = 0
         const config = {
           configVersion: 3,
@@ -23,10 +25,13 @@
             toggleDrawing: 'Ctrl+Shift+D',
             clearDrawing: 'Ctrl+Shift+C',
             togglePenetration: 'Ctrl+Shift+X',
+            screenshot: 'Alt+S',
+            pinFromClipboard: 'Alt+D',
+            zoom: 'Alt+Shift+Z',
           },
           general: {
             dragMode: 'modifier',
-            locale: new URLSearchParams(location.search).get('locale') || 'zh-CN',
+            locale,
             preserveDrawings: true,
             whiteboardPreserveDrawings: true,
             angleSnapStep: 15,
@@ -34,7 +39,9 @@
             whiteboardBackground: 'white',
             eraserMode: 'stroke',
             laserMode: 'trail',
-            autoRevertToPen: true,
+            inkTaper: true,
+            guideLines: false,
+            autoRevertToPen: false,
             autoStart: true,
             theme: 'dark',
           },

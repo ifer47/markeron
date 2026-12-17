@@ -1,404 +1,138 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=1920, height=1080">
-<title>MarkerOn - Keyboard Shortcuts</title>
-<style>
-* { margin: 0; padding: 0; box-sizing: border-box; }
-html {
-  overflow: hidden; height: 100vh;
-  background:
-    radial-gradient(ellipse 80% 60% at 30% 70%, rgba(20, 60, 120, 0.7) 0%, transparent 70%),
-    radial-gradient(ellipse 60% 50% at 70% 40%, rgba(40, 80, 160, 0.5) 0%, transparent 60%),
-    radial-gradient(ellipse 90% 80% at 50% 50%, rgba(10, 30, 80, 0.8) 0%, transparent 80%),
-    linear-gradient(135deg, #0a0e1a 0%, #0d1528 30%, #111d3a 60%, #0a1020 100%);
-}
-body {
-  width: 1920px;
-  height: 1080px;
-  /* overflow: hidden; */
-  font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
-  background: transparent;
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 60px 120px 40px;
-}
-.desktop-bg {
-  display: none;
-}
+  <meta charset="UTF-8" />
+  <title>MarkerOn — 快捷键一览</title>
+  <link rel="stylesheet" href="./studio.css" />
+  <style>
 
-.header {
-  text-align: center;
-  margin-bottom: 50px;
-}
-.header .accent-line {
-  width: 40px;
-  height: 4px;
-  background: #FF3B30;
-  border-radius: 2px;
-  margin: 0 auto 20px;
-}
-.header h1 {
-  font-size: 44px;
-  font-weight: 700;
-  color: #fff;
-  letter-spacing: 2px;
-  margin-bottom: 14px;
-}
-.header .subtitle {
-  font-size: 16px;
-  color: rgba(255,255,255,0.35);
-}
-
-.shortcuts-layout {
-  display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
-  gap: 24px;
-  width: 1360px;
-}
-
-.shortcut-group {
-  background: rgba(255,255,255,0.03);
-  border: 1px solid rgba(255,255,255,0.06);
-  border-radius: 16px;
-  padding: 22px 28px;
-}
-.group-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 16px;
-  font-size: 15px;
-  font-weight: 600;
-  color: rgba(255,255,255,0.9);
-}
-.group-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-}
-
-.shortcut-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 6px 0;
-  border-bottom: 1px solid rgba(255,255,255,0.04);
-}
-.shortcut-item:last-child { border-bottom: none; }
-
-.key-combo {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: rgba(255,255,255,0.7);
-  font-size: 13px;
-}
-kbd {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 32px;
-  height: 28px;
-  padding: 0 8px;
-  background: rgba(255,255,255,0.07);
-  border: 1px solid rgba(255,255,255,0.1);
-  border-radius: 6px;
-  font-family: "Microsoft YaHei", sans-serif;
-  font-size: 12px;
-  color: rgba(255,255,255,0.7);
-  font-weight: 500;
-  box-shadow: 0 1px 2px rgba(0,0,0,0.2);
-}
-.key-separator {
-  color: rgba(255,255,255,0.2);
-  font-size: 12px;
-}
-.shortcut-desc {
-  font-size: 13px;
-  color: rgba(255,255,255,0.4);
-}
-
-/* Bottom note */
-.bottom-note {
-  margin-top: auto;
-  margin-bottom: 24px;
-  font-size: 13px;
-  color: rgba(255,255,255,0.2);
-  text-align: center;
-}
-
-/* Windows 11 Taskbar */
-.taskbar {
-  position: absolute;
-  bottom: calc(-1 * var(--oy, 0px));
-  left: calc(-1 * var(--ox, 0px));
-  right: calc(-1 * var(--ox, 0px));
-  height: 48px;
-  background: rgba(32, 32, 32, 0.85);
-  backdrop-filter: blur(20px);
-  border-top: 1px solid rgba(255,255,255,0.08);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  z-index: 1;
-}
-.taskbar-icon {
-  width: 40px;
-  height: 40px;
-  border-radius: 4px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: rgba(255,255,255,0.9);
-  position: relative;
-}
-.taskbar-icon.active { background: rgba(255,255,255,0.08); }
-.taskbar-icon.active::after {
-  content: '';
-  position: absolute;
-  bottom: 4px;
-  width: 16px;
-  height: 3px;
-  border-radius: 2px;
-  background: #60cdff;
-}
-.taskbar-time {
-  position: absolute;
-  right: 16px;
-  color: rgba(255,255,255,0.9);
-  font-size: 12px;
-  text-align: right;
-  line-height: 1.4;
-}
-
-/* MarkerOn branding */
-.markeron-brand {
-  position: absolute;
-  bottom: calc(70px - var(--oy, 0px));
-  right: calc(40px - var(--ox, 0px));
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: rgba(255,255,255,0.25);
-  font-size: 13px;
-  z-index: 100;
-}
-.markeron-brand svg { width: 16px; height: 16px; }
-</style>
+    .s4-stage { padding: 38px 72px 70px; }
+    .sc-grid {
+      flex: 1; display: grid; grid-template-columns: 1fr 1.04fr 1fr; gap: 18px;
+      width: 100%; max-width: 1776px; margin: 0 auto;
+    }
+    .sc-col { display: flex; flex-direction: column; gap: 18px; }
+    .sc-card { padding: 20px 22px; display: flex; flex-direction: column; }
+    .sc-col > .sc-card:last-child { flex: 1; }
+    .sc-head {
+      display: flex; align-items: center; gap: 10px;
+      font-size: 16px; font-weight: 700; color: var(--ink); margin-bottom: 12px;
+    }
+    .sc-head i { width: 8px; height: 8px; border-radius: 50%; display: block; }
+    .sc-rows { display: flex; flex-direction: column; }
+    .sc-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 8.5px 0; border-top: 1px solid rgba(255, 255, 255, 0.055);
+    }
+    .sc-row:first-child { border-top: none; }
+    .sc-k { display: flex; align-items: center; gap: 4px; color: #94a3b8; font-size: 12px; flex-shrink: 0; }
+    .sc-d { font-size: 13.5px; color: #cbd5e1; text-align: right; }
+    .bottom-strip {
+      width: 100%; max-width: 1776px; margin: 14px auto 0;
+      display: grid; grid-template-columns: 1fr 1fr; gap: 18px;
+    }
+    .strip-item {
+      padding: 11px 18px; border-radius: 12px;
+      background: rgba(59, 100, 252, 0.1); border: 1px solid rgba(110, 143, 255, 0.24);
+      font-size: 13px; color: #c7d7ff; text-align: center; font-weight: 520;
+    }
+  
+  </style>
 </head>
 <body>
-
-<div class="desktop-bg"></div>
-
-<div class="header">
-  <div class="accent-line"></div>
-  <h1>全键盘操作，效率翻倍</h1>
-  <div class="subtitle">覆盖标注模式全流程，无需离开键盘</div>
-</div>
-
-<div class="shortcuts-layout">
-  <!-- Column 1: Global & Operations -->
-  <div style="display:flex; flex-direction:column; gap:20px;">
-    <div class="shortcut-group">
-      <div class="group-title"><div class="group-dot" style="background:#FF3B30;"></div> 全局快捷键</div>
-      <div class="shortcut-item">
-        <div class="key-combo"><kbd>Ctrl</kbd><span class="key-separator">+</span><kbd>Shift</kbd><span class="key-separator">+</span><kbd>D</kbd></div>
-        <span class="shortcut-desc">开启 / 退出标注模式</span>
-      </div>
-      <div class="shortcut-item">
-        <div class="key-combo"><kbd>Ctrl</kbd><span class="key-separator">+</span><kbd>Shift</kbd><span class="key-separator">+</span><kbd>X</kbd></div>
-        <span class="shortcut-desc">切换穿透模式</span>
-      </div>
-      <div class="shortcut-item">
-        <div class="key-combo"><kbd>Ctrl</kbd><span class="key-separator">+</span><kbd>Shift</kbd><span class="key-separator">+</span><kbd>C</kbd></div>
-        <span class="shortcut-desc">清除所有标注（可撤销）</span>
-      </div>
-      <div class="shortcut-item">
-        <div class="key-combo"><kbd>Alt</kbd><span class="key-separator">+</span><kbd>S</kbd></div>
-        <span class="shortcut-desc">截图 — 框选区域</span>
-      </div>
-      <div class="shortcut-item">
-        <div class="key-combo"><kbd>Alt</kbd><span class="key-separator">+</span><kbd>D</kbd></div>
-        <span class="shortcut-desc">贴图 — 剪贴板图片</span>
+  <div class="canvas">
+    
+    
+  <div class="stage s4-stage">
+    <div class="header" style="margin-bottom:28px;gap:20px">
+      <div class="eyebrow"><span class="dot"></span>KEYBOARD-FIRST WORKFLOW</div>
+      <h1 class="title" style="font-size:46px">全键盘操控，效率翻倍</h1>
+      <p class="subtitle">macOS 上 Ctrl 对应 ⌘ Command，Alt 对应 ⌥ Option</p>
+    </div>
+    <div class="sc-grid">
+      <div class="sc-col">
+        
+    <div class="card sc-card">
+      <div class="sc-head"><i style="background:#FF3B30"></i><span>全局快捷键</span></div>
+      <div class="sc-rows">
+        <div class="sc-row"><div class="sc-k"><kbd class="sm">Ctrl</kbd>+<kbd class="sm">Shift</kbd>+<kbd class="sm accent">D</kbd></div><div class="sc-d">开启 / 退出标注模式</div></div><div class="sc-row"><div class="sc-k"><kbd class="sm">Ctrl</kbd>+<kbd class="sm">Shift</kbd>+<kbd class="sm">X</kbd></div><div class="sc-d">切换点击穿透模式</div></div><div class="sc-row"><div class="sc-k"><kbd class="sm">Ctrl</kbd>+<kbd class="sm">Shift</kbd>+<kbd class="sm">C</kbd></div><div class="sc-d">清除所有标注（可撤销）</div></div><div class="sc-row"><div class="sc-k"><kbd class="sm">Alt</kbd>+<kbd class="sm accent">S</kbd></div><div class="sc-d">区域截图（支持标注与贴图）</div></div><div class="sc-row"><div class="sc-k"><kbd class="sm">Alt</kbd>+<kbd class="sm accent">D</kbd></div><div class="sc-d">贴图（剪贴板图片置顶）</div></div><div class="sc-row"><div class="sc-k"><kbd class="sm">Alt</kbd>+<kbd class="sm">Shift</kbd>+<kbd class="sm accent">Z</kbd></div><div class="sc-d">屏幕放大（1–8× 平移与标注）</div></div>
       </div>
     </div>
-    <div class="shortcut-group">
-      <div class="group-title"><div class="group-dot" style="background:#34C759;"></div> 操作快捷键</div>
-      <div class="shortcut-item">
-        <div class="key-combo"><kbd>Ctrl</kbd><span class="key-separator">+</span><kbd>Z</kbd> / <kbd>Ctrl</kbd><span class="key-separator">+</span><kbd>Shift</kbd><span class="key-separator">+</span><kbd>Z</kbd></div>
-        <span class="shortcut-desc">撤销 / 重做</span>
+        
+    <div class="card sc-card">
+      <div class="sc-head"><i style="background:#5856D6"></i><span>颜色、填充与线型</span></div>
+      <div class="sc-rows">
+        <div class="sc-row"><div class="sc-k"><kbd class="sm">Q</kbd> / <kbd class="sm">E</kbd></div><div class="sc-d">上一个 / 下一个颜色</div></div><div class="sc-row"><div class="sc-k"><kbd class="sm">D</kbd> / <kbd class="sm">Shift</kbd>+<kbd class="sm">D</kbd></div><div class="sc-d">实线 → 虚线 → 点线</div></div><div class="sc-row"><div class="sc-k"><kbd class="sm">F</kbd> / <kbd class="sm">Shift</kbd>+<kbd class="sm">F</kbd></div><div class="sc-d">边框 → 25% → 50% → 75% → 实色</div></div><div class="sc-row"><div class="sc-k"><kbd class="sm">M</kbd> / <kbd class="sm">B</kbd></div><div class="sc-d">马赛克打码 / 填充边框开关</div></div><div class="sc-row"><div class="sc-k"><kbd class="sm">按住右键</kbd></div><div class="sc-d">临时橡皮擦，松开恢复</div></div>
       </div>
-      <div class="shortcut-item">
-        <div class="key-combo"><kbd>Space</kbd></div>
-        <span class="shortcut-desc">呼出 / 隐藏工具栏</span>
+    </div>
       </div>
-      <div class="shortcut-item">
-        <div class="key-combo"><kbd>W</kbd></div>
-        <span class="shortcut-desc">切换白板模式</span>
+      <div class="sc-col">
+        
+    <div class="card sc-card">
+      <div class="sc-head"><i style="background:#007AFF"></i><span>11 种工具切换</span></div>
+      <div class="sc-rows">
+        <div class="sc-row"><div class="sc-k"><kbd class="sm accent">V</kbd></div><div class="sc-d">选择（再按切套索，双击全选）</div></div><div class="sc-row"><div class="sc-k"><kbd class="sm">1</kbd></div><div class="sc-d">画笔 — 笔锋自由绘制</div></div><div class="sc-row"><div class="sc-k"><kbd class="sm">2</kbd></div><div class="sc-d">荧光笔 — 半透明高亮</div></div><div class="sc-row"><div class="sc-k"><kbd class="sm">3</kbd></div><div class="sc-d">箭头 — 指示线 / 可弯曲</div></div><div class="sc-row"><div class="sc-k"><kbd class="sm">4</kbd></div><div class="sc-d">矩形 — 边框 / 填充 / 马赛克</div></div><div class="sc-row"><div class="sc-k"><kbd class="sm">5</kbd></div><div class="sc-d">椭圆 — 边框 / 填充 / 马赛克</div></div><div class="sc-row"><div class="sc-k"><kbd class="sm">6</kbd></div><div class="sc-d">直线 — 精确线段</div></div><div class="sc-row"><div class="sc-k"><kbd class="sm">7</kbd></div><div class="sc-d">橡皮擦 — 再按切轨迹 / 对象</div></div><div class="sc-row"><div class="sc-k"><kbd class="sm">8</kbd></div><div class="sc-d">激光笔 — 拖尾 / 书写淡出</div></div><div class="sc-row"><div class="sc-k"><kbd class="sm">T</kbd></div><div class="sc-d">文字 — 双击放置与编辑</div></div><div class="sc-row"><div class="sc-k"><kbd class="sm">N</kbd></div><div class="sc-d">序号 — 数字 / 字母递增</div></div>
       </div>
-      <div class="shortcut-item">
-        <div class="key-combo"><kbd>V</kbd></div>
-        <span class="shortcut-desc">选择 — 框选批量编辑</span>
+    </div>
       </div>
-      <div class="shortcut-item">
-        <div class="key-combo"><kbd>Delete</kbd></div>
-        <span class="shortcut-desc">删除选中</span>
+      <div class="sc-col">
+        
+    <div class="card sc-card">
+      <div class="sc-head"><i style="background:#34C759"></i><span>常用操作</span></div>
+      <div class="sc-rows">
+        <div class="sc-row"><div class="sc-k"><kbd class="sm">Space</kbd></div><div class="sc-d">呼出 / 隐藏工具栏</div></div><div class="sc-row"><div class="sc-k"><kbd class="sm">X</kbd> / <kbd class="sm">`</kbd></div><div class="sc-d">绘制中切换点击穿透</div></div><div class="sc-row"><div class="sc-k"><kbd class="sm">W</kbd></div><div class="sc-d">切换白板 / 黑板模式</div></div><div class="sc-row"><div class="sc-k"><kbd class="sm">Ctrl</kbd>+<kbd class="sm">Z</kbd> / <kbd class="sm">Y</kbd></div><div class="sc-d">撤销 / 重做</div></div><div class="sc-row"><div class="sc-k"><kbd class="sm">Ctrl</kbd>+<kbd class="sm">C</kbd> / <kbd class="sm">V</kbd></div><div class="sc-d">复制画面或选区 / 粘贴</div></div><div class="sc-row"><div class="sc-k"><kbd class="sm">Ctrl</kbd>+<kbd class="sm">滚轮</kbd></div><div class="sc-d">调整当前工具线宽</div></div><div class="sc-row"><div class="sc-k"><kbd class="sm">Esc</kbd></div><div class="sc-d">取消选中 / 退出标注</div></div>
       </div>
-      <div class="shortcut-item">
-        <div class="key-combo"><kbd>方向键</kbd> / <kbd>Shift</kbd><span class="key-separator">+</span><kbd>方向键</kbd></div>
-        <span class="shortcut-desc">微移 1px / 10px</span>
+    </div>
+        
+    <div class="card sc-card">
+      <div class="sc-head"><i style="background:#FF6B35"></i><span>修饰键快速绘制</span></div>
+      <div class="sc-rows">
+        <div class="sc-row"><div class="sc-k"><kbd class="sm">Alt</kbd>+拖动</div><div class="sc-d">精确直线（角度吸附）</div></div><div class="sc-row"><div class="sc-k"><kbd class="sm">Ctrl</kbd>+拖动</div><div class="sc-d">矩形（+Alt 正方形）</div></div><div class="sc-row"><div class="sc-k"><kbd class="sm">Shift</kbd>+拖动</div><div class="sc-d">椭圆（+Alt 正圆）</div></div><div class="sc-row"><div class="sc-k"><kbd class="sm">Ctrl</kbd>+<kbd class="sm">Shift</kbd>+拖动</div><div class="sc-d">快速绘制箭头</div></div>
       </div>
-      <div class="shortcut-item">
-        <div class="key-combo"><kbd>Ctrl</kbd><span class="key-separator">+</span><kbd>C</kbd> / <kbd>Ctrl</kbd><span class="key-separator">+</span><kbd>V</kbd></div>
-        <span class="shortcut-desc">复制 / 粘贴选中</span>
+    </div>
       </div>
-      <div class="shortcut-item">
-        <div class="key-combo"><kbd>Ctrl</kbd><span class="key-separator">+</span><kbd>滚轮</kbd></div>
-        <span class="shortcut-desc">调整线宽</span>
+    </div>
+    <div class="bottom-strip">
+      <div class="strip-item">屏幕放大：滚轮 / ↑↓ 缩放 1–8× · 移动平移 · 左键冻结标注 · Esc 返回平移 / 退出</div>
+      <div class="strip-item">贴图窗口：滚轮缩放 · Ctrl+滚轮 透明度 · L 锁定位置 · Ctrl+0 重置 · 双击 / Esc 关闭</div>
+    </div>
+  </div>
+    <div class="brand-mark"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="17" height="17" aria-hidden="true"><path fill="#6e92ff" d="M659.456 412.928l-6.058667-6.058667a233.6 233.6 0 0 0-101.973333-57.557333c-124.032-33.194667-243.157333 37.12-276.992 163.413333-1.834667 6.826667-2.816 14.506667-4.437333 33.749334-6.570667 79.786667-25.344 139.306667-76.8 199.68 96.426667 37.888 210.688 64.597333 297.557333 64.597333a234.88 234.88 0 0 0 227.114667-293.546667 234.538667 234.538667 0 0 0-58.410667-104.277333zM567.04 265.216l210.730667-163.84a42.666667 42.666667 0 0 1 56.32 3.456l127.786666 127.744a42.666667 42.666667 0 0 1 3.498667 56.362667l-163.84 210.688a320.170667 320.170667 0 0 1-310.741333 396.458666C341.333333 896.085333 149.333333 832 42.666667 768c169.813333-128 130.005333-205.226667 149.333333-277.333333 45.141333-168.533333 206.592-266.965333 374.997333-225.450667h0.042667z m145.621333 80.213333c2.773333 2.645333 5.546667 5.418667 8.234667 8.234667l48.426667 48.384 105.6-135.765333-74.496-74.496-135.765334 105.6 48 48z"/></svg><span>MarkerOn</span></div>
+    
+    <div class="taskbar" aria-hidden="true">
+      <!-- Windows Start -->
+      <div class="tb-icon">
+        <svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor">
+          <rect x="1" y="1" width="7.2" height="7.2" rx="1"/>
+          <rect x="9.8" y="1" width="7.2" height="7.2" rx="1"/>
+          <rect x="1" y="9.8" width="7.2" height="7.2" rx="1"/>
+          <rect x="9.8" y="9.8" width="7.2" height="7.2" rx="1"/>
+        </svg>
       </div>
-      <div class="shortcut-item">
-        <div class="key-combo"><kbd>Esc</kbd></div>
-        <span class="shortcut-desc">退出标注模式</span>
+      <!-- Search -->
+      <div class="tb-icon">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/>
+        </svg>
+      </div>
+      <!-- Active Workspace Window -->
+      <div class="tb-icon active">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+          <rect x="3" y="4" width="18" height="15" rx="2.5"/><line x1="3" y1="9" x2="21" y2="9"/>
+        </svg>
+      </div>
+      <!-- Browser -->
+      <div class="tb-icon">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+          <circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>
+        </svg>
+      </div>
+      <!-- System Tray + MarkerOn Tray Icon + Clock -->
+      <div class="tb-tray">
+        <div class="tb-tray-app"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="15" height="15" aria-hidden="true"><path fill="#6e92ff" d="M659.456 412.928l-6.058667-6.058667a233.6 233.6 0 0 0-101.973333-57.557333c-124.032-33.194667-243.157333 37.12-276.992 163.413333-1.834667 6.826667-2.816 14.506667-4.437333 33.749334-6.570667 79.786667-25.344 139.306667-76.8 199.68 96.426667 37.888 210.688 64.597333 297.557333 64.597333a234.88 234.88 0 0 0 227.114667-293.546667 234.538667 234.538667 0 0 0-58.410667-104.277333zM567.04 265.216l210.730667-163.84a42.666667 42.666667 0 0 1 56.32 3.456l127.786666 127.744a42.666667 42.666667 0 0 1 3.498667 56.362667l-163.84 210.688a320.170667 320.170667 0 0 1-310.741333 396.458666C341.333333 896.085333 149.333333 832 42.666667 768c169.813333-128 130.005333-205.226667 149.333333-277.333333 45.141333-168.533333 206.592-266.965333 374.997333-225.450667h0.042667z m145.621333 80.213333c2.773333 2.645333 5.546667 5.418667 8.234667 8.234667l48.426667 48.384 105.6-135.765333-74.496-74.496-135.765334 105.6 48 48z"/></svg></div>
+        <div class="tb-clock"><span>14:30</span><span>2026/12/17</span></div>
       </div>
     </div>
   </div>
-
-  <!-- Column 2: Tool switching -->
-    <div class="shortcut-group">
-      <div class="group-title"><div class="group-dot" style="background:#007AFF;"></div> 工具切换</div>
-      <div class="shortcut-item">
-        <div class="key-combo"><kbd>1</kbd></div>
-        <span class="shortcut-desc">画笔 — 自由绘画</span>
-      </div>
-      <div class="shortcut-item">
-        <div class="key-combo"><kbd>2</kbd></div>
-        <span class="shortcut-desc">荧光笔 — 半透明高亮</span>
-      </div>
-      <div class="shortcut-item">
-        <div class="key-combo"><kbd>3</kbd></div>
-        <span class="shortcut-desc">箭头 — 指示线</span>
-      </div>
-      <div class="shortcut-item">
-        <div class="key-combo"><kbd>4</kbd></div>
-        <span class="shortcut-desc">矩形 — 方框标注</span>
-      </div>
-      <div class="shortcut-item">
-        <div class="key-combo"><kbd>5</kbd></div>
-        <span class="shortcut-desc">椭圆 — 圆框标注</span>
-      </div>
-      <div class="shortcut-item">
-        <div class="key-combo"><kbd>6</kbd></div>
-        <span class="shortcut-desc">直线 — 线段</span>
-      </div>
-      <div class="shortcut-item">
-        <div class="key-combo"><kbd>7</kbd></div>
-        <span class="shortcut-desc">橡皮擦 — 轨迹 / 对象擦除</span>
-      </div>
-      <div class="shortcut-item">
-        <div class="key-combo"><kbd>8</kbd></div>
-        <span class="shortcut-desc">激光笔 — 拖尾 / 书写</span>
-      </div>
-      <div class="shortcut-item">
-        <div class="key-combo"><kbd>T</kbd></div>
-        <span class="shortcut-desc">文字 — 双击放置</span>
-      </div>
-      <div class="shortcut-item">
-        <div class="key-combo"><kbd>N</kbd></div>
-        <span class="shortcut-desc">序号 — 单击放置；再按切换数字/字母</span>
-      </div>
-    </div>
-
-  <!-- Column 3: Drawing & Colors -->
-  <div style="display:flex; flex-direction:column; gap:20px;">
-    <div class="shortcut-group">
-      <div class="group-title"><div class="group-dot" style="background:#FF6B35;"></div> 绘制快捷键</div>
-      <div class="shortcut-item">
-        <div class="key-combo"><kbd>Alt</kbd><span class="key-separator">+</span>拖动</div>
-        <span class="shortcut-desc">绘制直线</span>
-      </div>
-      <div class="shortcut-item">
-        <div class="key-combo"><kbd>Ctrl</kbd><span class="key-separator">+</span>拖动</div>
-        <span class="shortcut-desc">绘制矩形</span>
-      </div>
-      <div class="shortcut-item">
-        <div class="key-combo"><kbd>Shift</kbd><span class="key-separator">+</span>拖动</div>
-        <span class="shortcut-desc">绘制椭圆</span>
-      </div>
-      <div class="shortcut-item">
-        <div class="key-combo"><kbd>Ctrl</kbd><span class="key-separator">+</span><kbd>Shift</kbd><span class="key-separator">+</span>拖动</div>
-        <span class="shortcut-desc">绘制箭头</span>
-      </div>
-      <div class="shortcut-item">
-        <div class="key-combo"><kbd>Ctrl</kbd><span class="key-separator">+</span><kbd>Alt</kbd><span class="key-separator">+</span>拖动</div>
-        <span class="shortcut-desc">绘制正方形</span>
-      </div>
-      <div class="shortcut-item">
-        <div class="key-combo"><kbd>Shift</kbd><span class="key-separator">+</span><kbd>Alt</kbd><span class="key-separator">+</span>拖动</div>
-        <span class="shortcut-desc">绘制正圆</span>
-      </div>
-    </div>
-    <div class="shortcut-group">
-      <div class="group-title"><div class="group-dot" style="background:#AF52DE;"></div> 颜色与线型</div>
-      <div class="shortcut-item">
-        <div class="key-combo"><kbd>Q</kbd></div>
-        <span class="shortcut-desc">上一个颜色</span>
-      </div>
-      <div class="shortcut-item">
-        <div class="key-combo"><kbd>E</kbd></div>
-        <span class="shortcut-desc">下一个颜色</span>
-      </div>
-      <div class="shortcut-item">
-        <div class="key-combo"><kbd>D</kbd> / <kbd>Shift</kbd><span class="key-separator">+</span><kbd>D</kbd></div>
-        <span class="shortcut-desc">实线 → 虚线 → 点线</span>
-      </div>
-      <div class="shortcut-item">
-        <div class="key-combo">按住右键</div>
-        <span class="shortcut-desc">按住擦除，松开恢复原工具</span>
-      </div>
-    </div>
-  </div>
-</div>
-
-<div class="bottom-note">
-  ✦ 标注覆盖全屏（包括任务栏区域）。默认退出标注模式时清除内容；可在设置中开启「退出后保留绘制内容」，退出后笔迹留在桌面。
-</div>
-
-<!-- Taskbar -->
-<div class="taskbar">
-  <div class="taskbar-icon">
-    <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><rect x="1" y="1" width="8" height="8" rx="1"/><rect x="11" y="1" width="8" height="8" rx="1"/><rect x="1" y="11" width="8" height="8" rx="1"/><rect x="11" y="11" width="8" height="8" rx="1"/></svg>
-  </div>
-  <div class="taskbar-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></div>
-  <div class="taskbar-icon active"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/></svg></div>
-  <div class="taskbar-icon active"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><ellipse cx="12" cy="12" rx="5" ry="10"/></svg></div>
-  <div class="taskbar-time">
-    <div>15:42</div>
-    <div style="font-size:11px;">2026/4/10</div>
-  </div>
-</div>
-
-<!-- Branding -->
-<div class="markeron-brand">
-  <svg viewBox="0 0 1024 1024" fill="currentColor"><path d="M659.498667 412.8l-6.101334-6.058667a233.6 233.6 0 0 0-101.973333-57.557333c-124.032-33.237333-243.157333 37.077333-276.992 163.413333-1.834667 6.826667-2.816 14.506667-4.437333 33.749334-6.570667 79.786667-25.344 139.306667-76.8 199.68 96.426667 37.888 210.688 64.597333 297.557333 64.597333a234.88 234.88 0 0 0 226.56-174.037333 234.538667 234.538667 0 0 0-57.856-223.786667z m-92.501334-147.712l210.730667-163.925333a42.666667 42.666667 0 0 1 56.32 3.541333l127.786667 127.744a42.666667 42.666667 0 0 1 3.498666 56.32l-163.84 210.730667a320.213333 320.213333 0 0 1-310.741333 396.458666C341.333333 895.957333 149.333333 831.872 42.666667 767.872c169.813333-128 130.005333-205.226667 149.333333-277.333333 45.141333-168.533333 206.592-267.008 374.997333-225.450667zM712.533333 345.258667c2.816 2.688 5.546667 5.461333 8.277334 8.234666L769.28 401.92l105.6-135.765333-74.496-74.496-135.765333 105.6L712.533333 345.258667z"/></svg>
-  MarkerOn
-</div>
-
-<script>
-(function fitToScreen() {
-  var s = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
-  var ox = (window.innerWidth - 1920 * s) / 2;
-  var oy = (window.innerHeight - 1080 * s) / 2;
-  document.body.style.transformOrigin = 'top left';
-  document.body.style.transform = 'translate(' + ox + 'px,' + oy + 'px) scale(' + s + ')';
-  document.documentElement.style.setProperty('--ox', (ox / s) + 'px');
-  document.documentElement.style.setProperty('--oy', (oy / s) + 'px');
-  window.addEventListener('resize', fitToScreen);
-})();
-</script>
 </body>
 </html>

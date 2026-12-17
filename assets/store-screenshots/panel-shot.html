@@ -71,15 +71,15 @@
       import { createDefaultTextOutline } from '/src/constants/textOutline'
 
       const params = new URLSearchParams(location.search)
-      const expanded = params.get('expanded') !== '0'
+      const expanded = params.get('expanded') === '1'
 
       createApp({
         render() {
           return h(ToolToolbar, {
             pinned: true,
-            standaloneWindow: false,
-            currentTool: params.get('tool') || 'select',
-            currentColor: params.get('color') || '#007AFF',
+            standaloneWindow: true,
+            currentTool: params.get('tool') || 'pen',
+            currentColor: params.get('color') || '#FF3B30',
             lineWidth: DEFAULT_LINE_WIDTH,
             textOutline: createDefaultTextOutline(),
             whiteboardMode: false,
@@ -88,6 +88,8 @@
             canRedo: true,
             canClear: true,
             clearShortcut: 'Ctrl+Shift+C',
+            zoomShortcut: 'Alt+Shift+Z',
+            colorTarget: 'stroke',
             anchorX: 0,
             anchorY: 0,
             pointerX: 0,
@@ -100,7 +102,7 @@
       nextTick(() => {
         if (!expanded) return
         const toggle = [...document.querySelectorAll('button')].find((b) =>
-          /更多|收起|More|Less/.test(b.textContent || ''),
+          /展开|更多|Expand|More/.test(b.textContent || ''),
         )
         toggle?.click()
       })

@@ -1,418 +1,206 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=1920, height=1080">
-<title>MarkerOn - Stroke Styles</title>
-<style>
-* { margin: 0; padding: 0; box-sizing: border-box; }
-html {
-  overflow: hidden; height: 100vh;
-  background:
-    radial-gradient(ellipse 80% 60% at 30% 70%, rgba(20, 60, 120, 0.7) 0%, transparent 70%),
-    radial-gradient(ellipse 60% 50% at 70% 40%, rgba(40, 80, 160, 0.5) 0%, transparent 60%),
-    radial-gradient(ellipse 90% 80% at 50% 50%, rgba(10, 30, 80, 0.8) 0%, transparent 80%),
-    linear-gradient(135deg, #0a0e1a 0%, #0d1528 30%, #111d3a 60%, #0a1020 100%);
-}
-body {
-  width: 1920px;
-  height: 1080px;
-  /* overflow: hidden; */
-  font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
-  background: transparent;
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 60px 100px 40px;
-}
-.desktop-bg {
-  display: none;
-}
+  <meta charset="UTF-8" />
+  <title>MarkerOn — Stroke Styles, Fills & Mosaic</title>
+  <link rel="stylesheet" href="./studio.css" />
+  <style>
 
-.header {
-  text-align: center;
-  margin-bottom: 50px;
-}
-.header .accent-line {
-  width: 40px;
-  height: 4px;
-  background: #FF3B30;
-  border-radius: 2px;
-  margin: 0 auto 20px;
-}
-.header h1 {
-  font-size: 44px;
-  font-weight: 700;
-  color: #fff;
-  letter-spacing: 2px;
-  margin-bottom: 14px;
-}
-.header .subtitle {
-  font-size: 16px;
-  color: rgba(255,255,255,0.45);
-}
-.header .subtitle kbd {
-  background: rgba(255,255,255,0.1);
-  border: 1px solid rgba(255,255,255,0.15);
-  border-radius: 4px;
-  padding: 1px 6px;
-  font-size: 13px;
-  font-family: inherit;
-  color: rgba(255,255,255,0.6);
-}
-
-.tools-grid {
-  display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  grid-template-rows: repeat(2, 1fr);
-  gap: 20px;
-  width: 1680px;
-  height: 680px;
-  margin: 20px auto 0;
-}
-
-.tool-card {
-  background: rgba(255,255,255,0.04);
-  border: 1px solid rgba(255,255,255,0.07);
-  border-radius: 16px;
-  padding: 24px 28px;
-  position: relative;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-.tool-card-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 8px;
-}
-.tool-card-header h3 {
-  font-size: 17px;
-  font-weight: 600;
-  color: rgba(255,255,255,0.9);
-}
-.tool-key {
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
-  background: rgba(255,255,255,0.06);
-  border: 1px solid rgba(255,255,255,0.1);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 12px;
-  color: rgba(255,255,255,0.45);
-  font-weight: 500;
-}
-.tool-desc {
-  font-size: 13px;
-  color: rgba(255,255,255,0.35);
-  margin-bottom: 18px;
-}
-.tool-desc kbd {
-  background: rgba(255,255,255,0.08);
-  border: 1px solid rgba(255,255,255,0.12);
-  border-radius: 3px;
-  padding: 0 4px;
-  font-family: inherit;
-  font-size: 11px;
-  color: rgba(255,255,255,0.55);
-}
-.tool-demo {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 140px;
-}
-.tool-demo svg {
-  width: 100%;
-  height: 100%;
-  max-height: 160px;
-}
-
-/* Windows 11 Taskbar */
-.taskbar {
-  position: absolute;
-  bottom: calc(-1 * var(--oy, 0px));
-  left: calc(-1 * var(--ox, 0px));
-  right: calc(-1 * var(--ox, 0px));
-  height: 48px;
-  background: rgba(32, 32, 32, 0.85);
-  backdrop-filter: blur(20px);
-  border-top: 1px solid rgba(255,255,255,0.08);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  z-index: 1;
-}
-.taskbar-icon {
-  width: 40px;
-  height: 40px;
-  border-radius: 4px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: rgba(255,255,255,0.9);
-  position: relative;
-}
-.taskbar-icon.active { background: rgba(255,255,255,0.08); }
-.taskbar-icon.active::after {
-  content: '';
-  position: absolute;
-  bottom: 4px;
-  width: 16px;
-  height: 3px;
-  border-radius: 2px;
-  background: #60cdff;
-}
-.taskbar-time {
-  position: absolute;
-  right: 16px;
-  color: rgba(255,255,255,0.9);
-  font-size: 12px;
-  text-align: right;
-  line-height: 1.4;
-}
-
-/* MarkerOn branding */
-.markeron-brand {
-  position: absolute;
-  bottom: calc(70px - var(--oy, 0px));
-  right: calc(40px - var(--ox, 0px));
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: rgba(255,255,255,0.25);
-  font-size: 13px;
-  z-index: 100;
-}
-.markeron-brand svg { width: 16px; height: 16px; }
-
-.width-line {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.width-line-bar {
-  flex: 1;
-  border-radius: 99px;
-  background: rgba(255,255,255,0.72);
-}
-.width-line-bar.active {
-  background: #fff;
-  box-shadow: 0 0 0 1.5px rgba(10,132,255,0.65);
-}
-.width-line-label {
-  width: 44px;
-  font-size: 11px;
-  color: rgba(255,255,255,0.38);
-  text-align: right;
-  white-space: nowrap;
-}
-
-/* Stroke showcase grid */
-.stroke-grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 20px;
-  width: 1680px;
-  height: 620px;
-  margin: 20px auto 0;
-}
-.shape-card {
-  background: rgba(255,255,255,0.04);
-  border: 1px solid rgba(255,255,255,0.07);
-  border-radius: 16px;
-  padding: 24px 26px;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-.shape-card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 6px;
-}
-.shape-card-head h3 {
-  font-size: 17px;
-  font-weight: 600;
-  color: rgba(255,255,255,0.92);
-}
-.shape-key {
-  min-width: 26px;
-  height: 26px;
-  padding: 0 7px;
-  border-radius: 6px;
-  background: rgba(255,255,255,0.06);
-  border: 1px solid rgba(255,255,255,0.1);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 11px;
-  color: rgba(255,255,255,0.45);
-  font-weight: 500;
-  white-space: nowrap;
-}
-.shape-card-desc {
-  font-size: 12.5px;
-  line-height: 1.6;
-  color: rgba(255,255,255,0.35);
-  margin-bottom: 14px;
-  min-height: 40px;
-}
-.shape-demo {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 10px;
-}
-.shape-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.shape-row svg { flex-shrink: 0; }
-.shape-label {
-  font-size: 12px;
-  color: rgba(255,255,255,0.45);
-  white-space: nowrap;
-}
-.shape-caption {
-  margin-top: 10px;
-  font-size: 11.5px;
-  line-height: 1.55;
-  color: rgba(255,255,255,0.28);
-}
-</style>
+    .s6-stage { padding: 42px 76px 72px; }
+    .four-grid {
+      flex: 1; display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px;
+      width: 100%; max-width: 1768px; margin: 0 auto;
+    }
+    .f-card { padding: 26px 24px 22px; display: flex; flex-direction: column; justify-content: space-between; }
+    .viz-box { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 14px 0; }
+    .ladder { width: 100%; display: flex; flex-direction: column; gap: 13px; padding: 0 6px; }
+    .ladder-row { display: flex; align-items: center; gap: 14px; }
+    .ladder-bar { flex: 1; border-radius: 999px; background: rgba(203, 213, 225, 0.72); }
+    .ladder-bar.active { background: #ffffff; box-shadow: 0 0 18px rgba(59, 100, 252, 0.85), 0 0 0 2px rgba(59, 100, 252, 0.55); }
+    .ladder-lbl { width: 38px; text-align: right; font-size: 12px; color: var(--faint); font-family: var(--font-mono); }
+    .ladder-lbl.active { color: #93b0ff; font-weight: 700; }
+    .fill-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; width: 100%; padding: 0 6px; }
+    .fill-cell { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+    .fill-cell span { font-size: 12px; color: var(--muted); }
+    .fill-box { width: 92px; height: 64px; border-radius: 10px; }
+  
+  </style>
 </head>
 <body>
-
-<div class="desktop-bg"></div>
-
-<div class="header">
-  <div class="accent-line"></div>
-  <h1>One stroke, three line styles</h1>
-  <div class="subtitle">Press <kbd>D</kbd> to cycle solid → dashed → dotted (<kbd>Shift</kbd>+<kbd>D</kbd> reverses)</div>
-</div>
-
-<div class="stroke-grid">
-    <div class="shape-card">
-      <div class="shape-card-head"><h3>Line style</h3><div class="shape-key">D</div></div>
-      <div class="shape-card-desc">Cycle with <kbd>D</kbd>; works for pen, line, arrow, rectangle and ellipse</div>
-      <div class="shape-demo">
-      <div class="shape-row">
-        <svg width="200" height="56" viewBox="0 0 200 56" fill="none">
-          <rect x="12" y="12" width="176" height="32" rx="5" stroke="#FF3B30" stroke-width="3.4"/>
-        </svg>
-        <span class="shape-label">Solid</span>
-      </div>
-      <div class="shape-row">
-        <svg width="200" height="56" viewBox="0 0 200 56" fill="none">
-          <ellipse cx="100" cy="28" rx="86" ry="20" stroke="#34C759" stroke-width="3.4" stroke-dasharray="13 9.75"/>
-        </svg>
-        <span class="shape-label">Dashed</span>
-      </div>
-      <div class="shape-row">
-        <svg width="200" height="56" viewBox="0 0 200 56" fill="none">
-          <line x1="16" y1="40" x2="170" y2="16" stroke="#007AFF" stroke-width="3.4" stroke-linecap="round" stroke-dasharray="0.1 7"/>
-          <polygon points="184,12 160,14 170,27" fill="#007AFF"/>
-        </svg>
-        <span class="shape-label">Dotted</span>
-      </div>
-      </div>
-      <div class="shape-caption">Dash 13/9.75px, dots 0.1/7px — both scale with stroke width</div>
+  <div class="canvas">
+    
+    
+  <div class="stage s6-stage">
+    <div class="header" style="margin-bottom:38px;gap:22px">
+      <div class="eyebrow"><span class="dot"></span>STROKES, FILLS & MASKS</div>
+      <h1 class="title" style="font-size:48px">Strokes, fills, mosaic, and brush taper</h1>
+      <p class="subtitle">Press D for dash style · F for 5-step fill · M for mosaic mask · B to toggle fill border</p>
     </div>
 
-    <div class="shape-card">
-      <div class="shape-card-head"><h3>Nine widths</h3><div class="shape-key">Ctrl+Scroll</div></div>
-      <div class="shape-card-desc">Pen, highlighter, eraser and text each remember their own</div>
-      <div class="shape-demo">
-      <div class="width-line"><span class="width-line-bar" style="height:4px"></span><span class="width-line-label">XXS</span></div>
-      <div class="width-line"><span class="width-line-bar" style="height:6px"></span><span class="width-line-label">XS</span></div>
-      <div class="width-line"><span class="width-line-bar" style="height:8px"></span><span class="width-line-label">S</span></div>
-      <div class="width-line"><span class="width-line-bar" style="height:10.5px"></span><span class="width-line-label">SM</span></div>
-      <div class="width-line"><span class="width-line-bar active" style="height:13px"></span><span class="width-line-label">M</span></div>
-      <div class="width-line"><span class="width-line-bar" style="height:15.5px"></span><span class="width-line-label">ML</span></div>
-      <div class="width-line"><span class="width-line-bar" style="height:18px"></span><span class="width-line-label">L</span></div>
-      <div class="width-line"><span class="width-line-bar" style="height:21px"></span><span class="width-line-label">XL</span></div>
-      <div class="width-line"><span class="width-line-bar" style="height:24px"></span><span class="width-line-label">XXL</span></div>
+    <div class="four-grid">
+      <div class="card f-card">
+        <div class="card-head">
+          <div><div class="card-title">3 Stroke Styles & Brush</div><div class="card-desc">Cycle solid, dashed, and dotted strokes; velocity-sensitive calligraphy pen taper</div></div>
+          <kbd>D</kbd>
+        </div>
+        <div class="viz-box">
+          <svg viewBox="0 0 340 270" width="100%" height="270">
+            <rect x="18" y="18" width="210" height="40" rx="8" fill="none" stroke="#FF3B30" stroke-width="4"/>
+            <text x="248" y="44" fill="#94a3b8" font-size="14">Solid</text>
+            <ellipse cx="123" cy="108" rx="105" ry="24" fill="none" stroke="#34C759" stroke-width="4" stroke-dasharray="13 9.75" stroke-linecap="round"/>
+            <text x="248" y="114" fill="#94a3b8" font-size="14">Dashed</text>
+            <line x1="22" y1="176" x2="212" y2="160" stroke="#007AFF" stroke-width="4.5" stroke-dasharray="0.1 10" stroke-linecap="round"/>
+            <polygon points="228,158 210,151 212,168" fill="#007AFF"/>
+            <text x="248" y="174" fill="#94a3b8" font-size="14">Dotted</text>
+            <!-- Velocity-sensitive calligraphy brush taper -->
+            <path d="M 22 238 C 68 214, 108 212, 148 232 C 178 246, 206 236, 228 218 C 204 246, 174 258, 140 242 C 106 226, 68 226, 22 238 Z" fill="#FFCC02"/>
+            <text x="248" y="238" fill="#94a3b8" font-size="14">Brush taper</text>
+          </svg>
+        </div>
+        <div class="card-foot">Dash 13/9.75px · Dot 0.1/7px · scales with width</div>
       </div>
-      <div class="shape-caption">1.15px → 9.2px, even geometric steps</div>
-    </div>
 
-    <div class="shape-card">
-      <div class="shape-card-head"><h3>Stamp</h3><div class="shape-key">N</div></div>
-      <div class="shape-card-desc">Click to place; <kbd>N</kbd> toggles digits / letters, <kbd>Shift</kbd>+<kbd>N</kbd> resets</div>
-      <div class="shape-demo">
-        <svg width="230" height="150" viewBox="0 0 230 150" fill="none">
-          <circle cx="30" cy="34" r="19" fill="#FF3B30"/><circle cx="30" cy="34" r="19" fill="none" stroke="#FFFFFF" stroke-width="2.6"/><text x="30" y="41" text-anchor="middle" font-family="Arial, sans-serif" font-weight="700" font-size="19" fill="#FFFFFF">1</text>
-          <circle cx="98" cy="34" r="19" fill="#007AFF"/><circle cx="98" cy="34" r="19" fill="none" stroke="#FFFFFF" stroke-width="2.6"/><text x="98" y="41" text-anchor="middle" font-family="Arial, sans-serif" font-weight="700" font-size="19" fill="#FFFFFF">2</text>
-          <circle cx="166" cy="34" r="19" fill="#34C759"/><circle cx="166" cy="34" r="19" fill="none" stroke="#FFFFFF" stroke-width="2.6"/><text x="166" y="41" text-anchor="middle" font-family="Arial, sans-serif" font-weight="700" font-size="19" fill="#FFFFFF">3</text>
-          <circle cx="30" cy="108" r="19" fill="#FFCC02"/><circle cx="30" cy="108" r="19" fill="none" stroke="#FFFFFF" stroke-width="2.6"/><text x="30" y="115" text-anchor="middle" font-family="Arial, sans-serif" font-weight="700" font-size="19" fill="#FFFFFF">A</text>
-          <circle cx="98" cy="108" r="19" fill="#AF52DE"/><circle cx="98" cy="108" r="19" fill="none" stroke="#FFFFFF" stroke-width="2.6"/><text x="98" y="115" text-anchor="middle" font-family="Arial, sans-serif" font-weight="700" font-size="19" fill="#FFFFFF">B</text>
-        </svg>
+      <div class="card f-card">
+        <div class="card-head">
+          <div><div class="card-title">Shape Fill & Mosaic</div><div class="card-desc">5 opacity steps, independent stroke/fill color, and one-key desktop mosaic mask</div></div>
+          <div style="display:flex;gap:5px"><kbd>F</kbd><kbd>M</kbd></div>
+        </div>
+        <div class="viz-box">
+          <div class="fill-grid">
+            <div class="fill-cell"><div class="fill-box" style="border:3px solid #FF3B30"></div><span>Outline</span></div>
+            <div class="fill-cell"><div class="fill-box" style="background:rgba(255,204,2,0.25)"></div><span>25%</span></div>
+            <div class="fill-cell"><div class="fill-box" style="background:rgba(0,122,255,0.5)"></div><span>50%</span></div>
+            <div class="fill-cell"><div class="fill-box" style="background:rgba(52,199,89,0.75);border:2.5px solid #FFCC02"></div><span>75% + B</span></div>
+            <div class="fill-cell"><div class="fill-box" style="background:#5856D6"></div><span>100%</span></div>
+            <div class="fill-cell">
+              <div class="fill-box" style="overflow:hidden;border:1.5px solid rgba(255,255,255,0.2)">
+                <svg viewBox="0 0 92 64" width="92" height="64">
+                  <rect x="0" y="0" width="19" height="16" fill="#64748b"/><rect x="19" y="0" width="18" height="16" fill="#94a3b8"/><rect x="37" y="0" width="18" height="16" fill="#475569"/><rect x="55" y="0" width="19" height="16" fill="#cbd5e1"/><rect x="74" y="0" width="18" height="16" fill="#64748b"/>
+                  <rect x="0" y="16" width="19" height="16" fill="#94a3b8"/><rect x="19" y="16" width="18" height="16" fill="#334155"/><rect x="37" y="16" width="18" height="16" fill="#cbd5e1"/><rect x="55" y="16" width="19" height="16" fill="#64748b"/><rect x="74" y="16" width="18" height="16" fill="#94a3b8"/>
+                  <rect x="0" y="32" width="19" height="16" fill="#475569"/><rect x="19" y="32" width="18" height="16" fill="#cbd5e1"/><rect x="37" y="32" width="18" height="16" fill="#64748b"/><rect x="55" y="32" width="19" height="16" fill="#94a3b8"/><rect x="74" y="32" width="18" height="16" fill="#334155"/>
+                  <rect x="0" y="48" width="19" height="16" fill="#cbd5e1"/><rect x="19" y="48" width="18" height="16" fill="#64748b"/><rect x="37" y="48" width="18" height="16" fill="#94a3b8"/><rect x="55" y="48" width="19" height="16" fill="#475569"/><rect x="74" y="48" width="18" height="16" fill="#cbd5e1"/>
+                </svg>
+              </div>
+              <span>Mosaic M</span>
+            </div>
+          </div>
+        </div>
+        <div class="card-foot">Filled shapes start borderless (B toggles border); F returns from mosaic</div>
       </div>
-      <div class="shape-caption">White ring plus shadow reads on dark and light backgrounds</div>
-    </div>
 
-    <div class="shape-card">
-      <div class="shape-card-head"><h3>Laser</h3><div class="shape-key">8</div></div>
-      <div class="shape-card-desc">Trail / writing modes; press <kbd>8</kbd> again to change the cursor</div>
-      <div class="shape-demo">
-      <svg width="330" height="150" viewBox="0 0 330 150" fill="none">
-        <defs>
-          <linearGradient id="laserFade" x1="0" y1="0" x2="1" y2="0">
-            <stop offset="0%" stop-color="#FF3B30" stop-opacity="0"/>
-            <stop offset="45%" stop-color="#FF3B30" stop-opacity="0.45"/>
-            <stop offset="100%" stop-color="#FF3B30" stop-opacity="1"/>
-          </linearGradient>
-        </defs>
-        <path d="M16,120 C90,40 150,140 235,70" stroke="url(#laserFade)" stroke-width="3.6" stroke-linecap="round" fill="none"/>
-        <circle cx="243" cy="65" r="6.5" fill="#FF3B30"/>
-        <circle cx="243" cy="65" r="15" stroke="#FF3B30" stroke-width="1.6" opacity="0.45"/>
-      </svg>
+      <div class="card f-card">
+        <div class="card-head">
+          <div><div class="card-title">9-Step Width Ladder</div><div class="card-desc">1.15px → 9.2px geometric steps, remembered separately per tool group</div></div>
+          <kbd class="sm">Ctrl+Scroll</kbd>
+        </div>
+        <div class="viz-box">
+          <div class="ladder">
+            
+              <div class="ladder-row">
+                <div class="ladder-bar " style="height:2px"></div>
+                <span class="ladder-lbl ">XXS</span>
+              </div>
+              <div class="ladder-row">
+                <div class="ladder-bar " style="height:3.1px"></div>
+                <span class="ladder-lbl ">XS</span>
+              </div>
+              <div class="ladder-row">
+                <div class="ladder-bar " style="height:4.2px"></div>
+                <span class="ladder-lbl ">S</span>
+              </div>
+              <div class="ladder-row">
+                <div class="ladder-bar " style="height:5.3px"></div>
+                <span class="ladder-lbl ">SM</span>
+              </div>
+              <div class="ladder-row">
+                <div class="ladder-bar active" style="height:6.4px"></div>
+                <span class="ladder-lbl active">M</span>
+              </div>
+              <div class="ladder-row">
+                <div class="ladder-bar " style="height:7.5px"></div>
+                <span class="ladder-lbl ">ML</span>
+              </div>
+              <div class="ladder-row">
+                <div class="ladder-bar " style="height:8.6px"></div>
+                <span class="ladder-lbl ">L</span>
+              </div>
+              <div class="ladder-row">
+                <div class="ladder-bar " style="height:9.7px"></div>
+                <span class="ladder-lbl ">XL</span>
+              </div>
+              <div class="ladder-row">
+                <div class="ladder-bar " style="height:10.8px"></div>
+                <span class="ladder-lbl ">XXL</span>
+              </div>
+          </div>
+        </div>
+        <div class="card-foot">Adjust anytime with Ctrl + Scroll (⌘ + Scroll on macOS)</div>
       </div>
-      <div class="shape-caption">Writing mode: fades as a whole about 1s after you stop</div>
+
+      <div class="card f-card">
+        <div class="card-head">
+          <div><div class="card-title">Stamps & Laser Pointer</div><div class="card-desc">Auto-incrementing number/letter badges and glowing trail or writing laser</div></div>
+          <div style="display:flex;gap:5px"><kbd>N</kbd><kbd>8</kbd></div>
+        </div>
+        <div class="viz-box">
+          <svg viewBox="0 0 340 270" width="100%" height="270">
+            <g transform="translate(70, 74)"><circle r="24" fill="#FF3B30" stroke="#FFF" stroke-width="3"/><text y="8" text-anchor="middle" fill="#FFF" font-size="22" font-weight="800">1</text></g>
+            <g transform="translate(142, 74)"><circle r="24" fill="#007AFF" stroke="#FFF" stroke-width="3"/><text y="8" text-anchor="middle" fill="#FFF" font-size="22" font-weight="800">2</text></g>
+            <g transform="translate(214, 74)"><circle r="24" fill="#34C759" stroke="#FFF" stroke-width="3"/><text y="8" text-anchor="middle" fill="#FFF" font-size="22" font-weight="800">3</text></g>
+            <g transform="translate(106, 136)"><circle r="24" fill="#FFCC02" stroke="#FFF" stroke-width="3"/><text y="8" text-anchor="middle" fill="#0f172a" font-size="22" font-weight="800">A</text></g>
+            <g transform="translate(178, 136)"><circle r="24" fill="#5856D6" stroke="#FFF" stroke-width="3"/><text y="8" text-anchor="middle" fill="#FFF" font-size="22" font-weight="800">B</text></g>
+            <defs>
+              <linearGradient id="s6lz" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0%" stop-color="#FF3B30" stop-opacity="0"/>
+                <stop offset="70%" stop-color="#FF3B30" stop-opacity="0.8"/>
+                <stop offset="100%" stop-color="#FF6B5B" stop-opacity="1"/>
+              </linearGradient>
+            </defs>
+            <path d="M 38 228 C 94 186, 152 246, 212 206 C 242 188, 266 198, 282 204" fill="none" stroke="url(#s6lz)" stroke-width="5" stroke-linecap="round"/>
+            <circle cx="284" cy="204" r="16" fill="#FF3B30" opacity="0.22"/>
+            <circle cx="284" cy="204" r="6.5" fill="#FF3B30" stroke="#FFF" stroke-width="2.2"/>
+          </svg>
+        </div>
+        <div class="card-foot">Crisp white outline keeps stamps legible on any background</div>
+      </div>
     </div>
   </div>
-
-<!-- Taskbar -->
-<div class="taskbar">
-  <div class="taskbar-icon">
-    <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><rect x="1" y="1" width="8" height="8" rx="1"/><rect x="11" y="1" width="8" height="8" rx="1"/><rect x="1" y="11" width="8" height="8" rx="1"/><rect x="11" y="11" width="8" height="8" rx="1"/></svg>
+    <div class="brand-mark"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="17" height="17" aria-hidden="true"><path fill="#6e92ff" d="M659.456 412.928l-6.058667-6.058667a233.6 233.6 0 0 0-101.973333-57.557333c-124.032-33.194667-243.157333 37.12-276.992 163.413333-1.834667 6.826667-2.816 14.506667-4.437333 33.749334-6.570667 79.786667-25.344 139.306667-76.8 199.68 96.426667 37.888 210.688 64.597333 297.557333 64.597333a234.88 234.88 0 0 0 227.114667-293.546667 234.538667 234.538667 0 0 0-58.410667-104.277333zM567.04 265.216l210.730667-163.84a42.666667 42.666667 0 0 1 56.32 3.456l127.786666 127.744a42.666667 42.666667 0 0 1 3.498667 56.362667l-163.84 210.688a320.170667 320.170667 0 0 1-310.741333 396.458666C341.333333 896.085333 149.333333 832 42.666667 768c169.813333-128 130.005333-205.226667 149.333333-277.333333 45.141333-168.533333 206.592-266.965333 374.997333-225.450667h0.042667z m145.621333 80.213333c2.773333 2.645333 5.546667 5.418667 8.234667 8.234667l48.426667 48.384 105.6-135.765333-74.496-74.496-135.765334 105.6 48 48z"/></svg><span>MarkerOn</span></div>
+    
+    <div class="taskbar" aria-hidden="true">
+      <!-- Windows Start -->
+      <div class="tb-icon">
+        <svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor">
+          <rect x="1" y="1" width="7.2" height="7.2" rx="1"/>
+          <rect x="9.8" y="1" width="7.2" height="7.2" rx="1"/>
+          <rect x="1" y="9.8" width="7.2" height="7.2" rx="1"/>
+          <rect x="9.8" y="9.8" width="7.2" height="7.2" rx="1"/>
+        </svg>
+      </div>
+      <!-- Search -->
+      <div class="tb-icon">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/>
+        </svg>
+      </div>
+      <!-- Active Workspace Window -->
+      <div class="tb-icon active">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+          <rect x="3" y="4" width="18" height="15" rx="2.5"/><line x1="3" y1="9" x2="21" y2="9"/>
+        </svg>
+      </div>
+      <!-- Browser -->
+      <div class="tb-icon">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+          <circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>
+        </svg>
+      </div>
+      <!-- System Tray + MarkerOn Tray Icon + Clock -->
+      <div class="tb-tray">
+        <div class="tb-tray-app"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="15" height="15" aria-hidden="true"><path fill="#6e92ff" d="M659.456 412.928l-6.058667-6.058667a233.6 233.6 0 0 0-101.973333-57.557333c-124.032-33.194667-243.157333 37.12-276.992 163.413333-1.834667 6.826667-2.816 14.506667-4.437333 33.749334-6.570667 79.786667-25.344 139.306667-76.8 199.68 96.426667 37.888 210.688 64.597333 297.557333 64.597333a234.88 234.88 0 0 0 227.114667-293.546667 234.538667 234.538667 0 0 0-58.410667-104.277333zM567.04 265.216l210.730667-163.84a42.666667 42.666667 0 0 1 56.32 3.456l127.786666 127.744a42.666667 42.666667 0 0 1 3.498667 56.362667l-163.84 210.688a320.170667 320.170667 0 0 1-310.741333 396.458666C341.333333 896.085333 149.333333 832 42.666667 768c169.813333-128 130.005333-205.226667 149.333333-277.333333 45.141333-168.533333 206.592-266.965333 374.997333-225.450667h0.042667z m145.621333 80.213333c2.773333 2.645333 5.546667 5.418667 8.234667 8.234667l48.426667 48.384 105.6-135.765333-74.496-74.496-135.765334 105.6 48 48z"/></svg></div>
+        <div class="tb-clock"><span>2:30 PM</span><span>12/17/2026</span></div>
+      </div>
+    </div>
   </div>
-  <div class="taskbar-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></div>
-  <div class="taskbar-icon active"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/></svg></div>
-  <div class="taskbar-icon active"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><ellipse cx="12" cy="12" rx="5" ry="10"/></svg></div>
-  <div class="taskbar-time">
-    <div>15:42</div>
-    <div style="font-size:11px;">2026/4/10</div>
-  </div>
-</div>
-
-<!-- MarkerOn Branding -->
-<div class="markeron-brand">
-  <svg viewBox="0 0 1024 1024" fill="currentColor"><path d="M659.498667 412.8l-6.101334-6.058667a233.6 233.6 0 0 0-101.973333-57.557333c-124.032-33.237333-243.157333 37.077333-276.992 163.413333-1.834667 6.826667-2.816 14.506667-4.437333 33.749334-6.570667 79.786667-25.344 139.306667-76.8 199.68 96.426667 37.888 210.688 64.597333 297.557333 64.597333a234.88 234.88 0 0 0 226.56-174.037333 234.538667 234.538667 0 0 0-57.856-223.786667z m-92.501334-147.712l210.730667-163.925333a42.666667 42.666667 0 0 1 56.32 3.541333l127.786667 127.744a42.666667 42.666667 0 0 1 3.498666 56.32l-163.84 210.730667a320.213333 320.213333 0 0 1-310.741333 396.458666C341.333333 895.957333 149.333333 831.872 42.666667 767.872c169.813333-128 130.005333-205.226667 149.333333-277.333333 45.141333-168.533333 206.592-267.008 374.997333-225.450667zM712.533333 345.258667c2.816 2.688 5.546667 5.461333 8.277334 8.234666L769.28 401.92l105.6-135.765333-74.496-74.496-135.765333 105.6L712.533333 345.258667z"/></svg>
-  MarkerOn
-</div>
-
-<script>
-(function fitToScreen() {
-  var s = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
-  var ox = (window.innerWidth - 1920 * s) / 2;
-  var oy = (window.innerHeight - 1080 * s) / 2;
-  document.body.style.transformOrigin = 'top left';
-  document.body.style.transform = 'translate(' + ox + 'px,' + oy + 'px) scale(' + s + ')';
-  document.documentElement.style.setProperty('--ox', (ox / s) + 'px');
-  document.documentElement.style.setProperty('--oy', (oy / s) + 'px');
-  window.addEventListener('resize', fitToScreen);
-})();
-</script>
 </body>
 </html>

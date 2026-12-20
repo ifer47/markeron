@@ -163,6 +163,7 @@ beforeEach(async () => {
   native.config.general.guideLines = false
   native.config.general.toolbarVisibility = 'space'
   native.config.general.selectionMode = 'rect'
+  delete native.config.general.whiteboardPattern
   delete native.config.general.drawingColor
   delete native.config.general.shapeFillColor
   delete native.config.general.shapeFill
@@ -488,6 +489,92 @@ describe('overlay tool selection across sessions', () => {
 
     await sendEvent('overlay-mode-changed', 'preserved')
     expect(container.style.backgroundColor).toBe('')
+  })
+
+  it('shows a plain board unless the dots pattern is configured', async () => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'toggleWhiteboard' })
+    const container = host.firstElementChild as HTMLElement
+    expect(container.style.backgroundColor).not.toBe('')
+    expect(container.style.backgroundSize).toBe('')
+  })
+
+  it('draws the dot grid on the whiteboard and follows live setting changes', async () => {
+    native.config.general.whiteboardPattern = 'dots'
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    const container = host.firstElementChild as HTMLElement
+    const inkCanvas = host.querySelector('canvas.pointer-events-none') as HTMLCanvasElement
+    // The dots belong to the board, never to the screen overlay.
+    expect(container.style.backgroundSize).toBe('')
+
+    await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'toggleWhiteboard' })
+    expect(container.style.backgroundSize).toBe('24px 24px')
+    expect(inkCanvas.style.backgroundSize).toBe('24px 24px')
+
+    native.config.general.whiteboardPattern = 'none'
+    await sendEvent('config-changed', native.config)
+    expect(container.style.backgroundSize).toBe('')
+    expect(container.style.backgroundColor).not.toBe('')
+
+    native.config.general.whiteboardPattern = 'dots'
+    await sendEvent('config-changed', native.config)
+    await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'toggleWhiteboard' })
+    expect(native.state?.whiteboardMode).toBe(false)
+    expect(container.style.backgroundSize).toBe('')
+  })
+
+  it('bakes the dotted board while idle so Alt+S only blits it, and frees it off the board', async () => {
+    // Record which canvas each dot is rasterised on.
+    const dotCanvases: HTMLCanvasElement[] = []
+    const getContext = vi.mocked(HTMLCanvasElement.prototype.getContext)
+    const baseContext = getContext.getMockImplementation()!
+    getContext.mockImplementation(function (this: HTMLCanvasElement, ...args: unknown[]) {
+      const ctx = (baseContext as (...a: unknown[]) => unknown).apply(this, args) as CanvasRenderingContext2D
+      vi.mocked(ctx.arc).mockImplementation(() => {
+        dotCanvases.push(this)
+      })
+      return ctx
+    } as typeof HTMLCanvasElement.prototype.getContext)
+
+    native.config.general.whiteboardPattern = 'dots'
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    dotCanvases.length = 0
+    await emit(TOOLBAR_ACTION_EVENT, { type: 'toggleWhiteboard' })
+    await vi.advanceTimersByTimeAsync(100)
+    // Entering the board must not pay for the bake up front.
+    expect(dotCanvases).toHaveLength(0)
+
+    await settle()
+    await settle()
+    const baked = dotCanvases.length
+    expect(baked).toBeGreaterThan(0)
+    const board = dotCanvases[0]
+    expect(board.isConnected).toBe(false)
+    expect(new Set(dotCanvases).size).toBe(1)
+
+    // The capture export reuses the bake instead of rasterising the grid again.
+    await sendEvent('capture-prepare')
+    expect(native.calls.filter((call) => call.command === 'submit_capture_ink')).toHaveLength(1)
+    expect(dotCanvases).toHaveLength(baked)
+    expect(board.width).toBeGreaterThan(0)
+
+    await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'toggleWhiteboard' })
+    expect(native.state?.whiteboardMode).toBe(false)
+    expect(board.width).toBe(0)
+  })
+
+  it('does not bake a board for a plain whiteboard', async () => {
+    const createElement = vi.spyOn(document, 'createElement')
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    createElement.mockClear()
+    await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'toggleWhiteboard' })
+    await settle()
+    await settle()
+    expect(createElement.mock.calls.filter(([tag]) => tag === 'canvas')).toHaveLength(0)
   })
 
   it('starts from the pen when resuming from preserved mode with auto-revert enabled', async () => {

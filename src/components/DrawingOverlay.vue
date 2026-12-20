@@ -86,9 +86,13 @@ import { isDragEnabled, resolveDragMode, type DragMode } from '../utils/dragMode
 import { isToolbarPinned, resolveToolbarVisibility, type ToolbarVisibility } from '../utils/toolbarSettings'
 import { resolveDefaultEntryMode, shouldClearWhiteboardOnEntry, type DefaultEntryMode } from '../utils/entryMode'
 import {
+  paintWhiteboardFill,
   resolveWhiteboardBackground,
-  whiteboardBackgroundColor,
+  resolveWhiteboardPattern,
+  whiteboardFill,
+  whiteboardFillStyle,
   type WhiteboardBackground,
+  type WhiteboardPattern,
 } from '../utils/whiteboardBackground'
 import { logDiagnostic, logSessionEvent, logActionEvent } from '../utils/diagnosticEvents'
 import type { MonitorLogicalBounds } from '../utils/toolbarPosition'
@@ -188,7 +192,10 @@ const textBoxPos = ref<{ x: number; y: number } | null>(null)
 const whiteboardMode = ref(false)
 const defaultEntryMode = ref<DefaultEntryMode>('screen')
 const whiteboardBackground = ref<WhiteboardBackground>('white')
-const whiteboardBgColor = computed(() => whiteboardBackgroundColor(whiteboardBackground.value))
+const whiteboardPattern = ref<WhiteboardPattern>('none')
+/** Board color plus the optional dot grid; exports bake the same fill the live board shows. */
+const whiteboardBoardFill = computed(() => whiteboardFill(whiteboardBackground.value, whiteboardPattern.value))
+const whiteboardBoardStyle = computed(() => whiteboardFillStyle(whiteboardBoardFill.value))
 
 // Static zoom (issue #92): `pan` magnifies the frozen screen, `draw` annotates the frozen view.
 const zoomPhase = ref<ZoomPhase>('off')
@@ -539,6 +546,7 @@ const {
   clearAll,
   exportAsDataURL,
   exportCaptureInkLayer,
+  prepareExportBackground,
   hardReset,
   stashScene,
   restoreScene,
@@ -730,6 +738,7 @@ function applyDefaultEntryFromConfig(general?: AppConfig['general']) {
 
 function applyWhiteboardBackgroundFromConfig(general?: AppConfig['general']) {
   whiteboardBackground.value = resolveWhiteboardBackground(general)
+  whiteboardPattern.value = resolveWhiteboardPattern(general)
 }
 
 function applyEraserModeFromConfig(general?: AppConfig['general']) {
@@ -910,6 +919,27 @@ async function enterWhiteboardMode(options?: { fromDefaultEntry?: boolean }) {
   })
   showTip(t('overlay.whiteboardReady'))
 }
+
+/** Long enough to stay out of the way of the whiteboard entry paint and the first strokes. */
+const BOARD_BAKE_DELAY_MS = 250
+let boardBakeTimer: ReturnType<typeof setTimeout> | null = null
+
+// Bake the dotted board while the user is idle on it, so Alt+S does not rasterise the
+// dot grid inside Rust's ink wait. Leaving the board (or going plain) frees the bake.
+watch([whiteboardMode, whiteboardBoardFill], ([onBoard, fill]) => {
+  if (boardBakeTimer !== null) {
+    clearTimeout(boardBakeTimer)
+    boardBakeTimer = null
+  }
+  if (!onBoard || !fill.dotColor) {
+    prepareExportBackground(null)
+    return
+  }
+  boardBakeTimer = setTimeout(() => {
+    boardBakeTimer = null
+    if (whiteboardMode.value) prepareExportBackground(whiteboardBoardFill.value)
+  }, BOARD_BAKE_DELAY_MS)
+})
 
 function exitWhiteboardMode() {
   if (!whiteboardMode.value) return
@@ -3273,7 +3303,7 @@ onMounted(async () => {
         offsetY?: number
       } = { pngBase64: null }
       try {
-        const layer = exportCaptureInkLayer(whiteboardMode.value ? whiteboardBgColor.value : undefined)
+        const layer = exportCaptureInkLayer(whiteboardMode.value ? whiteboardBoardFill.value : undefined)
         if (layer) {
           payload = {
             pngBase64: layer.pngBase64 ?? null,
@@ -3542,6 +3572,7 @@ onUnmounted(() => {
   unlisteners.forEach((fn) => fn())
   resetCopyModifierState()
   disposeTooltip()
+  if (boardBakeTimer !== null) clearTimeout(boardBakeTimer)
   destroy()
 })
 
@@ -3743,7 +3774,7 @@ async function copyWhiteboard(reason = 'unknown') {
     logDiagnostic('copy', 'copyWhiteboard skipped', { reason, cause: 'already-copying' }, 'warn')
     return
   }
-  const dataUrl = exportAsDataURL(whiteboardBgColor.value)
+  const dataUrl = exportAsDataURL(whiteboardBoardFill.value)
   if (!dataUrl) {
     logDiagnostic('copy', 'copyWhiteboard skipped', { reason, cause: 'empty-canvas' }, 'warn')
     return
@@ -3889,8 +3920,9 @@ async function buildZoomSource(): Promise<HTMLCanvasElement> {
     // Nothing to read from the desktop: the board is our own fill.
     canvas.width = Math.max(1, ink?.width ?? Math.round(window.innerWidth * (window.devicePixelRatio || 1)))
     canvas.height = Math.max(1, ink?.height ?? Math.round(window.innerHeight * (window.devicePixelRatio || 1)))
-    ctx.fillStyle = whiteboardBgColor.value
-    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    // Same device-pixel scale as the ink canvas, so the frozen dots match the live board.
+    const dpr = window.innerWidth > 0 ? canvas.width / window.innerWidth : window.devicePixelRatio || 1
+    paintWhiteboardFill(ctx, whiteboardBoardFill.value, canvas.width, canvas.height, dpr)
   } else {
     const body = await invoke<ArrayBuffer | Uint8Array | number[]>('zoom_capture')
     const frame = parseZoomFrame(body)
@@ -4092,7 +4124,7 @@ function exitDrawing(reason: 'keyboard' | 'toolbar' | 'unknown' = 'unknown') {
     :class="[active ? 'pointer-events-auto' : 'pointer-events-none']"
     :style="[
       active || zoomEntryPending ? { cursor: canvasCursor } : undefined,
-      whiteboardMode ? { backgroundColor: whiteboardBgColor } : undefined,
+      whiteboardMode ? whiteboardBoardStyle : undefined,
     ]"
   >
     <!-- Static zoom: above the canvases while panning, the still backdrop while drawing. -->
@@ -4110,7 +4142,7 @@ function exitDrawing(reason: 'keyboard' | 'toolbar' | 'unknown' = 'unknown') {
       ref="historyCanvasRef"
       class="absolute top-0 left-0 w-full h-full pointer-events-none"
       style="contain: strict"
-      :style="whiteboardMode && !zoomActive ? { backgroundColor: whiteboardBgColor } : undefined"
+      :style="whiteboardMode && !zoomActive ? whiteboardBoardStyle : undefined"
     />
     <canvas
       ref="previewCanvasRef"

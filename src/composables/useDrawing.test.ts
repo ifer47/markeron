@@ -4379,6 +4379,128 @@ describe('useDrawing', () => {
       }
     })
 
+    /** Canvases created during an export, with spies on each one's 2D context. */
+    function trackExportCanvases(dataUrl: string) {
+      const created: { canvas: HTMLCanvasElement; ctx: Record<string, ReturnType<typeof vi.fn>> }[] = []
+      const createSpy = vi.spyOn(document, 'createElement').mockImplementation((() => {
+        const canvas = createMockCanvas()
+        const ctx = canvas.getContext('2d')! as unknown as Record<string, unknown>
+        ctx.getImageData = vi.fn((_x: number, _y: number, w: number, h: number) => {
+          const data = new Uint8ClampedArray(w * h * 4)
+          data.fill(255)
+          return { width: w, height: h, data }
+        })
+        ;(canvas as unknown as Record<string, unknown>).toDataURL = vi.fn(() => dataUrl)
+        created.push({ canvas, ctx: ctx as Record<string, ReturnType<typeof vi.fn>> })
+        return canvas
+      }) as unknown as typeof document.createElement)
+      return { created, restore: () => createSpy.mockRestore() }
+    }
+
+    const dottedBoard = { color: '#FFFFFF', dotColor: '#C4C9D2' }
+
+    it('bakes the whiteboard dot grid into the capture layer of an empty board', () => {
+      const { created, restore } = trackExportCanvases('data:image/png;base64,RE9UUw==')
+      try {
+        const result = drawing.exportCaptureInkLayer(dottedBoard)
+        // The board is opaque, so the layer covers the whole screen even with no ink.
+        expect(result).toEqual({ pngBase64: 'RE9UUw==', width: 1920, height: 1080, offsetX: 0, offsetY: 0 })
+        const [exported, board] = created
+        // 1920x1080 at 1x with 24px spacing: an 80 x 45 lattice, rasterised on the board bake.
+        expect(board.ctx.fillRect).toHaveBeenCalledWith(0, 0, 1920, 1080)
+        expect(board.ctx.arc).toHaveBeenCalledTimes(80 * 45)
+        // The export itself only blits the baked board, then the ink on top of it.
+        expect(exported.ctx.arc).not.toHaveBeenCalled()
+        expect(exported.ctx.drawImage.mock.calls[0]).toEqual([board.canvas, 0, 0])
+      } finally {
+        restore()
+      }
+    })
+
+    it('reuses the baked dot grid on later exports instead of rasterising it again', () => {
+      const { created, restore } = trackExportCanvases('data:image/png;base64,RE9UUw==')
+      try {
+        drawing.exportCaptureInkLayer(dottedBoard)
+        const board = created[1]
+        drawing.exportCaptureInkLayer(dottedBoard)
+        drawing.exportAsDataURL(dottedBoard)
+
+        // One export canvas per call, but still a single board.
+        expect(created).toHaveLength(4)
+        expect(board.ctx.arc).toHaveBeenCalledTimes(80 * 45)
+        for (const index of [2, 3]) {
+          expect(created[index].ctx.arc).not.toHaveBeenCalled()
+          expect(created[index].ctx.drawImage.mock.calls[0]).toEqual([board.canvas, 0, 0])
+        }
+        // Still alive: the cached board must not be released with the per-export canvas.
+        expect(board.canvas.width).toBe(1920)
+      } finally {
+        restore()
+      }
+    })
+
+    it('pre-bakes the dotted board so the first capture does not rasterise it', () => {
+      const { created, restore } = trackExportCanvases('data:image/png;base64,RE9UUw==')
+      try {
+        drawing.prepareExportBackground(dottedBoard)
+        expect(created).toHaveLength(1)
+        const board = created[0]
+        expect(board.ctx.arc).toHaveBeenCalledTimes(80 * 45)
+
+        drawing.exportCaptureInkLayer(dottedBoard)
+        expect(created).toHaveLength(2)
+        expect(created[1].ctx.arc).not.toHaveBeenCalled()
+        expect(created[1].ctx.drawImage.mock.calls[0]).toEqual([board.canvas, 0, 0])
+      } finally {
+        restore()
+      }
+    })
+
+    it('bakes a new board when the dots change and frees the old one', () => {
+      const { created, restore } = trackExportCanvases('data:image/png;base64,RE9UUw==')
+      try {
+        drawing.prepareExportBackground(dottedBoard)
+        drawing.prepareExportBackground({ color: '#000000', dotColor: '#4B5059' })
+        expect(created).toHaveLength(2)
+        expect(created[0].canvas.width).toBe(0)
+        expect(created[1].ctx.arc).toHaveBeenCalledTimes(80 * 45)
+
+        // Leaving the board, or switching to a plain one, drops the bake.
+        drawing.prepareExportBackground(null)
+        expect(created[1].canvas.width).toBe(0)
+        drawing.prepareExportBackground({ color: '#000000', dotColor: null })
+        expect(created).toHaveLength(2)
+      } finally {
+        restore()
+      }
+    })
+
+    it('frees the baked board when the drawing surface is destroyed', () => {
+      const { created, restore } = trackExportCanvases('data:image/png;base64,RE9UUw==')
+      const local = setup().drawing
+      try {
+        local.prepareExportBackground(dottedBoard)
+        expect(created[0].canvas.width).toBe(1920)
+        local.destroy()
+        expect(created[0].canvas.width).toBe(0)
+      } finally {
+        restore()
+      }
+    })
+
+    it('exports a plain whiteboard fill without drawing a dot grid or baking a board', () => {
+      const { created, restore } = trackExportCanvases('data:image/png;base64,UExBSU4=')
+      try {
+        const result = drawing.exportCaptureInkLayer({ color: '#000000', dotColor: null })
+        expect(result?.pngBase64).toBe('UExBSU4=')
+        expect(created).toHaveLength(1)
+        expect(created[0].ctx.fillRect).toHaveBeenCalledWith(0, 0, 1920, 1080)
+        expect(created[0].ctx.arc).not.toHaveBeenCalled()
+      } finally {
+        restore()
+      }
+    })
+
     it('scopes GPU readback to history bbox, calls getImageData once, and preserves exact canvas-relative offsets', () => {
       drawing.currentTool.value = 'pen'
       drawing.startDraw({ x: 300, y: 200 })

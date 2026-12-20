@@ -13,7 +13,12 @@ import {
 import { resolveDragMode, type DragMode } from '../utils/dragMode'
 import { applyTheme, watchSystemTheme, type ThemePreference } from '../composables/useAppTheme'
 import { resolveDefaultEntryMode, type DefaultEntryMode } from '../utils/entryMode'
-import { resolveWhiteboardBackground, type WhiteboardBackground } from '../utils/whiteboardBackground'
+import {
+  resolveWhiteboardBackground,
+  resolveWhiteboardPattern,
+  type WhiteboardBackground,
+  type WhiteboardPattern,
+} from '../utils/whiteboardBackground'
 import { resolveEraserMode, type EraserMode } from '../utils/eraserMode'
 import { resolveLaserMode, type LaserMode } from '../utils/laserMode'
 import { resolveCursorScale, type CursorScalePercent } from '../utils/cursorScale'
@@ -547,6 +552,7 @@ const theme = ref<ThemePreference>('dark')
 const dragMode = ref<DragMode>('off')
 const defaultEntryMode = ref<DefaultEntryMode>('screen')
 const whiteboardBackground = ref<WhiteboardBackground>('white')
+const whiteboardPattern = ref<WhiteboardPattern>('none')
 const eraserMode = ref<EraserMode>('stroke')
 const laserMode = ref<LaserMode>('trail')
 const cursorScale = ref<CursorScalePercent>(100)
@@ -589,6 +595,7 @@ onMounted(async () => {
   dragMode.value = resolveDragMode(cfg.general)
   defaultEntryMode.value = resolveDefaultEntryMode(cfg.general)
   whiteboardBackground.value = resolveWhiteboardBackground(cfg.general)
+  whiteboardPattern.value = resolveWhiteboardPattern(cfg.general)
   eraserMode.value = resolveEraserMode(cfg.general)
   laserMode.value = resolveLaserMode(cfg.general)
   cursorScale.value = resolveCursorScale(cfg.general)
@@ -633,6 +640,7 @@ onMounted(async () => {
     dragMode.value = resolveDragMode(general)
     defaultEntryMode.value = resolveDefaultEntryMode(general)
     whiteboardBackground.value = resolveWhiteboardBackground(general)
+    whiteboardPattern.value = resolveWhiteboardPattern(general)
     eraserMode.value = resolveEraserMode(general)
     laserMode.value = resolveLaserMode(general)
     cursorScale.value = resolveCursorScale(general)
@@ -971,6 +979,7 @@ onUnmounted(() => {
         :drag-mode="dragMode"
         :default-entry-mode="defaultEntryMode"
         :whiteboard-background="whiteboardBackground"
+        :whiteboard-pattern="whiteboardPattern"
         :eraser-mode="eraserMode"
         :laser-mode="laserMode"
         :cursor-scale="cursorScale"
@@ -988,6 +997,7 @@ onUnmounted(() => {
         @update:drag-mode="dragMode = $event"
         @update:default-entry-mode="defaultEntryMode = $event"
         @update:whiteboard-background="whiteboardBackground = $event"
+        @update:whiteboard-pattern="whiteboardPattern = $event"
         @update:eraser-mode="eraserMode = $event"
         @update:laser-mode="laserMode = $event"
         @update:cursor-scale="cursorScale = $event"

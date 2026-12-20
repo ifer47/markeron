@@ -424,6 +424,16 @@ pub enum WhiteboardBackground {
     Black,
 }
 
+/// Grid drawn on the whiteboard under the ink.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum WhiteboardPattern {
+    #[serde(rename = "none")]
+    #[default]
+    None,
+    #[serde(rename = "dots")]
+    Dots,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
 pub enum ThemePreference {
@@ -530,6 +540,10 @@ lenient_enum_deserializer!(de_whiteboard_background, WhiteboardBackground, {
     "white" => WhiteboardBackground::White,
     "black" => WhiteboardBackground::Black,
 });
+lenient_enum_deserializer!(de_whiteboard_pattern, WhiteboardPattern, {
+    "none" => WhiteboardPattern::None,
+    "dots" => WhiteboardPattern::Dots,
+});
 lenient_enum_deserializer!(de_eraser_mode, EraserMode, {
     "stroke" => EraserMode::Stroke,
     "object" => EraserMode::Object,
@@ -606,6 +620,13 @@ pub struct GeneralConfig {
         deserialize_with = "de_whiteboard_background"
     )]
     pub whiteboard_background: WhiteboardBackground,
+    /// Dot grid on the whiteboard; a frontend fill, like the board color.
+    #[serde(
+        default,
+        rename = "whiteboardPattern",
+        deserialize_with = "de_whiteboard_pattern"
+    )]
+    pub whiteboard_pattern: WhiteboardPattern,
     #[serde(default, rename = "eraserMode", deserialize_with = "de_eraser_mode")]
     pub eraser_mode: EraserMode,
     #[serde(default, rename = "laserMode", deserialize_with = "de_laser_mode")]
@@ -716,6 +737,7 @@ impl Default for GeneralConfig {
             toolbar_visibility: ToolbarVisibility::Space,
             default_entry_mode: DefaultEntryMode::Screen,
             whiteboard_background: WhiteboardBackground::White,
+            whiteboard_pattern: WhiteboardPattern::None,
             eraser_mode: EraserMode::Stroke,
             laser_mode: LaserMode::Trail,
             pen_cursor_style: PenCursorStyle::Pen,
@@ -1524,6 +1546,12 @@ mod tests {
     }
 
     #[test]
+    fn general_config_defaults_whiteboard_pattern_to_plain() {
+        let general = GeneralConfig::default();
+        assert_eq!(general.whiteboard_pattern, WhiteboardPattern::None);
+    }
+
+    #[test]
     fn general_config_defaults_auto_revert_to_pen_off() {
         let general = GeneralConfig::default();
         assert!(!general.auto_revert_to_pen);
@@ -1746,6 +1774,25 @@ mod tests {
             config.general.whiteboard_background,
             WhiteboardBackground::White
         );
+    }
+
+    #[test]
+    fn config_round_trips_whiteboard_pattern() {
+        let general = general_from_json(r#"{ "whiteboardPattern": "dots" }"#);
+        assert_eq!(general.whiteboard_pattern, WhiteboardPattern::Dots);
+
+        let json = serde_json::to_value(&general).unwrap();
+        assert_eq!(json["whiteboardPattern"], "dots");
+        let parsed: GeneralConfig = serde_json::from_value(json).unwrap();
+        assert_eq!(parsed.whiteboard_pattern, WhiteboardPattern::Dots);
+    }
+
+    #[test]
+    fn old_config_without_whiteboard_pattern_loads_a_plain_board() {
+        let general = general_from_json(r#"{ "whiteboardBackground": "black" }"#);
+        assert_eq!(general.whiteboard_pattern, WhiteboardPattern::None);
+        // The existing board color is untouched by the new field.
+        assert_eq!(general.whiteboard_background, WhiteboardBackground::Black);
     }
 
     #[test]
@@ -2360,6 +2407,7 @@ mod tests {
                 "toolbarVisibility": "bogus",
                 "defaultEntryMode": "bogus",
                 "whiteboardBackground": "bogus",
+                "whiteboardPattern": "bogus",
                 "eraserMode": "bogus",
                 "laserMode": "bogus",
                 "penCursorStyle": "bogus",
@@ -2374,6 +2422,7 @@ mod tests {
         assert_eq!(general.toolbar_visibility, ToolbarVisibility::Space);
         assert_eq!(general.default_entry_mode, DefaultEntryMode::Screen);
         assert_eq!(general.whiteboard_background, WhiteboardBackground::White);
+        assert_eq!(general.whiteboard_pattern, WhiteboardPattern::None);
         assert_eq!(general.eraser_mode, EraserMode::Stroke);
         assert_eq!(general.laser_mode, LaserMode::Trail);
         assert_eq!(general.pen_cursor_style, PenCursorStyle::Pen);

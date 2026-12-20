@@ -156,6 +156,7 @@ import {
 import { COLOR_PALETTE } from '../constants/colors'
 import { stepPaletteColor } from '../utils/colorOrder'
 import { shapeSampleRect, type MosaicGrain, type MosaicRect } from '../utils/mosaic'
+import { paintWhiteboardFill, type WhiteboardFill } from '../utils/whiteboardBackground'
 
 /** Fill state of a rect / ellipse, restored together by F / B / M / G undo. */
 type ShapeFillSnapshot = Pick<DrawAction, 'fill' | 'borderless' | 'fillMode' | 'mosaic' | 'fillColor'>
@@ -4799,10 +4800,68 @@ export function useDrawing(
   }
 
   /**
+   * Dotted board baked once and reused by every export. Rasterising the dot lattice costs
+   * tens of milliseconds on a 4K canvas, which Alt+S cannot spare inside Rust's ink wait.
+   */
+  let exportBoard: { key: string; canvas: HTMLCanvasElement } | null = null
+
+  function releaseExportBoard() {
+    if (!exportBoard) return
+    releaseCanvas(exportBoard.canvas)
+    exportBoard = null
+  }
+
+  function bakedExportBoard(fill: WhiteboardFill, width: number, height: number): HTMLCanvasElement | null {
+    const dpr = getEffectiveDpr()
+    // Size and scale are part of the key: a resize or DPI change bakes a fresh board.
+    const key = `${fill.color}|${fill.dotColor}|${width}x${height}@${dpr}`
+    if (exportBoard?.key === key) return exportBoard.canvas
+    releaseExportBoard()
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    // CPU-backed like the capture export canvas, so blitting it never waits on a GPU readback.
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })
+    if (!ctx) {
+      releaseCanvas(canvas)
+      return null
+    }
+    paintWhiteboardFill(ctx, fill, width, height, dpr)
+    exportBoard = { key, canvas }
+    return canvas
+  }
+
+  /**
+   * Bake the dotted board ahead of an export so the first Alt+S only has to blit it.
+   * A plain board (or null) drops the bake: a solid fill needs no cache.
+   */
+  function prepareExportBackground(fill: WhiteboardFill | null) {
+    const canvas = historyCanvasRef.value
+    if (!fill?.dotColor || !canvas || canvas.width < 1 || canvas.height < 1) {
+      releaseExportBoard()
+      return
+    }
+    bakedExportBoard(fill, canvas.width, canvas.height)
+  }
+
+  /** Opaque backdrop under exported ink: a solid color or the whiteboard fill (color + dot grid). */
+  function paintExportBackground(
+    ctx: CanvasRenderingContext2D,
+    background: string | WhiteboardFill,
+    width: number,
+    height: number,
+  ) {
+    const fill = typeof background === 'string' ? { color: background, dotColor: null } : background
+    const baked = fill.dotColor ? bakedExportBoard(fill, width, height) : null
+    if (baked) ctx.drawImage(baked, 0, 0)
+    else paintWhiteboardFill(ctx, fill, width, height, getEffectiveDpr())
+  }
+
+  /**
    * PNG of the committed ink (plus live laser strokes).
    * `backgroundImage` is stretched under the ink, e.g. the frozen view of static zoom.
    */
-  function exportAsDataURL(backgroundColor?: string, backgroundImage?: HTMLCanvasElement | null) {
+  function exportAsDataURL(background?: string | WhiteboardFill, backgroundImage?: HTMLCanvasElement | null) {
     const canvas = historyCanvasRef.value
     if (!canvas) return null
 
@@ -4814,9 +4873,8 @@ export function useDrawing(
 
     if (backgroundImage && backgroundImage.width > 0 && backgroundImage.height > 0) {
       ctx.drawImage(backgroundImage, 0, 0, exportCanvas.width, exportCanvas.height)
-    } else if (backgroundColor) {
-      ctx.fillStyle = backgroundColor
-      ctx.fillRect(0, 0, exportCanvas.width, exportCanvas.height)
+    } else if (background) {
+      paintExportBackground(ctx, background, exportCanvas.width, exportCanvas.height)
     }
     ctx.drawImage(canvas, 0, 0)
 
@@ -4844,7 +4902,7 @@ export function useDrawing(
    * Export only the non-transparent ink bounds for bake-ink Alt+S.
    * Sparse strokes become a tiny RGBA payload (no full-screen PNG encode).
    */
-  function exportCaptureInkLayer(backgroundColor?: string): {
+  function exportCaptureInkLayer(background?: string | WhiteboardFill): {
     rgbaBase64?: string
     pngBase64?: string
     width: number
@@ -4856,11 +4914,11 @@ export function useDrawing(
     if (!canvas || canvas.width < 1 || canvas.height < 1) return null
 
     // Fast path: nothing drawn and no opaque whiteboard background to bake.
-    if (!backgroundColor && history.length === 0 && laserStrokes.length === 0) return null
+    if (!background && history.length === 0 && laserStrokes.length === 0) return null
 
     const dpr = getEffectiveDpr()
     let readRect: PixelRect = { x: 0, y: 0, w: canvas.width, h: canvas.height }
-    if (!backgroundColor && laserStrokes.length === 0) {
+    if (!background && laserStrokes.length === 0) {
       const scoped = computeHistoryExportRect(history, resolveActionBbox, dpr, canvas.width, canvas.height)
       if (scoped === null) return null
       if (scoped !== 'full') readRect = scoped
@@ -4876,10 +4934,8 @@ export function useDrawing(
     }
 
     try {
-      if (backgroundColor) {
-        ctx.fillStyle = backgroundColor
-        ctx.fillRect(0, 0, readRect.w, readRect.h)
-      }
+      // A backdrop always exports the full canvas, so the dot grid stays screen-anchored.
+      if (background) paintExportBackground(ctx, background, readRect.w, readRect.h)
       if (readRect.x === 0 && readRect.y === 0 && readRect.w === canvas.width && readRect.h === canvas.height) {
         ctx.drawImage(canvas, 0, 0)
       } else {
@@ -4907,7 +4963,7 @@ export function useDrawing(
       const area = canvas.width * canvas.height
       const cropArea = cropW * cropH
       // Dense fills (whiteboard / huge marks): PNG compresses better than raw IPC.
-      if (backgroundColor || cropArea > area * 0.35) {
+      if (background || cropArea > area * 0.35) {
         let dataUrl: string
         if (minX === 0 && minY === 0 && cropW === readRect.w && cropH === readRect.h) {
           dataUrl = exportCanvas.toDataURL('image/png')
@@ -5092,6 +5148,8 @@ export function useDrawing(
     stopLaserAnimation()
     laserStrokes.length = 0
     releaseOffscreenCanvases()
+    // Not part of the scene: a hard reset keeps it, the whiteboard owner drops it.
+    releaseExportBoard()
     cachedDpr = 0
     cachedDprCanvasW = 0
     cachedDprCssW = 0
@@ -5213,6 +5271,7 @@ export function useDrawing(
     clearAll,
     exportAsDataURL,
     exportCaptureInkLayer,
+    prepareExportBackground,
     hardReset,
     stashScene,
     restoreScene,

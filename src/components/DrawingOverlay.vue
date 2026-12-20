@@ -196,7 +196,7 @@ const whiteboardMode = ref(false)
 const defaultEntryMode = ref<DefaultEntryMode>('screen')
 const whiteboardBackground = ref<WhiteboardBackground>('white')
 const whiteboardPattern = ref<WhiteboardPattern>('none')
-/** Grid origin held while the scene has ink; null lets the grid centre itself on the screen. */
+/** Grid origin held while the scene has ink or could get it back; null centres the grid on the screen. */
 const boardGridOrigin = shallowRef<WhiteboardGridOrigin | null>(null)
 /** Board color plus the optional dot grid; exports bake the same fill the live board shows. */
 const whiteboardBoardFill = computed(() =>
@@ -1294,12 +1294,14 @@ const overlayLayoutReady = ref(false)
 
 // Ink is anchored to the top-left corner, the grid to the centre of the screen. While the
 // scene holds ink the grid keeps the origin it had when the ink appeared, so another screen
-// size cannot slide the dots under drawings lined up with them. An empty scene centres it again.
-watch([canClear, overlaySurface, zoomActive], ([hasInk, surface, zooming]) => {
+// size cannot slide the dots under drawings lined up with them. Cleared or undone ink can
+// still come back through undo / redo and must find the dots where it left them, so the grid
+// only centres again once the scene is empty and nothing can restore it.
+watch([canClear, canUndo, canRedo, overlaySurface, zoomActive], ([hasInk, undoable, redoable, surface, zooming]) => {
   // Static zoom stashes the scene; the real one, and the origin it pinned, come back after it.
   if (zooming) return
-  if (!hasInk) boardGridOrigin.value = null
-  else if (!boardGridOrigin.value && surface) boardGridOrigin.value = whiteboardGridOrigin(surface)
+  if (!hasInk && !undoable && !redoable) boardGridOrigin.value = null
+  else if (hasInk && !boardGridOrigin.value && surface) boardGridOrigin.value = whiteboardGridOrigin(surface)
 })
 
 /** Long enough to stay out of the way of the whiteboard entry paint and the first strokes. */

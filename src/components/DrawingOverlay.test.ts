@@ -630,7 +630,7 @@ describe('overlay tool selection across sessions', () => {
     expect(board.width).toBe(0)
   })
 
-  it('holds the grid where the ink saw it across a resize, and centres it again once cleared', async () => {
+  it('holds the grid where the ink saw it across a resize, until no ink can come back', async () => {
     const originalWidth = window.innerWidth
     const centred = (width: number) => {
       const columns = Math.floor(width / 24)
@@ -662,8 +662,28 @@ describe('overlay tool selection across sessions', () => {
       expect(parseFloat(gridLayer()!.style.width) % 24).toBe(0)
       expect(parseFloat(gridLayer()!.style.left) + parseFloat(gridLayer()!.style.width)).toBeLessThanOrEqual(resized)
 
+      // A cleared board can still get its ink back, which must land on the dots it left.
       await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'clearAll' })
-      // Nothing left to line up with: back to symmetric margins.
+      expect(native.state?.canClear).toBe(false)
+      expect(gridLayer()!.style.left).toBe(centred(originalWidth).left)
+      await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'undo' })
+      expect(native.state?.canClear).toBe(true)
+      expect(gridLayer()!.style.left).toBe(centred(originalWidth).left)
+
+      // The same goes for ink that was undone and can be redone.
+      await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'undo' })
+      expect(native.state?.canClear).toBe(false)
+      expect(gridLayer()!.style.left).toBe(centred(originalWidth).left)
+      await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'redo' })
+      expect(native.state?.canClear).toBe(true)
+      expect(gridLayer()!.style.left).toBe(centred(originalWidth).left)
+
+      // Ending the session drops the scene and its history: nothing left to line up with.
+      await sendEvent('overlay-mode-changed', 'hidden')
+      await sendEvent('overlay-mode-changed', 'drawing')
+      await vi.advanceTimersByTimeAsync(2000)
+      await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'toggleWhiteboard' })
+      expect(native.state?.canUndo).toBe(false)
       expect(gridLayer()!.style.left).toBe(centred(resized).left)
       expect(gridLayer()!.style.width).toBe(centred(resized).width)
     } finally {

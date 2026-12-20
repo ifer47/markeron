@@ -90,7 +90,7 @@ import {
   resolveWhiteboardBackground,
   resolveWhiteboardPattern,
   whiteboardFill,
-  whiteboardFillStyle,
+  whiteboardGridStyle,
   type WhiteboardBackground,
   type WhiteboardPattern,
 } from '../utils/whiteboardBackground'
@@ -195,7 +195,9 @@ const whiteboardBackground = ref<WhiteboardBackground>('white')
 const whiteboardPattern = ref<WhiteboardPattern>('none')
 /** Board color plus the optional dot grid; exports bake the same fill the live board shows. */
 const whiteboardBoardFill = computed(() => whiteboardFill(whiteboardBackground.value, whiteboardPattern.value))
-const whiteboardBoardStyle = computed(() => whiteboardFillStyle(whiteboardBoardFill.value))
+const whiteboardColorStyle = computed(() => ({ backgroundColor: whiteboardBoardFill.value.color }))
+/** Style of the dot grid layer; null on a plain board, which mounts no layer. */
+const whiteboardGridLayerStyle = computed(() => whiteboardGridStyle(whiteboardBoardFill.value))
 
 // Static zoom (issue #92): `pan` magnifies the frozen screen, `draw` annotates the frozen view.
 const zoomPhase = ref<ZoomPhase>('off')
@@ -920,27 +922,6 @@ async function enterWhiteboardMode(options?: { fromDefaultEntry?: boolean }) {
   showTip(t('overlay.whiteboardReady'))
 }
 
-/** Long enough to stay out of the way of the whiteboard entry paint and the first strokes. */
-const BOARD_BAKE_DELAY_MS = 250
-let boardBakeTimer: ReturnType<typeof setTimeout> | null = null
-
-// Bake the dotted board while the user is idle on it, so Alt+S does not rasterise the
-// dot grid inside Rust's ink wait. Leaving the board (or going plain) frees the bake.
-watch([whiteboardMode, whiteboardBoardFill], ([onBoard, fill]) => {
-  if (boardBakeTimer !== null) {
-    clearTimeout(boardBakeTimer)
-    boardBakeTimer = null
-  }
-  if (!onBoard || !fill.dotColor) {
-    prepareExportBackground(null)
-    return
-  }
-  boardBakeTimer = setTimeout(() => {
-    boardBakeTimer = null
-    if (whiteboardMode.value) prepareExportBackground(whiteboardBoardFill.value)
-  }, BOARD_BAKE_DELAY_MS)
-})
-
 function exitWhiteboardMode() {
   if (!whiteboardMode.value) return
   whiteboardMode.value = false
@@ -1295,6 +1276,30 @@ function resizeCanvas() {
 
 /** False while overlay canvas is catching up after a monitor move / DPI change. */
 const overlayLayoutReady = ref(false)
+
+/** Long enough to stay out of the way of the whiteboard entry paint and the first strokes. */
+const BOARD_BAKE_DELAY_MS = 250
+let boardBakeTimer: ReturnType<typeof setTimeout> | null = null
+
+// Bake the dotted board while the user is idle on it, so Alt+S does not rasterise the
+// dot grid inside Rust's ink wait. Leaving the board (or going plain) frees the bake.
+// The bake is sized to the canvas, so every settled resize / DPI change re-arms it.
+watch([whiteboardMode, whiteboardBoardFill, overlayLayoutReady], ([onBoard, fill, layoutReady]) => {
+  if (boardBakeTimer !== null) {
+    clearTimeout(boardBakeTimer)
+    boardBakeTimer = null
+  }
+  if (!onBoard || !fill.dotColor) {
+    prepareExportBackground(null)
+    return
+  }
+  // Mid-resize the canvas still has its old size; wait for the layout to settle.
+  if (!layoutReady) return
+  boardBakeTimer = setTimeout(() => {
+    boardBakeTimer = null
+    if (whiteboardMode.value && overlayLayoutReady.value) prepareExportBackground(whiteboardBoardFill.value)
+  }, BOARD_BAKE_DELAY_MS)
+})
 let overlayResizeGeneration = 0
 let overlayResizeInFlight: Promise<void> | null = null
 
@@ -4124,9 +4129,17 @@ function exitDrawing(reason: 'keyboard' | 'toolbar' | 'unknown' = 'unknown') {
     :class="[active ? 'pointer-events-auto' : 'pointer-events-none']"
     :style="[
       active || zoomEntryPending ? { cursor: canvasCursor } : undefined,
-      whiteboardMode ? whiteboardBoardStyle : undefined,
+      whiteboardMode ? whiteboardColorStyle : undefined,
     ]"
   >
+    <!-- Dot grid: one tiled layer under the zoom frame and the ink, so strokes never repaint it. -->
+    <div
+      v-if="whiteboardMode && whiteboardGridLayerStyle"
+      data-whiteboard-grid
+      class="absolute top-0 left-0 w-full h-full pointer-events-none"
+      style="contain: strict"
+      :style="whiteboardGridLayerStyle"
+    />
     <!-- Static zoom: above the canvases while panning, the still backdrop while drawing. -->
     <ZoomLayer
       v-if="zoomPhase !== 'off' && zoomSource"
@@ -4138,11 +4151,13 @@ function exitDrawing(reason: 'keyboard' | 'toolbar' | 'unknown' = 'unknown') {
       @lock="onZoomLock"
       @zoom-change="onZoomChange"
     />
+    <!-- A plain board keeps its opaque ink canvas; a dotted one lets the grid layer show
+         through, the way the frozen zoom frame already does. -->
     <canvas
       ref="historyCanvasRef"
       class="absolute top-0 left-0 w-full h-full pointer-events-none"
       style="contain: strict"
-      :style="whiteboardMode && !zoomActive ? whiteboardBoardStyle : undefined"
+      :style="whiteboardMode && !zoomActive && !whiteboardGridLayerStyle ? whiteboardColorStyle : undefined"
     />
     <canvas
       ref="previewCanvasRef"

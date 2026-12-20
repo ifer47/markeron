@@ -68,7 +68,7 @@ function setup(options?: Parameters<typeof useDrawing>[2]) {
   const previewRef = ref(previewCanvas) as Ref<HTMLCanvasElement | null>
 
   const drawing = useDrawing(historyRef, previewRef, options)
-  return { drawing, previewCanvas }
+  return { drawing, previewCanvas, historyCanvas }
 }
 
 // Mock requestAnimationFrame / cancelAnimationFrame for render scheduling
@@ -4471,6 +4471,31 @@ describe('useDrawing', () => {
         drawing.prepareExportBackground({ color: '#000000', dotColor: null })
         expect(created).toHaveLength(2)
       } finally {
+        restore()
+      }
+    })
+
+    it('bakes a board of the new size after the canvas is resized', () => {
+      const { created, restore } = trackExportCanvases('data:image/png;base64,RE9UUw==')
+      const local = setup()
+      try {
+        local.drawing.prepareExportBackground(dottedBoard)
+        expect(created[0].ctx.arc).toHaveBeenCalledTimes(80 * 45)
+
+        // Same CSS size at twice the pixel density: the lattice keeps its 80 x 45 dots.
+        for (const canvas of [local.historyCanvas, local.previewCanvas]) {
+          canvas.width = 3840
+          canvas.height = 2160
+        }
+        local.drawing.prepareExportBackground(dottedBoard)
+        expect(created).toHaveLength(2)
+        expect(created[0].canvas.width).toBe(0)
+        expect(created[1].canvas.width).toBe(3840)
+        expect(created[1].ctx.fillRect).toHaveBeenCalledWith(0, 0, 3840, 2160)
+        expect(created[1].ctx.arc).toHaveBeenCalledTimes(80 * 45)
+        expect(created[1].ctx.arc.mock.calls[0]).toEqual([24, 24, 2.5, 0, Math.PI * 2])
+      } finally {
+        local.drawing.destroy()
         restore()
       }
     })

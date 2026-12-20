@@ -49,18 +49,31 @@ export function whiteboardFill(background: WhiteboardBackground, pattern: Whiteb
 }
 
 /**
- * Inline style for the live board. The dot tile is anchored at the top-left corner with
- * the dot in its centre, the same lattice `paintWhiteboardFill` bakes into exports.
+ * One grid tile as an SVG image: a real circle of `WHITEBOARD_DOT_RADIUS` in the tile's
+ * centre. The live board and `paintWhiteboardFill` then draw the same shape, where a CSS
+ * gradient would only approximate the disc the exports paint.
  */
-export function whiteboardFillStyle(fill: WhiteboardFill): Record<string, string> {
-  if (!fill.dotColor) return { backgroundColor: fill.color }
-  const r = WHITEBOARD_DOT_RADIUS
+export function whiteboardDotTileSvg(dotColor: string): string {
+  const size = WHITEBOARD_DOT_SPACING
+  const centre = size / 2
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">` +
+    `<circle cx="${centre}" cy="${centre}" r="${WHITEBOARD_DOT_RADIUS}" fill="${dotColor}"/></svg>`
+  )
+}
+
+/**
+ * Inline style of the live grid layer, or null for a plain board (no layer at all).
+ * Tiles start at the layer's top-left corner: the lattice `paintWhiteboardFill` bakes.
+ */
+export function whiteboardGridStyle(fill: WhiteboardFill): Record<string, string> | null {
+  if (!fill.dotColor) return null
   return {
-    backgroundColor: fill.color,
-    // The half-pixel ramp antialiases the dot edge instead of leaving a hard stop.
-    backgroundImage: `radial-gradient(circle, ${fill.dotColor} ${r}px, transparent ${r + 0.5}px)`,
+    // Percent-encoded so `#` in the color and the quotes survive inside `url()`.
+    backgroundImage: `url("data:image/svg+xml,${encodeURIComponent(whiteboardDotTileSvg(fill.dotColor))}")`,
     backgroundSize: `${WHITEBOARD_DOT_SPACING}px ${WHITEBOARD_DOT_SPACING}px`,
     backgroundPosition: '0 0',
+    backgroundRepeat: 'repeat',
   }
 }
 

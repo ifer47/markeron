@@ -7,8 +7,9 @@ import {
   resolveWhiteboardPattern,
   whiteboardBackgroundColor,
   whiteboardDotOffsets,
+  whiteboardDotTileSvg,
   whiteboardFill,
-  whiteboardFillStyle,
+  whiteboardGridStyle,
 } from './whiteboardBackground'
 
 function fakeSurface() {
@@ -68,17 +69,39 @@ describe('whiteboard pattern', () => {
     expect(onWhite).not.toBe(onBlack)
   })
 
-  it('styles a plain board as a solid color only', () => {
-    expect(whiteboardFillStyle(whiteboardFill('black', 'none'))).toEqual({ backgroundColor: '#000000' })
+  it('has no grid layer style for a plain board', () => {
+    expect(whiteboardGridStyle(whiteboardFill('white', 'none'))).toBeNull()
+    expect(whiteboardGridStyle(whiteboardFill('black', 'none'))).toBeNull()
   })
 
-  it('styles a dotted board as a repeating dot tile over the board color', () => {
-    const fill = whiteboardFill('white', 'dots')
-    const style = whiteboardFillStyle(fill)
-    expect(style.backgroundColor).toBe('#FFFFFF')
-    expect(style.backgroundImage).toContain('radial-gradient')
-    expect(style.backgroundImage).toContain(fill.dotColor!)
+  it('draws the live dot as the same circle the exports paint', () => {
+    const svg = whiteboardDotTileSvg('#C4C9D2')
+    const size = String(WHITEBOARD_DOT_SPACING)
+    expect(svg).toContain(`width="${size}" height="${size}"`)
+    // Centred in the tile, with the exported radius: screen and export stay the same shape.
+    expect(svg).toContain(
+      `<circle cx="${WHITEBOARD_DOT_SPACING / 2}" cy="${WHITEBOARD_DOT_SPACING / 2}" r="${WHITEBOARD_DOT_RADIUS}" fill="#C4C9D2"/>`,
+    )
+    expect(whiteboardDotOffsets(WHITEBOARD_DOT_SPACING, 1)).toEqual([WHITEBOARD_DOT_SPACING / 2])
+  })
+
+  it('tiles the dot image from the top-left corner without touching the board color', () => {
+    const fill = whiteboardFill('black', 'dots')
+    const style = whiteboardGridStyle(fill)!
+    expect(style.backgroundColor).toBeUndefined()
     expect(style.backgroundSize).toBe(`${WHITEBOARD_DOT_SPACING}px ${WHITEBOARD_DOT_SPACING}px`)
+    expect(style.backgroundPosition).toBe('0 0')
+    expect(style.backgroundRepeat).toBe('repeat')
+  })
+
+  it('embeds the tile as an escaped data URL that decodes back to the SVG', () => {
+    const fill = whiteboardFill('white', 'dots')
+    const image = whiteboardGridStyle(fill)!.backgroundImage
+    const match = /^url\("data:image\/svg\+xml,([^"]*)"\)$/.exec(image)
+    expect(match).not.toBeNull()
+    // A raw `#` would end the URL at the color, and a raw quote would end the `url()`.
+    expect(match![1]).not.toMatch(/[#"<> ]/)
+    expect(decodeURIComponent(match![1])).toBe(whiteboardDotTileSvg(fill.dotColor!))
   })
 
   it('centres dots in each tile and scales the lattice with the device pixel ratio', () => {

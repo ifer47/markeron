@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   anchoredPinPosition,
   clampPinZoom,
+  draggedPinPosition,
   fitPinZoom,
   minPinZoom,
   normalizeWheelDelta,
@@ -163,5 +164,39 @@ describe('pinViewport geometry', () => {
     expect(pinLayoutPad(16, 16, tinyTrigger)).toBe(2)
     expect(pinLayoutPad(4, 100, { width: 34, height: 34, offset: 4 })).toBe(15)
     expect(pinLayoutPad(16, 16, { width: 174, height: 34, offset: 6 })).toBe(79)
+  })
+})
+
+describe('pinViewport pen drag', () => {
+  const startWindow = { x: 400, y: 300 }
+  const startPointer = { x: 250, y: 200 }
+
+  it('leaves the pin in place until the pointer moves', () => {
+    expect(draggedPinPosition({ startWindow, startPointer, pointer: startPointer, deviceScale: 1.5 })).toEqual(
+      startWindow,
+    )
+  })
+
+  it('moves the pin by the pointer offset in physical pixels', () => {
+    const pointer = { x: 290, y: 180 }
+    expect(draggedPinPosition({ startWindow, startPointer, pointer, deviceScale: 1 })).toEqual({ x: 440, y: 280 })
+    // 150% display: 40 CSS px right and 20 up are 60 and 30 physical pixels.
+    expect(draggedPinPosition({ startWindow, startPointer, pointer, deviceScale: 1.5 })).toEqual({ x: 460, y: 270 })
+  })
+
+  it('measures from the press point, so repeated samples do not drift', () => {
+    const args = { startWindow, startPointer, deviceScale: 1.25 }
+    draggedPinPosition({ ...args, pointer: { x: 251, y: 201 } })
+    draggedPinPosition({ ...args, pointer: { x: 252, y: 202 } })
+    expect(draggedPinPosition({ ...args, pointer: { x: 258, y: 208 } })).toEqual({ x: 410, y: 310 })
+  })
+
+  it('falls back to a 1:1 scale when the device scale is unusable', () => {
+    const pointer = { x: 260, y: 210 }
+    expect(draggedPinPosition({ startWindow, startPointer, pointer, deviceScale: 0 })).toEqual({ x: 410, y: 310 })
+    expect(draggedPinPosition({ startWindow, startPointer, pointer, deviceScale: Number.NaN })).toEqual({
+      x: 410,
+      y: 310,
+    })
   })
 })

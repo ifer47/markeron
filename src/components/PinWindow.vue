@@ -10,6 +10,7 @@ import { pinFileName } from '../utils/pinFileName'
 import {
   anchoredPinPosition,
   clampPinZoom,
+  draggedPinPosition,
   fitPinZoom,
   minPinZoom,
   pinLayoutPad,
@@ -18,7 +19,9 @@ import {
   PIN_MAX_ZOOM,
   wheelOpacity,
   wheelZoomFactor,
+  type PinPoint,
 } from '../utils/pinViewport'
+import { resolvePointerScreenCss } from '../utils/toolbarDragScreen'
 import { PIN_HOVER_EVENT, type PinHover } from '../composables/overlayBridge'
 
 type PinPayload = {
@@ -145,7 +148,25 @@ let pinShown = false
  * Alt+D cannot replace this pin's bitmap / size. */
 let warmSealed = false
 let resizeStart: { x: number; width: number; height: number } | null = null
-let dragStart: { x: number; y: number } | null = null
+/** Press point in client pixels, plus the same point in CSS screen pixels. */
+let dragStart: { x: number; y: number; screen: PinPoint } | null = null
+/**
+ * A drag MarkerOn runs itself, for pen and touch on Windows. `startDragging()` hands
+ * the pin to the OS move loop, which follows the mouse button; a pen or a finger
+ * never presses it, so that loop ends at once and the pin stays where it was.
+ */
+type PointerDrag = {
+  pointerId: number
+  target: HTMLElement
+  /** Pointer at the press and now, in CSS screen pixels. */
+  startPointer: PinPoint
+  pointer: PinPoint
+  /** Window top-left at the press, in physical pixels; null until the backend answers. */
+  startWindow: PinPoint | null
+  deviceScale: number
+}
+let pointerDrag: PointerDrag | null = null
+let pointerDragFrame = 0
 let resizeFrame = 0
 let pendingSize: { width: number; height: number } | null = null
 /** Pad the backend used for the glow margin; toggling glow restores this. */
@@ -593,7 +614,7 @@ function adjustOpacity(deltaY: number, deltaMode: number) {
 }
 
 function onWheel(event: WheelEvent) {
-  if (resizing.value || dragStart) return
+  if (resizing.value || dragStart || pointerDrag) return
   event.preventDefault()
   // macOS trackpad pinch arrives as Ctrl+wheel; keep that on the zoom path and
   // use Command for opacity there. Windows uses the conventional Ctrl+wheel.
@@ -626,7 +647,7 @@ async function setGlow(enabled: boolean) {
     showFeedback(enabled ? t('pin.glowShown') : t('pin.glowHidden'))
     return
   }
-  if (resizing.value || zoomRunning || dragStart) return
+  if (resizing.value || zoomRunning || dragStart || pointerDrag) return
   glowToggling = true
   try {
     const resized = await resizeWindowPad(targetPad)
@@ -751,7 +772,7 @@ function onRootContextMenu(event: MouseEvent) {
 }
 
 function onRootPointerDown(event: PointerEvent) {
-  if (event.button !== 0 || resizing.value) return
+  if (event.button !== 0 || resizing.value || pointerDrag) return
   active.value = true
   // Focus first so Esc / Ctrl+C work after a click without a separate activation.
   void getCurrentWindow()
@@ -761,10 +782,99 @@ function onRootPointerDown(event: PointerEvent) {
   // A drag must also wait for an in-flight wheel zoom; otherwise the OS move
   // and our setPosition can race and the pin jumps.
   if (locked.value || zoomRunning) return
-  dragStart = { x: event.clientX, y: event.clientY }
+  dragStart = { x: event.clientX, y: event.clientY, screen: pointerScreenCss(event) }
+}
+
+/** Some WebView2 pen paths report no usable `screenX`; the helper falls back to the window origin. */
+function pointerScreenCss(event: PointerEvent): PinPoint {
+  return resolvePointerScreenCss(
+    { screenX: event.screenX, screenY: event.screenY, clientX: event.clientX, clientY: event.clientY },
+    { x: window.screenX, y: window.screenY },
+  )
+}
+
+function movePinToPointer(drag: PointerDrag) {
+  if (!drag.startWindow || disposed) return
+  const position = draggedPinPosition({
+    startWindow: drag.startWindow,
+    startPointer: drag.startPointer,
+    pointer: drag.pointer,
+    deviceScale: drag.deviceScale,
+  })
+  void getCurrentWindow()
+    .setPosition(new PhysicalPosition(position.x, position.y))
+    .catch(() => {})
+}
+
+/** One window move per frame, however fast the pen reports. */
+function schedulePointerDragMove() {
+  if (pointerDragFrame) return
+  pointerDragFrame = requestAnimationFrame(() => {
+    pointerDragFrame = 0
+    if (pointerDrag) movePinToPointer(pointerDrag)
+  })
+}
+
+function beginPointerDrag(event: PointerEvent, start: NonNullable<typeof dragStart>) {
+  const drag: PointerDrag = {
+    pointerId: event.pointerId,
+    target: event.currentTarget as HTMLElement,
+    startPointer: start.screen,
+    pointer: pointerScreenCss(event),
+    startWindow: null,
+    deviceScale: currentDeviceScale(),
+  }
+  pointerDrag = drag
+  try {
+    // The window trails the pen by a frame; keep the moves coming while it catches up.
+    drag.target.setPointerCapture(drag.pointerId)
+  } catch {
+    /* pointer already lifted */
+  }
+  // The pin has not moved since the press, so this is still the press-time position.
+  void getCurrentWindow()
+    .outerPosition()
+    .then(
+      (outer) => {
+        drag.startWindow = { x: outer.x, y: outer.y }
+        // A short flick can end before the answer arrives; still land where it ended.
+        if (pointerDrag === drag) schedulePointerDragMove()
+        else movePinToPointer(drag)
+      },
+      () => {
+        if (pointerDrag === drag) endPointerDrag()
+      },
+    )
+}
+
+function endPointerDrag() {
+  const drag = pointerDrag
+  if (!drag) return
+  pointerDrag = null
+  if (pointerDragFrame) {
+    cancelAnimationFrame(pointerDragFrame)
+    pointerDragFrame = 0
+  }
+  // Land on the last reported point instead of the last painted frame.
+  movePinToPointer(drag)
+  try {
+    drag.target.releasePointerCapture(drag.pointerId)
+  } catch {
+    /* already released */
+  }
 }
 
 function onRootPointerMove(event: PointerEvent) {
+  if (pointerDrag) {
+    if (event.pointerId !== pointerDrag.pointerId) return
+    if ((event.buttons & 1) === 0 || locked.value) {
+      endPointerDrag()
+      return
+    }
+    pointerDrag.pointer = pointerScreenCss(event)
+    schedulePointerDragMove()
+    return
+  }
   if (!dragStart || resizing.value || locked.value) return
   if ((event.buttons & 1) === 0) {
     dragStart = null
@@ -774,14 +884,21 @@ function onRootPointerMove(event: PointerEvent) {
   const dy = event.clientY - dragStart.y
   // Wait for a small movement so a click/double-click is not turned into a drag.
   if (dx * dx + dy * dy < 16) return
+  const start = dragStart
   dragStart = null
+  // macOS drags through AppKit, which follows a tablet pen like a mouse.
+  if (!isMac && event.pointerType !== 'mouse') {
+    beginPointerDrag(event, start)
+    return
+  }
   void getCurrentWindow()
     .startDragging()
     .catch(() => {})
 }
 
-function onRootPointerUp() {
+function onRootPointerUp(event: PointerEvent) {
   dragStart = null
+  if (pointerDrag && event.pointerId === pointerDrag.pointerId) endPointerDrag()
 }
 
 function onRootDoubleClick() {
@@ -851,7 +968,7 @@ async function onResizePointerUp(event: PointerEvent) {
   // Wait for the last asynchronous setSize to land before reading the final
   // viewport size, otherwise the margin trim can overwrite the user's resize.
   await waitForLayout()
-  if (disposed || resizing.value || dragStart || zoomRunning) return
+  if (disposed || resizing.value || dragStart || pointerDrag || zoomRunning) return
   syncViewport()
   // Once the image grew past the toolbar, drop the overflow margin tiny pins needed.
   const targetPad = targetPadFor(contentWidth.value, contentHeight.value)
@@ -970,6 +1087,8 @@ onUnmounted(() => {
     zoomRetryTimer = null
   }
   if (resizeFrame) cancelAnimationFrame(resizeFrame)
+  if (pointerDragFrame) cancelAnimationFrame(pointerDragFrame)
+  pointerDrag = null
   zoomQueue = null
 })
 </script>

@@ -9,6 +9,7 @@ let app: App | null = null
 let host: HTMLDivElement
 const setSize = vi.fn()
 const setPosition = vi.fn()
+const startDragging = vi.fn()
 const menuCalls: Array<Record<string, unknown>> = []
 const mockImage = { width: 600, height: 400 }
 const originalWidth = window.innerWidth
@@ -28,6 +29,7 @@ beforeEach(() => {
   mockWindows('pin-1')
   setSize.mockClear()
   setPosition.mockClear()
+  startDragging.mockClear()
   menuCalls.length = 0
   mockImage.width = 600
   mockImage.height = 400
@@ -70,6 +72,7 @@ beforeEach(() => {
       }
       if (command === 'plugin:window|set_position') return setPosition(args)
       if (command === 'plugin:window|set_focus') return null
+      if (command === 'plugin:window|start_dragging') return startDragging()
       return null
     },
     { shouldMockEvents: true },
@@ -372,4 +375,117 @@ it('keeps the state badge on short wide pins instead of dropping it', async () =
   } finally {
     vi.useRealTimers()
   }
+})
+
+type PointerInit = MouseEventInit & { pointerType?: string; pointerId?: number }
+
+/** Press at client (100, 80) with the window at screen (200, 150), unless overridden. */
+function pointer(type: string, options: PointerInit = {}) {
+  const buttons = options.buttons ?? (type === 'pointerup' ? 0 : 1)
+  const event = new PointerEvent(type, {
+    bubbles: true,
+    cancelable: true,
+    button: 0,
+    pointerId: 7,
+    pointerType: 'pen',
+    clientX: 100,
+    clientY: 80,
+    screenX: 300,
+    screenY: 230,
+    ...options,
+    buttons,
+  })
+  // jsdom reports `buttons` as 0 on synthetic pointer events.
+  Object.defineProperty(event, 'buttons', { value: buttons })
+  root().dispatchEvent(event)
+}
+
+function lastPosition() {
+  return setPosition.mock.calls.at(-1)?.[0].value.position
+}
+
+it('moves the window itself for a pen drag instead of starting an OS drag', async () => {
+  await waitForLayout()
+
+  pointer('pointerdown')
+  pointer('pointermove', { clientX: 130, clientY: 100, screenX: 330, screenY: 250 })
+
+  // The OS move loop follows the mouse button, which a pen never presses.
+  await vi.waitFor(() => expect(setPosition).toHaveBeenCalled())
+  expect(startDragging).not.toHaveBeenCalled()
+  // Window started at (200, 150); the pen travelled 30 right and 20 down.
+  expect(lastPosition()).toMatchObject({ x: 230, y: 170 })
+
+  pointer('pointermove', { clientX: 100, clientY: 80, screenX: 360, screenY: 210 })
+  await vi.waitFor(() => expect(lastPosition()).toMatchObject({ x: 260, y: 130 }))
+})
+
+it('lands a pen drag on the point where the pen lifted', async () => {
+  await waitForLayout()
+
+  pointer('pointerdown')
+  pointer('pointermove', { screenX: 320, screenY: 240, clientX: 120, clientY: 90 })
+  await vi.waitFor(() => expect(setPosition).toHaveBeenCalled())
+  // Reported and lifted within one frame: the move must not be dropped.
+  pointer('pointermove', { screenX: 400, screenY: 300, clientX: 100, clientY: 80 })
+  pointer('pointerup', { screenX: 400, screenY: 300, clientX: 100, clientY: 80 })
+
+  await vi.waitFor(() => expect(lastPosition()).toMatchObject({ x: 300, y: 220 }))
+
+  // The drag is over: a hovering pen no longer moves the pin.
+  const calls = setPosition.mock.calls.length
+  pointer('pointermove', { screenX: 500, screenY: 400, buttons: 0 })
+  await waitForLayout()
+  expect(setPosition).toHaveBeenCalledTimes(calls)
+})
+
+it('follows the pen when WebView2 reports no screen position for it', async () => {
+  await waitForLayout()
+  Object.defineProperty(window, 'screenX', { configurable: true, value: 200 })
+  Object.defineProperty(window, 'screenY', { configurable: true, value: 150 })
+  try {
+    pointer('pointerdown', { screenX: 0, screenY: 0 })
+    pointer('pointermove', { clientX: 140, clientY: 110, screenX: 0, screenY: 0 })
+
+    // Screen (0, 0) would throw the pin to the corner; the window origin stands in.
+    await vi.waitFor(() => expect(lastPosition()).toMatchObject({ x: 240, y: 180 }))
+  } finally {
+    Object.defineProperty(window, 'screenX', { configurable: true, value: 0 })
+    Object.defineProperty(window, 'screenY', { configurable: true, value: 0 })
+  }
+})
+
+it('does not turn a pen tap into a drag', async () => {
+  await waitForLayout()
+
+  pointer('pointerdown')
+  pointer('pointermove', { clientX: 102, clientY: 81, screenX: 302, screenY: 231 })
+  pointer('pointerup', { clientX: 102, clientY: 81, screenX: 302, screenY: 231 })
+  await waitForLayout()
+
+  expect(setPosition).not.toHaveBeenCalled()
+  expect(startDragging).not.toHaveBeenCalled()
+})
+
+it('keeps a locked pin in place under a pen', async () => {
+  await waitForLayout()
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true, cancelable: true }))
+  await nextTick()
+
+  pointer('pointerdown')
+  pointer('pointermove', { clientX: 160, clientY: 120, screenX: 360, screenY: 270 })
+  await waitForLayout()
+
+  expect(setPosition).not.toHaveBeenCalled()
+  expect(startDragging).not.toHaveBeenCalled()
+})
+
+it('still hands a mouse drag to the OS', async () => {
+  await waitForLayout()
+
+  pointer('pointerdown', { pointerType: 'mouse' })
+  pointer('pointermove', { pointerType: 'mouse', clientX: 130, clientY: 100, screenX: 330, screenY: 250 })
+
+  await vi.waitFor(() => expect(startDragging).toHaveBeenCalledOnce())
+  expect(setPosition).not.toHaveBeenCalled()
 })

@@ -74,6 +74,7 @@ import { collapseStrokeToLine, STROKE_LINE_LOCK_HOLD_MS, strokeLineLockStillDist
 import { buildEraserFootprint, type EraserFootprint } from '../utils/eraserFootprint'
 import { cssBoundsToPixelRect, stylusNodesPixelRect, unionPixelRect, type PixelRect } from '../utils/dirtyRect'
 import { computeHistoryExportRect, cropRgbaSubrect, findAlphaBounds } from '../utils/inkExport'
+import { collectEndpointAnchors, findEndpointSnap, shouldSnapEndpointsForTool } from '../utils/endpointSnap'
 
 export type { Tool, Point, DrawAction, SelectionMode, ShapeFillMode } from './drawingTypes'
 export type { InputPointLike } from './drawingTypes'
@@ -1532,8 +1533,29 @@ export function useDrawing(
   let reshapeOriginTextWidth: number | null = null
   let reshapeOriginStretchX: number | null = null
   let reshapeRotateStartAngle = 0
+  /** Endpoint anchors frozen at reshape start, excluding the reshaped action itself. */
+  let reshapeSnapAnchors: Point[] = []
+  /** Endpoint anchors frozen at stroke start for the line / arrow being drawn. */
+  let activeSnapAnchors: Point[] = []
+  /** Existing endpoint the current line / arrow endpoint is snapped to (for the UI marker). */
+  const snapAnchor = ref<Point | null>(null)
   /** Pointer-down point for the active shape stroke (center for perfect circles). */
   let drawGestureOrigin: Point | null = null
+
+  function setSnapAnchor(anchor: Point | null) {
+    const current = snapAnchor.value
+    if (!anchor) {
+      if (current) snapAnchor.value = null
+      return
+    }
+    if (current && current.x === anchor.x && current.y === anchor.y) return
+    snapAnchor.value = { x: anchor.x, y: anchor.y }
+  }
+
+  function clearActiveSnap() {
+    activeSnapAnchors = []
+    setSnapAnchor(null)
+  }
   let tempCanvas: HTMLCanvasElement | null = null
   let tempCtx: CanvasRenderingContext2D | null = null
   let pathCache = new WeakMap<DrawAction, Path2D>()
@@ -3274,7 +3296,13 @@ export function useDrawing(
     if (currentTool.value === 'text' || currentTool.value === 'stamp' || currentTool.value === 'select') return
     isDrawing.value = true
     resetLineLockState()
-    drawGestureOrigin = { x: point.x, y: point.y }
+    const snapTool = currentTool.value
+    activeSnapAnchors = shouldSnapEndpointsForTool(snapTool) ? collectEndpointAnchors(history) : []
+    const startSnap = activeSnapAnchors.length ? findEndpointSnap({ x: point.x, y: point.y }, activeSnapAnchors) : null
+    const startX = startSnap ? startSnap.x : point.x
+    const startY = startSnap ? startSnap.y : point.y
+    setSnapAnchor(startSnap)
+    drawGestureOrigin = { x: startX, y: startY }
     reverseArrowStroke = currentTool.value === 'arrow' && reverseArrowDirection
     if (redoStack.length > 0) {
       redoStack.length = 0
@@ -3290,10 +3318,10 @@ export function useDrawing(
     const width = resolveDrawLineWidth(currentTool.value)
     const startPoint: Point =
       currentTool.value === 'laser'
-        ? { x: point.x, y: point.y, t: performance.now() }
+        ? { x: startX, y: startY, t: performance.now() }
         : {
-            x: point.x,
-            y: point.y,
+            x: startX,
+            y: startY,
             pressure: normalizePressure(point.pressure),
             // 起笔也要带时间戳，否则第一个采样间隔算不出速度，起笔处会有一个宽度台阶。
             // 只有 ink 工具需要它；合成输入（测试 / 脚本）没有事件时间戳时保持等宽回退。
@@ -3457,9 +3485,20 @@ export function useDrawing(
       if (pts.length > 0) {
         // A reversed arrow rewrites pts[0] on every move, so snap against the press point.
         const start = reverseArrowStroke && action.tool === 'arrow' && drawGestureOrigin ? drawGestureOrigin : pts[0]
-        if (inkLockedToLine || action.tool === 'line' || action.tool === 'arrow') {
+        if (inkLockedToLine) {
           const snapped = isPerfect ? snapPointToAngle(start, { x, y }, angleSnapStep.value) : { x, y }
-          finalPoint = inkLockedToLine ? { ...finalPoint, x: snapped.x, y: snapped.y } : snapped
+          finalPoint = { ...finalPoint, x: snapped.x, y: snapped.y }
+        } else if (action.tool === 'line' || action.tool === 'arrow') {
+          // Connect to an existing endpoint first; Shift angle-snapping only applies
+          // when the pointer is not near one, so a deliberate connection wins.
+          const anchor = findEndpointSnap({ x, y }, activeSnapAnchors, { exclude: [start] })
+          if (anchor) {
+            finalPoint = anchor
+            setSnapAnchor(anchor)
+          } else {
+            finalPoint = isPerfect ? snapPointToAngle(start, { x, y }, angleSnapStep.value) : { x, y }
+            setSnapAnchor(null)
+          }
         } else if (action.tool === 'rect' || action.tool === 'ellipse') {
           // Keep the press point as gesture origin so Alt can toggle mid-drag.
           const origin = drawGestureOrigin ?? start
@@ -3547,6 +3586,7 @@ export function useDrawing(
     isDrawing.value = false
     resetLineLockState()
     drawGestureOrigin = null
+    clearActiveSnap()
 
     if (action.tool !== 'laser') {
       const pad = Math.max(20, action.lineWidth / 2 + 10)
@@ -3654,6 +3694,7 @@ export function useDrawing(
     isDrawing.value = false
     resetLineLockState()
     drawGestureOrigin = null
+    clearActiveSnap()
     currentAction.value = null
     clearStrokeCanvas()
     objectEraserBatch = []
@@ -3968,6 +4009,8 @@ export function useDrawing(
     reshapeOriginTextWidth = null
     reshapeOriginStretchX = null
     reshapeRotateStartAngle = 0
+    reshapeSnapAnchors = []
+    setSnapAnchor(null)
   }
 
   function restoreReshapeOriginGeometry(action: DrawAction) {
@@ -4055,6 +4098,8 @@ export function useDrawing(
     reshapingAction = action
     reshapeHandleId = handleId
     reshapeBeforeSnap = beforeSnap
+    reshapeSnapAnchors = shouldSnapEndpointsForTool(action.tool) ? collectEndpointAnchors(history, action) : []
+    setSnapAnchor(null)
     // Deep-clone ink eraser attachments so live scale does not mutate the undo snapshot.
     if (isInkReshapeTool(action.tool) && action.attachedErasers?.length) {
       action.attachedErasers = action.attachedErasers.map((ae) => cloneActionWithOffset(ae, 0, 0))
@@ -4094,8 +4139,25 @@ export function useDrawing(
     }
     if (!reshapingAction || !reshapeHandleId) return
     restoreReshapeOriginGeometry(reshapingAction)
-    applyReshapeHandle(reshapingAction, reshapeHandleId, p, {
-      constrain,
+    let target = p
+    let endpointSnapped = false
+    if ((reshapeHandleId === 'p0' || reshapeHandleId === 'p1') && shouldSnapEndpointsForTool(reshapingAction.tool)) {
+      const pts = reshapingAction.points
+      const fixed = reshapeHandleId === 'p0' ? pts[pts.length - 1] : pts[0]
+      const anchor = findEndpointSnap(p, reshapeSnapAnchors, { exclude: fixed ? [fixed] : undefined })
+      if (anchor) {
+        target = anchor
+        endpointSnapped = true
+        setSnapAnchor(anchor)
+      } else {
+        setSnapAnchor(null)
+      }
+    } else {
+      setSnapAnchor(null)
+    }
+    applyReshapeHandle(reshapingAction, reshapeHandleId, target, {
+      // A snapped endpoint lands exactly on the anchor, so Shift angle-snapping yields.
+      constrain: constrain && !endpointSnapped,
       fromCenter,
       originAspect: reshapeOriginAspect,
       originBounds: reshapeOriginBounds ?? undefined,
@@ -4201,6 +4263,7 @@ export function useDrawing(
     groupReshaping = null
     groupReshapeOriginBounds = null
     groupReshapeRotateStartAngle = 0
+    setSnapAnchor(null)
   }
 
   /** Rewind every group member to its gesture-start geometry before applying a new delta. */
@@ -4259,6 +4322,7 @@ export function useDrawing(
     // The pointer is on a group handle, not on a member — drop the hover hint so it
     // cannot flash back while the group is being scaled / rotated.
     hoveredSelectionAction = null
+    setSnapAnchor(null)
     const before = actions.map((action) => takeDragSnapshot(action, history.indexOf(action)))
     // Deep-clone eraser attachments so live rotation does not mutate the undo snapshot.
     for (const action of actions) {
@@ -4912,6 +4976,7 @@ export function useDrawing(
     draggingSet = new Set()
     clearGroupReshapeState()
     clearReshapeState()
+    clearActiveSnap()
     invalidateCache()
     resetPreviewDirtyState()
     currentAction.value = null
@@ -5057,6 +5122,8 @@ export function useDrawing(
     setLineWidths,
     setLineWidth,
     angleSnapStep,
+    /** Existing endpoint the active line / arrow endpoint is currently snapped to. */
+    snapAnchor,
     eraserMode,
     setEraserMode,
     laserMode,

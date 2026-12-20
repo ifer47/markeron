@@ -459,6 +459,142 @@ describe('useDrawing', () => {
     })
   })
 
+  describe('endpoint snapping (issue #124)', () => {
+    function drawLine(ax: number, ay: number, bx: number, by: number, tool: 'line' | 'arrow' = 'line') {
+      drawing.currentTool.value = tool
+      drawing.startDraw({ x: ax, y: ay })
+      drawing.draw({ x: bx, y: by })
+      drawing.endDraw()
+    }
+
+    it('snaps both ends of a new line to existing endpoints and shows the snap anchor', () => {
+      drawLine(100, 100, 300, 100)
+      drawLine(500, 400, 700, 400)
+
+      drawing.currentTool.value = 'line'
+      drawing.startDraw({ x: 104, y: 96 })
+      expect(drawing.snapAnchor.value).toEqual({ x: 100, y: 100 })
+      drawing.draw({ x: 696, y: 404 })
+      expect(drawing.snapAnchor.value).toEqual({ x: 700, y: 400 })
+      drawing.endDraw()
+      expect(drawing.snapAnchor.value).toBeNull()
+
+      const line = drawing.findActionAt({ x: 400, y: 250 })!.action
+      expect(line.points).toMatchObject([
+        { x: 100, y: 100 },
+        { x: 700, y: 400 },
+      ])
+    })
+
+    it('leaves endpoints unsnapped outside the radius and clears the marker', () => {
+      drawLine(100, 100, 300, 100)
+
+      drawing.currentTool.value = 'arrow'
+      drawing.startDraw({ x: 400, y: 200 })
+      expect(drawing.snapAnchor.value).toBeNull()
+      drawing.draw({ x: 314, y: 104 })
+      expect(drawing.snapAnchor.value).toBeNull()
+      drawing.endDraw()
+
+      const arrow = drawing.findActionAt({ x: 357, y: 152 })!.action
+      expect(arrow.points[1]).toMatchObject({ x: 314, y: 104 })
+    })
+
+    it('prefers an endpoint snap over Shift angle snapping', () => {
+      drawLine(0, 0, 100, 0)
+
+      drawing.currentTool.value = 'arrow'
+      drawing.startDraw({ x: 0, y: 100 })
+      drawing.draw({ x: 97, y: 4 }, true)
+      expect(drawing.snapAnchor.value).toEqual({ x: 100, y: 0 })
+      drawing.endDraw()
+
+      const arrow = drawing.findActionAt({ x: 50, y: 50 })!.action
+      expect(arrow.points[0]).toMatchObject({ x: 0, y: 100 })
+      expect(arrow.points[1]).toMatchObject({ x: 100, y: 0 })
+    })
+
+    it('does not snap a dragged endpoint back onto the line own start anchor', () => {
+      drawLine(100, 100, 300, 100)
+
+      drawing.currentTool.value = 'line'
+      drawing.startDraw({ x: 102, y: 101 })
+      expect(drawing.snapAnchor.value).toEqual({ x: 100, y: 100 })
+      drawing.draw({ x: 106, y: 102 })
+      expect(drawing.snapAnchor.value).toBeNull()
+      drawing.endDraw()
+
+      const line = drawing.findActionAt({ x: 103, y: 101.5 })!.action
+      expect(line.points).toMatchObject([
+        { x: 100, y: 100 },
+        { x: 106, y: 102 },
+      ])
+    })
+
+    it('uses rect corners as snap targets', () => {
+      drawing.currentTool.value = 'rect'
+      drawing.startDraw({ x: 200, y: 200 })
+      drawing.draw({ x: 260, y: 260 })
+      drawing.endDraw()
+
+      drawing.currentTool.value = 'arrow'
+      drawing.startDraw({ x: 50, y: 50 })
+      drawing.draw({ x: 203, y: 204 })
+      drawing.endDraw()
+
+      const arrow = drawing.findActionAt({ x: 100, y: 100 })!.action
+      expect(arrow.points[1]).toMatchObject({ x: 200, y: 200 })
+    })
+
+    it('snaps both ends of a reversed arrow around its fixed head', () => {
+      drawLine(100, 100, 300, 100)
+      drawLine(400, 300, 500, 300)
+
+      drawing.setReverseArrowDirection(true)
+      drawing.currentTool.value = 'arrow'
+      drawing.startDraw({ x: 103, y: 96 })
+      expect(drawing.snapAnchor.value).toEqual({ x: 100, y: 100 })
+      drawing.draw({ x: 404, y: 297 })
+      expect(drawing.snapAnchor.value).toEqual({ x: 400, y: 300 })
+      drawing.endDraw()
+
+      const arrow = drawing.findActionAt({ x: 250, y: 200 })!.action
+      expect(arrow.points).toMatchObject([
+        { x: 400, y: 300 },
+        { x: 100, y: 100 },
+      ])
+    })
+
+    it('snaps a reshaped line endpoint to another stroke endpoint, even with Shift held', () => {
+      drawLine(300, 300, 400, 300)
+      drawLine(100, 100, 200, 100)
+      const line = drawing.findActionAt({ x: 150, y: 100 })!.action
+
+      drawing.setSelection([line])
+      drawing.beginReshape(line, 'p1', { x: 200, y: 100 })
+      drawing.updateReshape({ x: 396, y: 304 }, true)
+      expect(drawing.snapAnchor.value).toEqual({ x: 400, y: 300 })
+      drawing.endReshape()
+      expect(drawing.snapAnchor.value).toBeNull()
+
+      expect(line.points[0]).toMatchObject({ x: 100, y: 100 })
+      expect(line.points[1]).toMatchObject({ x: 400, y: 300 })
+    })
+
+    it('does not snap a reshaped endpoint onto its own fixed endpoint', () => {
+      drawLine(100, 100, 200, 100)
+      const line = drawing.findActionAt({ x: 150, y: 100 })!.action
+
+      drawing.setSelection([line])
+      drawing.beginReshape(line, 'p1', { x: 200, y: 100 })
+      drawing.updateReshape({ x: 104, y: 103 })
+      expect(drawing.snapAnchor.value).toBeNull()
+      drawing.endReshape()
+
+      expect(line.points[1]).toMatchObject({ x: 104, y: 103 })
+    })
+  })
+
   describe('undo / redo', () => {
     it('undo removes the last drawn action', () => {
       drawing.startDraw({ x: 0, y: 0 })

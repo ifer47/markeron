@@ -353,6 +353,32 @@ describe('guide lines (issue #109)', () => {
   })
 })
 
+describe('endpoint snapping (issue #124)', () => {
+  function marker() {
+    return host.querySelector('.overlay-snap-anchor') as HTMLElement
+  }
+
+  it('highlights an existing endpoint while a line snaps to it and hides it on release', async () => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'selectTool', tool: 'line' })
+
+    await pointerDown({ clientX: 100, clientY: 100 })
+    await pointerMove({ clientX: 300, clientY: 100 })
+    await pointerUp({ clientX: 300, clientY: 100 })
+    expect(marker().style.display).toBe('none')
+
+    await pointerDown({ clientX: 100, clientY: 200 })
+    await pointerMove({ clientX: 305, clientY: 104 })
+    await nextTick()
+    expect(marker().style.display).not.toBe('none')
+    expect(marker().style.transform).toContain('translate(300px, 100px)')
+
+    await pointerUp({ clientX: 305, clientY: 104 })
+    expect(marker().style.display).toBe('none')
+  })
+})
+
 describe('overlay tool selection across sessions', () => {
   it('starts with the pen on first activation', async () => {
     await mountOverlay()

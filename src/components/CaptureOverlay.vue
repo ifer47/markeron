@@ -302,6 +302,8 @@ async function sampleCaptureRegion(rect: MosaicRect, _mode: MosaicSampleMode): P
 const drawing = useDrawing(historyCanvasRef, previewCanvasRef, {
   sampleDesktop: sampleCaptureRegion,
 })
+/** Existing endpoint the active line / arrow endpoint is snapped to, for the snap marker. */
+const snapAnchor = drawing.snapAnchor
 
 const hasSelection = computed(() => {
   const rect = selection.value
@@ -2488,6 +2490,14 @@ onUnmounted(() => {
     >
       <canvas ref="previewCanvasRef" class="capture-canvas" />
     </div>
+    <!-- Endpoint snap marker: highlights the existing endpoint a line / arrow connected to -->
+    <div
+      v-show="snapAnchor"
+      class="overlay-snap-anchor fixed top-0 left-0 pointer-events-none"
+      :style="
+        snapAnchor ? { transform: `translate(${snapAnchor.x}px, ${snapAnchor.y}px) translate(-50%, -50%)` } : undefined
+      "
+    />
 
     <div
       v-if="textBoxPos"

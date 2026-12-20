@@ -492,6 +492,7 @@ const {
   setSelectedLineWidth,
   nudgeSelected,
   isDrawing,
+  snapAnchor,
   startDraw,
   draw,
   drawBatch,
@@ -4394,6 +4395,14 @@ function exitDrawing(reason: 'keyboard' | 'toolbar' | 'unknown' = 'unknown') {
       ref="guideVerticalEl"
       class="overlay-guide-line--v fixed top-0 left-0 pointer-events-none"
       style="z-index: 100009; will-change: transform"
+    />
+    <!-- Endpoint snap marker: highlights the existing endpoint a line / arrow connected to -->
+    <div
+      v-show="snapAnchor"
+      class="overlay-snap-anchor fixed top-0 left-0 pointer-events-none"
+      :style="
+        snapAnchor ? { transform: `translate(${snapAnchor.x}px, ${snapAnchor.y}px) translate(-50%, -50%)` } : undefined
+      "
     />
 
     <TextBox

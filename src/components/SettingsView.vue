@@ -17,6 +17,7 @@ import { resolveWhiteboardBackground, type WhiteboardBackground } from '../utils
 import { resolveEraserMode, type EraserMode } from '../utils/eraserMode'
 import { resolveLaserMode, type LaserMode } from '../utils/laserMode'
 import { resolveCursorScale, type CursorScalePercent } from '../utils/cursorScale'
+import { DEFAULT_PEN_CURSOR_ROTATION, resolvePenCursorRotation } from '../utils/penCursor'
 import { resolveAutoRevertToPen } from '../utils/autoRevertToPen'
 import { resolveInkTaper } from '../utils/inkTaper'
 import { isEnabled } from '@tauri-apps/plugin-autostart'
@@ -549,6 +550,7 @@ const whiteboardBackground = ref<WhiteboardBackground>('white')
 const eraserMode = ref<EraserMode>('stroke')
 const laserMode = ref<LaserMode>('trail')
 const cursorScale = ref<CursorScalePercent>(100)
+const penCursorRotation = ref(DEFAULT_PEN_CURSOR_ROTATION)
 const autoRevertToPen = ref(false)
 const reverseArrowDirection = ref(false)
 const guideLines = ref(false)
@@ -590,6 +592,7 @@ onMounted(async () => {
   eraserMode.value = resolveEraserMode(cfg.general)
   laserMode.value = resolveLaserMode(cfg.general)
   cursorScale.value = resolveCursorScale(cfg.general)
+  penCursorRotation.value = resolvePenCursorRotation(cfg.general)
   autoRevertToPen.value = resolveAutoRevertToPen(cfg.general)
   reverseArrowDirection.value = cfg.general?.reverseArrowDirection ?? false
   guideLines.value = cfg.general?.guideLines ?? false
@@ -633,6 +636,7 @@ onMounted(async () => {
     eraserMode.value = resolveEraserMode(general)
     laserMode.value = resolveLaserMode(general)
     cursorScale.value = resolveCursorScale(general)
+    penCursorRotation.value = resolvePenCursorRotation(general)
     autoRevertToPen.value = resolveAutoRevertToPen(general)
     reverseArrowDirection.value = general?.reverseArrowDirection ?? false
     guideLines.value = general?.guideLines ?? false
@@ -970,6 +974,7 @@ onUnmounted(() => {
         :eraser-mode="eraserMode"
         :laser-mode="laserMode"
         :cursor-scale="cursorScale"
+        :pen-cursor-rotation="penCursorRotation"
         :auto-revert-to-pen="autoRevertToPen"
         :reverse-arrow-direction="reverseArrowDirection"
         :guide-lines="guideLines"
@@ -986,6 +991,7 @@ onUnmounted(() => {
         @update:eraser-mode="eraserMode = $event"
         @update:laser-mode="laserMode = $event"
         @update:cursor-scale="cursorScale = $event"
+        @update:pen-cursor-rotation="penCursorRotation = $event"
         @update:auto-revert-to-pen="autoRevertToPen = $event"
         @update:reverse-arrow-direction="reverseArrowDirection = $event"
         @update:guide-lines="guideLines = $event"

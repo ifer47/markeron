@@ -84,6 +84,30 @@ where
         .unwrap_or_else(default_cursor_scale))
 }
 
+/// Clockwise rotation of the pen cursor glyph around its tip, in whole degrees from upright.
+/// The SVG pen is pre-rotated upright; 32° matches the original hard-coded `rotate(15)` look.
+fn default_pen_cursor_rotation() -> u32 {
+    32
+}
+/// Round and wrap into 0–359 so older or hand-edited configs always load.
+fn normalize_pen_cursor_rotation(value: f64) -> u32 {
+    if !value.is_finite() {
+        return default_pen_cursor_rotation();
+    }
+    value.round().rem_euclid(360.0) as u32
+}
+/// Non-numeric values fall back to 32° instead of failing the whole config.
+fn de_pen_cursor_rotation<'de, D>(deserializer: D) -> Result<u32, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(value
+        .as_f64()
+        .map(normalize_pen_cursor_rotation)
+        .unwrap_or_else(default_pen_cursor_rotation))
+}
+
 fn default_auto_revert_to_pen() -> bool {
     false
 }
@@ -592,6 +616,13 @@ pub struct GeneralConfig {
         deserialize_with = "de_pen_cursor_style"
     )]
     pub pen_cursor_style: PenCursorStyle,
+    /// Pen cursor glyph rotation around its tip in degrees (0–359).
+    #[serde(
+        default = "default_pen_cursor_rotation",
+        rename = "penCursorRotation",
+        deserialize_with = "de_pen_cursor_rotation"
+    )]
+    pub pen_cursor_rotation: u32,
     #[serde(
         default,
         rename = "crosshairCursorStyle",
@@ -688,6 +719,7 @@ impl Default for GeneralConfig {
             eraser_mode: EraserMode::Stroke,
             laser_mode: LaserMode::Trail,
             pen_cursor_style: PenCursorStyle::Pen,
+            pen_cursor_rotation: default_pen_cursor_rotation(),
             crosshair_cursor_style: CrosshairCursorStyle::Crosshair,
             selection_mode: SelectionMode::Rect,
             cursor_scale: default_cursor_scale(),
@@ -758,6 +790,8 @@ impl GeneralConfig {
         ) {
             self.pen_cursor_style = PenCursorStyle::Pen;
         }
+        self.pen_cursor_rotation =
+            normalize_pen_cursor_rotation(f64::from(self.pen_cursor_rotation));
         if !matches!(
             self.crosshair_cursor_style,
             CrosshairCursorStyle::Crosshair | CrosshairCursorStyle::Dot
@@ -1898,6 +1932,68 @@ mod tests {
         }
         .normalized();
         assert_eq!(general.cursor_scale, 150);
+    }
+    #[test]
+    fn general_config_defaults_pen_cursor_rotation_to_32() {
+        let general = GeneralConfig::default();
+        assert_eq!(general.pen_cursor_rotation, 32);
+        let json = serde_json::to_value(&general).unwrap();
+        assert_eq!(json["penCursorRotation"], 32);
+    }
+    #[test]
+    fn config_without_pen_cursor_rotation_loads_with_default() {
+        let json = r#"{
+            "shortcuts": {
+                "toggleDrawing": "Ctrl+Shift+D",
+                "clearDrawing": "Ctrl+Shift+C"
+            },
+            "general": { "preserveDrawings": true }
+        }"#;
+        let config: AppConfig = serde_json::from_str(json).unwrap();
+        assert_eq!(config.general.pen_cursor_rotation, 32);
+        assert!(config.general.preserve_drawings);
+    }
+    #[test]
+    fn config_deserializes_and_wraps_pen_cursor_rotation() {
+        for (raw, expected) in [
+            ("0", 0),
+            ("105", 105),
+            ("359", 359),
+            ("104.6", 105),
+            ("360", 0),
+            ("400", 40),
+            ("-15", 345),
+            ("\"big\"", 32),
+            ("null", 32),
+        ] {
+            let json = format!(
+                r#"{{
+                    "shortcuts": {{
+                        "toggleDrawing": "Ctrl+Shift+D",
+                        "clearDrawing": "Ctrl+Shift+C"
+                    }},
+                    "general": {{ "penCursorRotation": {raw}, "preserveDrawings": true }}
+                }}"#
+            );
+            let config: AppConfig = serde_json::from_str(&json).unwrap();
+            assert_eq!(config.general.pen_cursor_rotation, expected, "input {raw}");
+            assert!(config.general.preserve_drawings, "input {raw}");
+        }
+    }
+    #[test]
+    fn normalized_wraps_pen_cursor_rotation() {
+        let wrapped = GeneralConfig {
+            pen_cursor_rotation: 400,
+            ..GeneralConfig::default()
+        }
+        .normalized();
+        assert_eq!(wrapped.pen_cursor_rotation, 40);
+        let untouched = GeneralConfig {
+            pen_cursor_rotation: 105,
+            ..GeneralConfig::default()
+        }
+        .normalized();
+        assert_eq!(untouched.pen_cursor_rotation, 105);
     }
     #[test]
     fn config_deserializes_line_widths() {

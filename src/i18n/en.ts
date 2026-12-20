@@ -310,6 +310,9 @@ export default {
     cursorScale: 'Cursor size',
     cursorScaleDesc:
       'Enlarges the select, pen, highlighter, shape, and laser pointer cursors while annotating, so the tip is easier to see on high-resolution screens or busy backgrounds. Stroke width is not affected; the eraser cursor keeps matching its erase size.',
+    penCursorRotation: 'Pen cursor angle',
+    penCursorRotationDesc:
+      'Rotates the pen cursor icon clockwise from upright around its tip (0–359°): 0° is vertical, 90° is horizontal. 32° is the default; 135° points the tip up-left like a standard pointer. Only the pen icon is affected.',
     laserMode: 'Laser pointer mode',
     laserModeTrail: 'Trail',
     laserModeWriting: 'Writing',

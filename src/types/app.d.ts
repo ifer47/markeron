@@ -33,6 +33,8 @@ export interface AppConfig {
     eraserMode?: EraserMode
     laserMode?: LaserMode
     penCursorStyle?: PenCursorStyle
+    /** Clockwise pen cursor rotation from upright around its tip (0–359°); 0° vertical, 90° horizontal. Default 32. */
+    penCursorRotation?: number
     crosshairCursorStyle?: CrosshairCursorStyle
     /** Select tool shape remembered across sessions: rectangle marquee or free-form lasso. */
     selectionMode?: SelectionMode

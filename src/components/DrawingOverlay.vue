@@ -103,7 +103,13 @@ import { nextEraserMode, resolveEraserMode, type EraserMode } from '../utils/era
 import { resolveSelectionMode } from '../utils/selectionMode'
 import { resolveDrawingStyle } from '../utils/drawingStyle'
 import { resolveLaserMode } from '../utils/laserMode'
-import { nextPenCursorStyle, resolvePenCursorStyle, type PenCursorStyle } from '../utils/penCursor'
+import {
+  DEFAULT_PEN_CURSOR_ROTATION,
+  nextPenCursorStyle,
+  resolvePenCursorRotation,
+  resolvePenCursorStyle,
+  type PenCursorStyle,
+} from '../utils/penCursor'
 import {
   nextCrosshairCursorStyle,
   resolveCrosshairCursorStyle,
@@ -738,6 +744,10 @@ function applyPenCursorStyleFromConfig(general?: AppConfig['general']) {
   penCursorStyle.value = resolvePenCursorStyle(general)
 }
 
+function applyPenCursorRotationFromConfig(general?: AppConfig['general']) {
+  penCursorRotation.value = resolvePenCursorRotation(general)
+}
+
 function applyCrosshairCursorStyleFromConfig(general?: AppConfig['general']) {
   crosshairCursorStyle.value = resolveCrosshairCursorStyle(general)
 }
@@ -930,6 +940,7 @@ const isReshaping = ref(false)
 const reshapeHandleId = ref<ReshapeHandleId | null>(null)
 const dragMode = ref<DragMode>('off')
 const penCursorStyle = ref<PenCursorStyle>('pen')
+const penCursorRotation = ref(DEFAULT_PEN_CURSOR_ROTATION)
 const crosshairCursorStyle = ref<CrosshairCursorStyle>('crosshair')
 /** Settings: full-screen dashed guides through the pointer (see utils/guideLines). */
 const guideLinesEnabled = ref(false)
@@ -3173,6 +3184,7 @@ onMounted(async () => {
     applyEraserModeFromConfig(cfg.general)
     applyLaserModeFromConfig(cfg.general)
     applyPenCursorStyleFromConfig(cfg.general)
+    applyPenCursorRotationFromConfig(cfg.general)
     applyCrosshairCursorStyleFromConfig(cfg.general)
     applySelectionModeFromConfig(cfg.general)
     applyCursorScaleFromConfig(cfg.general)
@@ -3203,6 +3215,7 @@ onMounted(async () => {
       applyEraserModeFromConfig(event.payload.general)
       applyLaserModeFromConfig(event.payload.general)
       applyPenCursorStyleFromConfig(event.payload.general)
+      applyPenCursorRotationFromConfig(event.payload.general)
       applyCrosshairCursorStyleFromConfig(event.payload.general)
       applySelectionModeFromConfig(event.payload.general)
       applyCursorScaleFromConfig(event.payload.general)
@@ -4120,7 +4133,8 @@ function exitDrawing(reason: 'keyboard' | 'toolbar' | 'unknown' = 'unknown') {
       class="fixed top-0 left-0 pointer-events-none select-none drop-shadow-md"
       style="z-index: 100010; will-change: transform"
     >
-      <!-- Pen: icon or centered color dot (press 1 again / re-click toolbar to cycle) -->
+      <!-- Pen: icon or centered color dot (press 1 again / re-click toolbar to cycle).
+           Path geometry is pre-rotated so 0° points straight up; the setting rotates directly. -->
       <svg
         v-if="currentTool === 'pen' && penCursorStyle === 'pen'"
         :width="cursorGlyphPx"
@@ -4129,33 +4143,36 @@ function exitDrawing(reason: 'keyboard' | 'toolbar' | 'unknown' = 'unknown') {
         xmlns="http://www.w3.org/2000/svg"
         :style="{ display: 'block', overflow: 'visible', filter: cursorGlyphFilter }"
       >
-        <g transform="rotate(15 388 846)">
-          <path d="M482.9 279.5L357.6 694.1l45.3 152.5 121.9-102L650 330z" fill="#FFDCB3"></path>
-          <path d="M490.435 254.311l167.144 50.477L532.37 719.395l-167.145-50.477z" fill="#FECD44"></path>
-          <path d="M388.3 797.1l14.6 49.5 39.6-33.1z" fill="#AEABA8"></path>
-          <path d="M402.9 846.6l66.2-118.8 23.9-37.4 31.8 54.2z" fill="#CC9D71"></path>
+        <g :transform="`rotate(${penCursorRotation} 388 846)`">
+          <path
+            d="M315.082 276.253L314.986 709.374l87.451 132.893l87.209 -132.884L489.646 276.291z"
+            fill="#FFDCB3"
+          ></path>
+          <path d="M315.013 249.962l174.6 0.003L489.606 683.065l-174.601 -0.003z" fill="#FECD44"></path>
+          <path d="M374.151 799.101l28.286 43.166l28.341 -43.134z" fill="#AEABA8"></path>
+          <path d="M402.437 842.267l29.03 -132.865l12.068 -42.712l46.111 42.693z" fill="#CC9D71"></path>
           <!-- Pen tip: bound to currentColor -->
-          <path d="M424.4 808.1l-21.5 38.5 39.6-33.1z" :fill="currentColor"></path>
-          <path d="M413.4 710.9l-10.5 135.7 66.2-118.8 0.6-53.3-38.6 5.2z" fill="#F0BF92"></path>
+          <path d="M411.89 799.196l-9.452 43.072l28.341 -43.134z" :fill="currentColor"></path>
+          <path d="M373.26 709.326l29.177 132.941l29.03 -132.865l-14.834 -51.198l-35.449 16.137z" fill="#F0BF92"></path>
           <!-- Pen body stripe: dynamic color for better visibility -->
           <path
-            d="M413.4 710.9s-9-15.2-24.4-19.9c-15.4-4.7-31.3 3.1-31.3 3.1l125.2-414.6 55.7 16.8-125.2 414.6z"
+            d="M373.26 709.326s-13.01 -11.949 -29.111 -11.997c-16.101 -0.047 -29.067 12.016 -29.067 12.016l0 -433.091l58.178 -0.019l0 433.091z"
             :fill="currentColor"
             opacity="0.6"
           ></path>
           <path
-            d="M469.1 727.8s-8.5-15.1-24.4-19.9c-15.9-4.8-31.3 3.1-31.3 3.1l125.2-414.6 55.7 16.8-125.2 414.6z"
+            d="M431.468 709.402s-12.502 -11.998 -29.111 -11.997c-16.609 0.001 -29.067 12.016 -29.067 12.016l0 -433.091l58.178 -0.019l0 433.091z"
             :fill="currentColor"
             opacity="0.8"
           ></path>
           <path
-            d="M524.8 744.6s-9.9-15.5-24.4-19.9-31.3 3.1-31.3 3.1l125.2-414.6L650 330 524.8 744.6z"
+            d="M489.646 709.383s-13.958 -11.976 -29.111 -11.997s-29.067 12.016 -29.067 12.016l0 -433.091L489.646 276.291L489.646 709.383z"
             :fill="currentColor"
           ></path>
-          <path d="M406.3 802.6l-3.4 44 21.5-38.5z" fill="#63585B"></path>
+          <path d="M392.972 799.163l9.465 43.104l9.452 -43.072z" fill="#63585B"></path>
           <!-- Pen cap: follows currentColor -->
           <path
-            d="M650 330l-167.1-50.5 12.1-40c13.9-46.2 62.7-72.3 108.8-58.3 46.2 13.9 72.3 62.6 58.3 108.8L650 330z"
+            d="M489.646 276.291l-174.564 -0.038l0.02 -41.79c-0.049 -48.246 39.122 -87.339 87.301 -87.263c48.246 -0.049 87.31 39.026 87.263 87.301L489.646 276.291z"
             :fill="currentColor"
           ></path>
           <!-- Divider between cap and body: white by default, black when pen color is white -->
@@ -4165,17 +4182,17 @@ function exitDrawing(reason: 'keyboard' | 'toolbar' | 'unknown' = 'unknown') {
             stroke-width="32"
             stroke-linejoin="round"
           >
-            <path d="M481.713 251.694l184.663 55.767-7.603 25.177-184.663-55.767z"></path>
-            <path d="M474.075 276.876l7.604-25.177 61.554 18.589-7.603 25.177z"></path>
-            <path d="M535.656 295.425l7.603-25.177 61.554 18.59-7.603 25.176z"></path>
+            <path d="M305.907 249.978l192.9 0.003l0 26.3l-192.9 -0.003z"></path>
+            <path d="M305.875 276.293l0.001 -26.3l64.3 0.001l0 26.3z"></path>
+            <path d="M370.189 276.248l0 -26.3l64.3 0.002l0 26.299z"></path>
           </g>
           <path
-            d="M637.3 227.1c7.8 11.9 10.2 24.1 12.2 22.8s2.9-15.7-5-27.6c-7.8-11.9-21.3-16.8-23.3-15.5-1.9 1.3 8.3 8.4 16.1 20.3z"
+            d="M447.741 181.456c10.907 9.137 16.731 20.122 18.27 18.3s-1.762 -15.868 -12.765 -24.976c-10.907 -9.137 -25.247 -9.925 -26.786 -8.103c-1.443 1.794 10.374 5.642 21.281 14.779z"
             fill="#FFFFFF"
           ></path>
-          <path d="M533.7 312.5l4.9-16.2-55.7-16.8-7.4 24.2z" fill="#7898E3"></path>
-          <path d="M591.8 321.2l2.5-8.1-55.7-16.8-4.9 16.2z" fill="#3463D9"></path>
-          <path d="M650 330l-55.7-16.9-2.5 8.1z" fill="#1A46AB"></path>
+          <path d="M373.253 293.159l0.008 -16.925l-58.178 0.019l-0.088 25.306z" fill="#7898E3"></path>
+          <path d="M431.387 284.692l0.052 -8.477l-58.178 0.019l-0.008 16.925z" fill="#3463D9"></path>
+          <path d="M489.646 276.291l-58.207 -0.076l-0.052 8.477z" fill="#1A46AB"></path>
         </g>
       </svg>
       <svg

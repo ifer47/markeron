@@ -13,6 +13,12 @@ import type { EraserMode } from '../../utils/eraserMode'
 import { ERASER_MODE_OPTIONS } from '../../utils/eraserMode'
 import { LASER_MODE_OPTIONS, type LaserMode } from '../../utils/laserMode'
 import { CURSOR_SCALE_OPTIONS, type CursorScalePercent } from '../../utils/cursorScale'
+import {
+  PEN_CURSOR_ROTATION_MAX,
+  PEN_CURSOR_ROTATION_MIN,
+  PEN_CURSOR_ROTATION_STEP,
+  normalizePenCursorRotation,
+} from '../../utils/penCursor'
 import { applyTheme, type ThemePreference } from '../../composables/useAppTheme'
 import { useI18n } from '../../i18n'
 import { isMacOS } from '../../utils/platform'
@@ -85,6 +91,7 @@ const props = defineProps<{
   eraserMode: EraserMode
   laserMode: LaserMode
   cursorScale: CursorScalePercent
+  penCursorRotation: number
   autoRevertToPen: boolean
   reverseArrowDirection: boolean
   guideLines: boolean
@@ -105,6 +112,7 @@ const emit = defineEmits<{
   'update:eraserMode': [value: EraserMode]
   'update:laserMode': [value: LaserMode]
   'update:cursorScale': [value: CursorScalePercent]
+  'update:penCursorRotation': [value: number]
   'update:autoRevertToPen': [value: boolean]
   'update:reverseArrowDirection': [value: boolean]
   'update:guideLines': [value: boolean]
@@ -508,6 +516,64 @@ async function commitAngleSnapStep(step: number) {
     console.error('Failed to save snap step setting:', error)
   }
 }
+
+const penCursorRotationDraft = ref(props.penCursorRotation)
+const penRotationValueFocused = ref(false)
+
+watch(
+  () => props.penCursorRotation,
+  (value) => {
+    penCursorRotationDraft.value = value
+  },
+)
+
+function clampPenCursorRotation(value: number): number {
+  return Math.min(PEN_CURSOR_ROTATION_MAX, Math.max(PEN_CURSOR_ROTATION_MIN, Math.round(value)))
+}
+
+function onPenRotationSliderInput(e: Event) {
+  penCursorRotationDraft.value = clampPenCursorRotation(Number((e.target as HTMLInputElement).value))
+}
+
+async function onPenRotationSliderChange(e: Event) {
+  await commitPenCursorRotation(clampPenCursorRotation(Number((e.target as HTMLInputElement).value)))
+}
+
+function onPenRotationNumberInput(e: Event) {
+  const raw = (e.target as HTMLInputElement).value
+  if (raw === '') return
+  const parsed = Number(raw)
+  if (!Number.isNaN(parsed)) penCursorRotationDraft.value = clampPenCursorRotation(parsed)
+}
+
+async function onPenRotationNumberChange(e: Event) {
+  const target = e.target as HTMLInputElement
+  const raw = target.value
+  const parsed = raw === '' ? props.penCursorRotation : Number(raw)
+  const rotation = Number.isFinite(parsed) ? normalizePenCursorRotation(parsed) : props.penCursorRotation
+  target.value = String(rotation)
+  await commitPenCursorRotation(rotation)
+}
+
+async function commitPenCursorRotation(rotation: number) {
+  penCursorRotationDraft.value = rotation
+  if (rotation === props.penCursorRotation) return
+  emit('update:penCursorRotation', rotation)
+  try {
+    const cfg = await invoke<AppConfig>('get_config')
+    if (!cfg.general)
+      cfg.general = {
+        dragMode: props.dragMode,
+        preserveDrawings: false,
+        whiteboardPreserveDrawings: true,
+        angleSnapStep: props.angleSnapStep,
+      }
+    cfg.general.penCursorRotation = rotation
+    await invoke('save_general', { general: cfg.general })
+  } catch (error) {
+    console.error('Failed to save pen cursor rotation:', error)
+  }
+}
 </script>
 
 <template>
@@ -689,6 +755,42 @@ async function commitAngleSnapStep(step: number) {
           </div>
         </div>
         <p class="settings-card-desc">{{ t('settings.cursorScaleDesc') }}</p>
+      </div>
+
+      <div class="settings-card">
+        <div class="settings-card-row">
+          <span class="settings-text-label">{{ t('settings.penCursorRotation') }}</span>
+          <div class="flex items-center gap-2 shrink-0">
+            <input
+              type="range"
+              class="angle-snap-range"
+              :min="PEN_CURSOR_ROTATION_MIN"
+              :max="PEN_CURSOR_ROTATION_MAX"
+              :step="PEN_CURSOR_ROTATION_STEP"
+              :value="penCursorRotationDraft"
+              :aria-label="t('settings.penCursorRotation')"
+              @input="onPenRotationSliderInput"
+              @change="onPenRotationSliderChange"
+            />
+            <label class="angle-snap-value" :class="{ 'angle-snap-value--focused': penRotationValueFocused }">
+              <input
+                type="number"
+                class="angle-snap-number angle-snap-number--wide"
+                :min="PEN_CURSOR_ROTATION_MIN"
+                :max="PEN_CURSOR_ROTATION_MAX"
+                :step="PEN_CURSOR_ROTATION_STEP"
+                :value="penCursorRotationDraft"
+                :aria-label="t('settings.penCursorRotation')"
+                @input="onPenRotationNumberInput"
+                @change="onPenRotationNumberChange"
+                @focus="penRotationValueFocused = true"
+                @blur="penRotationValueFocused = false"
+              />
+              <span class="angle-snap-degree">°</span>
+            </label>
+          </div>
+        </div>
+        <p class="settings-card-desc">{{ t('settings.penCursorRotationDesc') }}</p>
       </div>
 
       <div class="settings-card">
@@ -978,6 +1080,10 @@ async function commitAngleSnapStep(step: number) {
   outline: none;
   -moz-appearance: textfield;
   appearance: textfield;
+}
+
+.angle-snap-number--wide {
+  width: 1.75rem;
 }
 
 .angle-snap-number::-webkit-inner-spin-button,

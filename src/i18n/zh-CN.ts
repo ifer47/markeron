@@ -304,6 +304,9 @@ export default {
     cursorScale: '光标大小',
     cursorScaleDesc:
       '放大标注时选择、画笔、荧光笔、图形和激光笔的光标，在高分屏或复杂背景下更容易看清光标位置。不影响笔迹粗细；橡皮擦光标仍按擦除范围显示。',
+    penCursorRotation: '画笔光标角度',
+    penCursorRotationDesc:
+      '以笔尖为中心，从竖直方向顺时针旋转画笔光标图标（0–359°）：0° 为竖直，90° 为水平。默认 32°；设为 135° 时笔尖朝左上，接近普通鼠标指针。仅影响画笔图标光标。',
     laserMode: '激光笔模式',
     laserModeTrail: '拖尾',
     laserModeWriting: '书写',

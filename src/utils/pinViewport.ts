@@ -136,20 +136,19 @@ export function anchoredPinPosition(args: {
 }
 
 /**
- * Top-left window position, in physical pixels, for a pin that follows a pen or
- * touch pointer. The pointer travels in CSS screen pixels and the window is placed
- * in physical pixels, so the offset from the press point is scaled once.
+ * Top-left of a pin window that follows a pen or touch pointer, in physical pixels:
+ * where the window was, plus the pointer's travel since then.
  */
 export function draggedPinPosition(args: {
-  startWindow: PinPoint
-  startPointer: PinPoint
-  pointer: PinPoint
+  startWindowPhysical: PinPoint
+  startPointerLogical: PinPoint
+  pointerLogical: PinPoint
   deviceScale: number
 }): PinPoint {
   const scale = safeScale(args.deviceScale)
   return {
-    x: Math.round(args.startWindow.x + (args.pointer.x - args.startPointer.x) * scale),
-    y: Math.round(args.startWindow.y + (args.pointer.y - args.startPointer.y) * scale),
+    x: Math.round(args.startWindowPhysical.x + (args.pointerLogical.x - args.startPointerLogical.x) * scale),
+    y: Math.round(args.startWindowPhysical.y + (args.pointerLogical.y - args.startPointerLogical.y) * scale),
   }
 }
 

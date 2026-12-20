@@ -103,6 +103,8 @@ const pinPad = ref(12)
 const imageWidth = ref(1)
 const imageHeight = ref(1)
 const error = ref('')
+/** The pin's root element, which holds the pointer during a drag. */
+const pinRoot = ref<HTMLElement | null>(null)
 const feedback = ref('')
 const resizing = ref(false)
 const active = ref(false)
@@ -149,37 +151,37 @@ let pinShown = false
  * Alt+D cannot replace this pin's bitmap / size. */
 let warmSealed = false
 let resizeStart: { x: number; width: number; height: number } | null = null
-/** The pointer that pressed, its press point in client pixels, and the same point in CSS screen pixels. */
-let dragStart: { pointerId: number; x: number; y: number; screen: PinPoint } | null = null
+/** A press on the pin: which pointer, and where inside the window and on screen. */
+type PinPress = { pointerId: number; clientLogical: PinPoint; screenLogical: PinPoint }
+/** A press that has not yet moved far enough to be a drag. */
+let dragStart: PinPress | null = null
 /**
  * A drag MarkerOn runs itself, for pen and touch on Windows. `startDragging()` hands
  * the pin to the OS move loop, which follows the mouse button; a pen or a finger
  * never presses it, so that loop ends at once and the pin stays where it was.
  */
 type PointerDrag = {
-  pointerId: number
-  target: HTMLElement
-  /** Pointer at the press and now, in CSS screen pixels. */
-  startPointer: PinPoint
-  pointer: PinPoint
-  /** Window top-left at the press, in physical pixels; null until the backend answers. */
-  startWindow: PinPoint | null
-  /** Physical pixels per CSS pixel on the window's monitor. */
-  scale: number
-  /** Last position handed to the window, in physical pixels. */
-  lastTarget: PinPoint | null
-  /** When this pointer last reported, by `performance.now()`. */
-  lastEventAt: number
+  /** The press that became this drag; its client point is the grabbed point of the pin. */
+  press: PinPress
+  /** Where the pointer is on screen now. */
+  pointerLogical: PinPoint
+  /**
+   * A window position and the on-screen pointer position that goes with it; `scale`
+   * converts travel between the two. Null until the backend answers.
+   */
+  reference: { windowPhysical: PinPoint; pointerLogical: PinPoint; scale: number } | null
+  /**
+   * Set while the window's scale changes mid-drag; moves wait. `rest` is where the
+   * window came to rest and its new scale, once the backend has answered.
+   */
+  rescale: { rest: { windowPhysical: PinPoint; scale: number } | null } | null
 }
-/**
- * A drag whose pointer has been silent this long has lost its release (the pin was
- * hidden or made click-through under it), so the next press may replace it.
- */
-const STALE_POINTER_DRAG_MS = 1000
+/** Keys held alongside other input; pressing one alone does nothing to the pin. */
+const MODIFIER_KEYS = new Set(['Control', 'Shift', 'Alt', 'Meta', 'AltGraph'])
 let pointerDrag: PointerDrag | null = null
 let pointerDragFrame = 0
 /** Window moves go out one at a time, so a later position can never land before an earlier one. */
-let pinMoveQueued: PinPoint | null = null
+let pinMoveQueuedPhysical: PinPoint | null = null
 let pinMoveRunning = false
 /**
  * A drag we run ourselves ends with an ordinary release, so the browser still counts
@@ -636,7 +638,8 @@ function adjustOpacity(deltaY: number, deltaMode: number) {
 }
 
 function onWheel(event: WheelEvent) {
-  if (resizing.value || dragStart || pointerDrag) return
+  if (resizing.value || dragStart) return
+  interruptPointerDrag()
   event.preventDefault()
   // macOS trackpad pinch arrives as Ctrl+wheel; keep that on the zoom path and
   // use Command for opacity there. Windows uses the conventional Ctrl+wheel.
@@ -794,15 +797,9 @@ function onRootContextMenu(event: MouseEvent) {
 }
 
 function onRootPointerDown(event: PointerEvent) {
+  // The newest press owns the pin (the capture-phase handler covers the toolbar too).
+  interruptPointerDrag()
   if (event.button !== 0 || resizing.value) return
-  if (pointerDrag) {
-    // A resting palm or a second finger must not take the pin from a drag that is
-    // still reporting. Only a drag that lost its release gives way to a new press.
-    const lostRelease =
-      event.pointerId === pointerDrag.pointerId || performance.now() - pointerDrag.lastEventAt > STALE_POINTER_DRAG_MS
-    if (!lostRelease) return
-    endPointerDrag()
-  }
   dragStart = null
   dragEndedSinceClick = false
   active.value = true
@@ -816,14 +813,13 @@ function onRootPointerDown(event: PointerEvent) {
   if (locked.value || zoomRunning) return
   dragStart = {
     pointerId: event.pointerId,
-    x: event.clientX,
-    y: event.clientY,
-    screen: pointerScreenCss(event),
+    clientLogical: { x: event.clientX, y: event.clientY },
+    screenLogical: pointerScreenLogical(event),
   }
 }
 
 /** Some WebView2 pen paths report no usable `screenX`; the helper falls back to the window origin. */
-function pointerScreenCss(event: PointerEvent): PinPoint {
+function pointerScreenLogical(event: PointerEvent): PinPoint {
   return resolvePointerScreenCss(
     { screenX: event.screenX, screenY: event.screenY, clientX: event.clientX, clientY: event.clientY },
     { x: window.screenX, y: window.screenY },
@@ -834,11 +830,11 @@ async function pumpPinMoves() {
   if (pinMoveRunning) return
   pinMoveRunning = true
   try {
-    while (pinMoveQueued && !disposed) {
-      const next = pinMoveQueued
-      pinMoveQueued = null
+    while (pinMoveQueuedPhysical && !disposed) {
+      const nextPhysical = pinMoveQueuedPhysical
+      pinMoveQueuedPhysical = null
       await getCurrentWindow()
-        .setPosition(new PhysicalPosition(next.x, next.y))
+        .setPosition(new PhysicalPosition(nextPhysical.x, nextPhysical.y))
         .catch(() => {})
     }
   } finally {
@@ -846,32 +842,42 @@ async function pumpPinMoves() {
   }
 }
 
-function movePinToPointer(drag: PointerDrag) {
-  if (!drag.startWindow || disposed) return
-  const position = draggedPinPosition({
-    startWindow: drag.startWindow,
-    startPointer: drag.startPointer,
-    pointer: drag.pointer,
-    deviceScale: drag.scale,
-  })
-  drag.lastTarget = position
+function movePinToPointer() {
+  const drag = pointerDrag
+  if (!drag?.reference || drag.rescale || disposed) return
   // Only the newest position matters; one still waiting is replaced.
-  pinMoveQueued = position
+  pinMoveQueuedPhysical = draggedPinPosition({
+    startWindowPhysical: drag.reference.windowPhysical,
+    startPointerLogical: drag.reference.pointerLogical,
+    pointerLogical: drag.pointerLogical,
+    deviceScale: drag.reference.scale,
+  })
   void pumpPinMoves()
 }
 
 /**
- * The pin reached a monitor with another scale. Measure the rest of the drag from
- * where the pin and the pointer are now, at the new scale.
+ * The pin reached a monitor with another scale. Screen coordinates from before and
+ * after that change do not measure the same distance, so travel across it cannot be
+ * trusted. Hold the pin still and ask where it came to rest; the pointer's next
+ * report grabs it again from there (see `onRootPointerMove`).
  */
-function rebasePointerDrag(scale: number) {
+function onPinScaleChanged() {
   const drag = pointerDrag
-  if (!drag || !(scale > 0)) return
-  if (drag.startWindow) {
-    drag.startWindow = drag.lastTarget ?? drag.startWindow
-    drag.startPointer = drag.pointer
-  }
-  drag.scale = scale
+  if (!drag) return
+  // Each change waits on its own answer, so a late one cannot stand in for a newer one.
+  const rescale: NonNullable<PointerDrag['rescale']> = { rest: null }
+  drag.rescale = rescale
+  pinMoveQueuedPhysical = null
+  const win = getCurrentWindow()
+  void Promise.all([win.outerPosition(), win.scaleFactor()]).then(
+    ([outerPhysical, scale]) => {
+      rescale.rest = { windowPhysical: { x: outerPhysical.x, y: outerPhysical.y }, scale }
+    },
+    () => {
+      // No answer: carry on from the old measurements instead of freezing the pin.
+      if (drag.rescale === rescale) drag.rescale = null
+    },
+  )
 }
 
 /** One window move per frame, however fast the pen reports. */
@@ -879,38 +885,31 @@ function schedulePointerDragMove() {
   if (pointerDragFrame) return
   pointerDragFrame = requestAnimationFrame(() => {
     pointerDragFrame = 0
-    if (pointerDrag) movePinToPointer(pointerDrag)
+    movePinToPointer()
   })
 }
 
-function beginPointerDrag(event: PointerEvent, start: NonNullable<typeof dragStart>) {
-  const drag: PointerDrag = {
-    pointerId: event.pointerId,
-    target: event.currentTarget as HTMLElement,
-    startPointer: start.screen,
-    pointer: pointerScreenCss(event),
-    startWindow: null,
-    scale: currentDeviceScale(),
-    lastTarget: null,
-    lastEventAt: performance.now(),
-  }
+function beginPointerDrag(press: PinPress, pointerLogical: PinPoint) {
+  const drag: PointerDrag = { press, pointerLogical, reference: null, rescale: null }
   pointerDrag = drag
   try {
     // The window trails the pen by a frame; keep the moves coming while it catches up.
-    drag.target.setPointerCapture(drag.pointerId)
+    pinRoot.value?.setPointerCapture(press.pointerId)
   } catch {
     /* pointer already lifted */
   }
   // The pin has not moved since the press, so this is still the press-time position.
   const win = getCurrentWindow()
   void Promise.all([win.outerPosition(), win.scaleFactor()]).then(
-    ([outer, scale]) => {
+    ([outerPhysical, scale]) => {
+      if (pointerDrag !== drag || drag.reference) return
       // The window's own scale places it; the page's can lag behind a monitor change.
-      if (scale > 0) drag.scale = scale
-      drag.startWindow = { x: outer.x, y: outer.y }
-      // A short flick can end before the answer arrives; still land where it ended.
-      if (pointerDrag === drag) schedulePointerDragMove()
-      else movePinToPointer(drag)
+      drag.reference = {
+        windowPhysical: { x: outerPhysical.x, y: outerPhysical.y },
+        pointerLogical: press.screenLogical,
+        scale,
+      }
+      schedulePointerDragMove()
     },
     () => {
       if (pointerDrag === drag) endPointerDrag()
@@ -918,33 +917,70 @@ function beginPointerDrag(event: PointerEvent, start: NonNullable<typeof dragSta
   )
 }
 
+/** The pointer let go of the pin. */
 function endPointerDrag() {
   const drag = pointerDrag
   if (!drag) return
-  pointerDrag = null
-  dragEndedSinceClick = true
   if (pointerDragFrame) {
     cancelAnimationFrame(pointerDragFrame)
     pointerDragFrame = 0
+    // Land on the last reported point instead of the last painted frame. With no
+    // frame waiting, that point has been sent already and the pin stays as it is.
+    movePinToPointer()
   }
-  // Land on the last reported point instead of the last painted frame.
-  movePinToPointer(drag)
+  pointerDrag = null
+  dragEndedSinceClick = true
   try {
-    drag.target.releasePointerCapture(drag.pointerId)
+    pinRoot.value?.releasePointerCapture(drag.press.pointerId)
   } catch {
     /* already released */
   }
 }
 
+/**
+ * Any other input takes the pin away from a drag: another press, the wheel, a key.
+ * That keeps two things from moving or resizing the window at once, and it is what
+ * frees a drag whose release never arrived (the pin was hidden or made
+ * click-through under the pen). The pin stays where it is; a new press drags again.
+ */
+function interruptPointerDrag() {
+  if (!pointerDrag) return
+  // Nothing more from this drag may move the pin: neither the point waiting for
+  // its frame nor one waiting to be sent.
+  cancelAnimationFrame(pointerDragFrame)
+  pointerDragFrame = 0
+  pinMoveQueuedPhysical = null
+  endPointerDrag()
+  // There was no release, so no click of its own to discount.
+  dragEndedSinceClick = false
+}
+
 function onRootPointerMove(event: PointerEvent) {
-  if (pointerDrag) {
-    if (event.pointerId !== pointerDrag.pointerId) return
-    pointerDrag.lastEventAt = performance.now()
+  const drag = pointerDrag
+  if (drag) {
+    if (event.pointerId !== drag.press.pointerId) return
     if ((event.buttons & 1) === 0 || locked.value) {
       endPointerDrag()
       return
     }
-    pointerDrag.pointer = pointerScreenCss(event)
+    drag.pointerLogical = pointerScreenLogical(event)
+    const rest = drag.rescale?.rest
+    if (rest) {
+      // Grab the pin again after a scale change. The window is at rest, so its
+      // top-left plus the pointer's place inside it is where the pointer is, whatever
+      // happened to screen coordinates on the way; put the grabbed point back there.
+      drag.reference = {
+        windowPhysical: draggedPinPosition({
+          startWindowPhysical: rest.windowPhysical,
+          startPointerLogical: drag.press.clientLogical,
+          pointerLogical: { x: event.clientX, y: event.clientY },
+          deviceScale: rest.scale,
+        }),
+        pointerLogical: drag.pointerLogical,
+        scale: rest.scale,
+      }
+      drag.rescale = null
+    }
     schedulePointerDragMove()
     return
   }
@@ -955,15 +991,15 @@ function onRootPointerMove(event: PointerEvent) {
   }
   // Another finger on the pin must not be measured against this press.
   if (event.pointerId !== dragStart.pointerId) return
-  const dx = event.clientX - dragStart.x
-  const dy = event.clientY - dragStart.y
+  const dx = event.clientX - dragStart.clientLogical.x
+  const dy = event.clientY - dragStart.clientLogical.y
   // Wait for a small movement so a click/double-click is not turned into a drag.
   if (dx * dx + dy * dy < 16) return
-  const start = dragStart
+  const press = dragStart
   dragStart = null
   // macOS drags through AppKit, which follows a tablet pen like a mouse.
   if (!isMac && event.pointerType !== 'mouse') {
-    beginPointerDrag(event, start)
+    beginPointerDrag(press, pointerScreenLogical(event))
     return
   }
   void getCurrentWindow()
@@ -973,7 +1009,7 @@ function onRootPointerMove(event: PointerEvent) {
 
 function onRootPointerUp(event: PointerEvent) {
   if (dragStart?.pointerId === event.pointerId) dragStart = null
-  if (pointerDrag && event.pointerId === pointerDrag.pointerId) endPointerDrag()
+  if (pointerDrag?.press.pointerId === event.pointerId) endPointerDrag()
 }
 
 function onRootPointerLeave(event: PointerEvent) {
@@ -1071,6 +1107,7 @@ async function onResizePointerUp(event: PointerEvent) {
 }
 
 async function onKeyDown(event: KeyboardEvent) {
+  if (!event.repeat && !MODIFIER_KEYS.has(event.key)) interruptPointerDrag()
   const mod = event.ctrlKey || event.metaKey
   if (event.key === 'Escape') {
     event.preventDefault()
@@ -1112,9 +1149,7 @@ async function init() {
   unlistenFocus = await pinWindow.onFocusChanged(({ payload }) => {
     active.value = payload
   })
-  unlistenScale = await pinWindow.onScaleChanged(({ payload }) => {
-    rebasePointerDrag(payload.scaleFactor)
-  })
+  unlistenScale = await pinWindow.onScaleChanged(onPinScaleChanged)
   unlistenPinMenu = await listen<string>('pin-menu-action', (event) => {
     onMenuAction(event.payload)
   })
@@ -1183,13 +1218,14 @@ onUnmounted(() => {
   if (resizeFrame) cancelAnimationFrame(resizeFrame)
   if (pointerDragFrame) cancelAnimationFrame(pointerDragFrame)
   pointerDrag = null
-  pinMoveQueued = null
+  pinMoveQueuedPhysical = null
   zoomQueue = null
 })
 </script>
 
 <template>
   <div
+    ref="pinRoot"
     class="pin-root"
     @pointerenter="setPinHover(true)"
     @pointerleave="onRootPointerLeave"
@@ -1200,6 +1236,7 @@ onUnmounted(() => {
       '--pin-toolbar-top': `${toolbarInset.top}px`,
       '--pin-toolbar-right': `${toolbarInset.right}px`,
     }"
+    @pointerdown.capture="interruptPointerDrag"
     @pointerdown="onRootPointerDown"
     @pointermove="onRootPointerMove"
     @pointerup="onRootPointerUp"

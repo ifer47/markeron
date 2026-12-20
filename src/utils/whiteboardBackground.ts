@@ -20,6 +20,13 @@ const WHITEBOARD_DOT_COLORS: Record<WhiteboardBackground, string> = {
   black: '#4B5059',
 }
 
+/** A board surface in device pixels, with the scale that maps CSS pixels onto it. */
+export interface WhiteboardSurface {
+  width: number
+  height: number
+  dpr: number
+}
+
 /** What the board paints under the ink: a solid color, optionally with a dot grid. */
 export interface WhiteboardFill {
   color: string
@@ -62,37 +69,64 @@ export function whiteboardDotTileSvg(dotColor: string): string {
   )
 }
 
+function surfaceScale(dpr: number): number {
+  return Number.isFinite(dpr) && dpr > 0 ? dpr : 1
+}
+
 /**
- * Inline style of the live grid layer, or null for a plain board (no layer at all).
- * Tiles start at the layer's top-left corner: the lattice `paintWhiteboardFill` bakes.
+ * The grid along one axis of a surface `length` device pixels long: as many whole cells as
+ * fit, centred, so the leftover is split between both edges instead of piling up on the
+ * right / bottom. Every dot is whole and the outer ones sit at least half a cell from the edge.
+ *
+ * `origin` is where the first cell starts. It is snapped down to a whole device pixel, so
+ * centring never moves the dots off the pixel grid they sat on with no leftover.
  */
-export function whiteboardGridStyle(fill: WhiteboardFill): Record<string, string> | null {
-  if (!fill.dotColor) return null
+export function whiteboardGridAxis(length: number, dpr: number): { origin: number; count: number; step: number } {
+  const step = WHITEBOARD_DOT_SPACING * surfaceScale(dpr)
+  if (!Number.isFinite(length) || length <= 0) return { origin: 0, count: 0, step }
+  // Canvas sizes are rounded from CSS size x dpr, so a cell may be up to half a pixel short.
+  const count = Math.floor((length + 0.5) / step)
+  const origin = Math.max(0, Math.floor((length - count * step) / 2))
+  return { origin, count, step }
+}
+
+/** Dot centres along one axis, in device pixels: the centre of each cell of `whiteboardGridAxis`. */
+export function whiteboardDotOffsets(length: number, dpr: number): number[] {
+  const { origin, count, step } = whiteboardGridAxis(length, dpr)
+  return Array.from({ length: count }, (_, i) => origin + (i + 0.5) * step)
+}
+
+/** Device pixels as a CSS length; four decimals keep it on the device pixel it names. */
+function cssLength(devicePixels: number, scale: number): string {
+  return `${Number((devicePixels / scale).toFixed(4))}px`
+}
+
+/**
+ * Inline style of the live grid layer, or null when there is nothing to draw: a plain
+ * board, an unmeasured surface, or one smaller than a cell. The layer covers exactly the
+ * whole cells `paintWhiteboardFill` bakes for the same surface, so the board on screen and
+ * its exports share one lattice.
+ */
+export function whiteboardGridStyle(
+  fill: WhiteboardFill,
+  surface: WhiteboardSurface | null,
+): Record<string, string> | null {
+  if (!fill.dotColor || !surface) return null
+  const scale = surfaceScale(surface.dpr)
+  const x = whiteboardGridAxis(surface.width, scale)
+  const y = whiteboardGridAxis(surface.height, scale)
+  if (x.count === 0 || y.count === 0) return null
   return {
+    left: cssLength(x.origin, scale),
+    top: cssLength(y.origin, scale),
+    width: `${x.count * WHITEBOARD_DOT_SPACING}px`,
+    height: `${y.count * WHITEBOARD_DOT_SPACING}px`,
     // Percent-encoded so `#` in the color and the quotes survive inside `url()`.
     backgroundImage: `url("data:image/svg+xml,${encodeURIComponent(whiteboardDotTileSvg(fill.dotColor))}")`,
     backgroundSize: `${WHITEBOARD_DOT_SPACING}px ${WHITEBOARD_DOT_SPACING}px`,
     backgroundPosition: '0 0',
     backgroundRepeat: 'repeat',
   }
-}
-
-/**
- * Dot centres along one axis, in device pixels, for a surface `length` device pixels long.
- * Includes a dot whose centre is just past the edge so partially visible dots are painted.
- */
-export function whiteboardDotOffsets(length: number, dpr: number): number[] {
-  const scale = Number.isFinite(dpr) && dpr > 0 ? dpr : 1
-  if (!Number.isFinite(length) || length <= 0) return []
-  const step = WHITEBOARD_DOT_SPACING * scale
-  const reach = WHITEBOARD_DOT_RADIUS * scale
-  const offsets: number[] = []
-  for (let i = 0; ; i++) {
-    const center = (i + 0.5) * step
-    if (center - reach >= length) break
-    offsets.push(center)
-  }
-  return offsets
 }
 
 /** Minimal 2D surface the fill needs; a real canvas context satisfies it. */
@@ -116,7 +150,7 @@ export function paintWhiteboardFill(
   const xs = whiteboardDotOffsets(width, dpr)
   const ys = whiteboardDotOffsets(height, dpr)
   if (xs.length === 0 || ys.length === 0) return
-  const radius = WHITEBOARD_DOT_RADIUS * (Number.isFinite(dpr) && dpr > 0 ? dpr : 1)
+  const radius = WHITEBOARD_DOT_RADIUS * surfaceScale(dpr)
   // One path for the whole grid: a single fill instead of thousands.
   ctx.beginPath()
   for (const y of ys) {

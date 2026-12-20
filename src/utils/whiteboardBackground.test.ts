@@ -9,6 +9,7 @@ import {
   whiteboardDotOffsets,
   whiteboardDotTileSvg,
   whiteboardFill,
+  whiteboardGridAxis,
   whiteboardGridStyle,
 } from './whiteboardBackground'
 
@@ -69,9 +70,18 @@ describe('whiteboard pattern', () => {
     expect(onWhite).not.toBe(onBlack)
   })
 
+  const fullHd = { width: 1920, height: 1080, dpr: 1 }
+
   it('has no grid layer style for a plain board', () => {
-    expect(whiteboardGridStyle(whiteboardFill('white', 'none'))).toBeNull()
-    expect(whiteboardGridStyle(whiteboardFill('black', 'none'))).toBeNull()
+    expect(whiteboardGridStyle(whiteboardFill('white', 'none'), fullHd)).toBeNull()
+    expect(whiteboardGridStyle(whiteboardFill('black', 'none'), fullHd)).toBeNull()
+  })
+
+  it('has no grid layer style until the surface is measured, or when no cell fits', () => {
+    const fill = whiteboardFill('white', 'dots')
+    expect(whiteboardGridStyle(fill, null)).toBeNull()
+    expect(whiteboardGridStyle(fill, { width: 1920, height: 20, dpr: 1 })).toBeNull()
+    expect(whiteboardGridStyle(fill, { width: 0, height: 1080, dpr: 1 })).toBeNull()
   })
 
   it('draws the live dot as the same circle the exports paint', () => {
@@ -87,7 +97,7 @@ describe('whiteboard pattern', () => {
 
   it('tiles the dot image from the top-left corner without touching the board color', () => {
     const fill = whiteboardFill('black', 'dots')
-    const style = whiteboardGridStyle(fill)!
+    const style = whiteboardGridStyle(fill, fullHd)!
     expect(style.backgroundColor).toBeUndefined()
     expect(style.backgroundSize).toBe(`${WHITEBOARD_DOT_SPACING}px ${WHITEBOARD_DOT_SPACING}px`)
     expect(style.backgroundPosition).toBe('0 0')
@@ -96,7 +106,7 @@ describe('whiteboard pattern', () => {
 
   it('embeds the tile as an escaped data URL that decodes back to the SVG', () => {
     const fill = whiteboardFill('white', 'dots')
-    const image = whiteboardGridStyle(fill)!.backgroundImage
+    const image = whiteboardGridStyle(fill, fullHd)!.backgroundImage
     const match = /^url\("data:image\/svg\+xml,([^"]*)"\)$/.exec(image)
     expect(match).not.toBeNull()
     // A raw `#` would end the URL at the color, and a raw quote would end the `url()`.
@@ -106,14 +116,80 @@ describe('whiteboard pattern', () => {
 
   it('centres dots in each tile and scales the lattice with the device pixel ratio', () => {
     expect(whiteboardDotOffsets(WHITEBOARD_DOT_SPACING * 3, 1)).toEqual([12, 36, 60])
-    expect(whiteboardDotOffsets(WHITEBOARD_DOT_SPACING * 3, 2)).toEqual([24, 72])
+    expect(whiteboardDotOffsets(WHITEBOARD_DOT_SPACING * 4, 2)).toEqual([24, 72])
     expect(whiteboardDotOffsets(WHITEBOARD_DOT_SPACING * 2 * 1.5, 1.5)).toEqual([18, 54])
   })
 
-  it('paints a dot that is only partly inside the surface', () => {
-    // Centre at 12, radius 1.25: an 11px surface still shows its left edge.
-    expect(whiteboardDotOffsets(11, 1)).toEqual([12])
-    expect(whiteboardDotOffsets(12 - WHITEBOARD_DOT_RADIUS, 1)).toEqual([])
+  it('keeps the lattice where it was when the surface is a whole number of cells', () => {
+    expect(whiteboardGridAxis(1920, 1)).toEqual({ origin: 0, count: 80, step: 24 })
+    expect(whiteboardGridAxis(3840, 2)).toEqual({ origin: 0, count: 80, step: 48 })
+  })
+
+  it('splits the leftover between both edges instead of leaving it all on one side', () => {
+    // 2560 = 106 cells + 16px: 8px before the first cell, 8px after the last.
+    const wide = whiteboardGridAxis(2560, 1)
+    expect(wide).toEqual({ origin: 8, count: 106, step: 24 })
+    const dots = whiteboardDotOffsets(2560, 1)
+    expect(dots[0]).toBe(20)
+    expect(2560 - dots[dots.length - 1]).toBe(20)
+
+    // 1366 = 56 cells + 22px: the old corner-anchored lattice left 34px on the right.
+    const laptop = whiteboardDotOffsets(1366, 1)
+    expect(laptop[0]).toBe(23)
+    expect(1366 - laptop[laptop.length - 1]).toBe(23)
+  })
+
+  it('draws whole dots only, at least half a cell from every edge', () => {
+    for (const [length, dpr] of [
+      [1366, 1],
+      [1707, 1],
+      [2561, 1.5],
+      [3413, 1.25],
+      [47, 1],
+    ]) {
+      const dots = whiteboardDotOffsets(length, dpr)
+      const half = (WHITEBOARD_DOT_SPACING * dpr) / 2
+      expect(dots.length).toBeGreaterThan(0)
+      expect(dots[0]).toBeGreaterThanOrEqual(half)
+      expect(length - dots[dots.length - 1]).toBeGreaterThanOrEqual(half - 0.5)
+      // Balanced to the device pixel the origin is snapped to.
+      expect(Math.abs(dots[0] - (length - dots[dots.length - 1]))).toBeLessThanOrEqual(1)
+    }
+    expect(whiteboardDotOffsets(23, 1)).toEqual([])
+  })
+
+  it('keeps centred dots on whole device pixels at fractional scale factors', () => {
+    // 1707 CSS px at 150% is a 2561px canvas: 71 cells of 36px and a 5px leftover.
+    expect(whiteboardGridAxis(2561, 1.5)).toEqual({ origin: 2, count: 71, step: 36 })
+    for (const dot of whiteboardDotOffsets(2561, 1.5)) expect(Number.isInteger(dot)).toBe(true)
+  })
+
+  it('does not lose a column to the rounding of the canvas size', () => {
+    // 1920 CSS px at a 133.334% scale: the canvas rounds to 2560px, 0.01px short of 80 cells.
+    const axis = whiteboardGridAxis(2560, 1.33334)
+    expect(axis.count).toBe(80)
+    expect(axis.origin).toBe(0)
+  })
+
+  it('places the live layer on exactly the cells the export paints', () => {
+    const fill = whiteboardFill('white', 'dots')
+    for (const surface of [
+      { width: 2560, height: 1440, dpr: 1 },
+      { width: 1366, height: 768, dpr: 1 },
+      { width: 2561, height: 1440, dpr: 1.5 },
+      { width: 3413, height: 1920, dpr: 1.25 },
+    ]) {
+      const style = whiteboardGridStyle(fill, surface)!
+      const xs = whiteboardDotOffsets(surface.width, surface.dpr)
+      const ys = whiteboardDotOffsets(surface.height, surface.dpr)
+      // First live dot = layer origin + half a tile, in CSS pixels; scale it to the canvas.
+      const half = WHITEBOARD_DOT_SPACING / 2
+      expect((parseFloat(style.left) + half) * surface.dpr).toBeCloseTo(xs[0], 2)
+      expect((parseFloat(style.top) + half) * surface.dpr).toBeCloseTo(ys[0], 2)
+      expect(style.width).toBe(`${xs.length * WHITEBOARD_DOT_SPACING}px`)
+      expect(style.height).toBe(`${ys.length * WHITEBOARD_DOT_SPACING}px`)
+    }
+    expect(whiteboardGridStyle(fill, { width: 2560, height: 1440, dpr: 1 })).toMatchObject({ left: '8px', top: '0px' })
   })
 
   it('returns no dots for empty or invalid sizes and falls back to 1x for a bad ratio', () => {
@@ -144,5 +220,16 @@ describe('whiteboard pattern', () => {
     expect(surface.fill).toHaveBeenCalledTimes(1)
     // Board first, dots on top.
     expect(fills).toEqual(['rect:#FFFFFF', `path:${fill.dotColor}`])
+  })
+
+  it('bakes the grid centred on a surface that is not a whole number of cells', () => {
+    const { surface } = fakeSurface()
+    paintWhiteboardFill(surface, whiteboardFill('white', 'dots'), 64, 30, 1)
+    // 64px = 2 cells + 16px, 30px = 1 cell + 6px: half of each leftover comes first.
+    expect(surface.fillRect).toHaveBeenCalledWith(0, 0, 64, 30)
+    expect(surface.arc.mock.calls.map(([x, y]) => [x, y])).toEqual([
+      [20, 15],
+      [44, 15],
+    ])
   })
 })

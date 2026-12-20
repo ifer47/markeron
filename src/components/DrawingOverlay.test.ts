@@ -516,6 +516,12 @@ describe('overlay tool selection across sessions', () => {
     await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'toggleWhiteboard' })
     const layer = gridLayer()!
     expect(layer.style.backgroundSize).toBe('24px 24px')
+    // Whole cells only, centred: the leftover width is split between the two edges.
+    const columns = Math.floor(window.innerWidth / 24)
+    expect(columns * 24).toBeLessThan(window.innerWidth)
+    expect(layer.style.width).toBe(`${columns * 24}px`)
+    expect(layer.style.left).toBe(`${Math.floor((window.innerWidth - columns * 24) / 2)}px`)
+    expect(layer.style.height).toBe(`${Math.floor(window.innerHeight / 24) * 24}px`)
     expect(container.style.backgroundColor).not.toBe('')
     // Under the ink in paint order, and never in the way of the pointer.
     expect(layer.compareDocumentPosition(inkCanvas()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -572,6 +578,8 @@ describe('overlay tool selection across sessions', () => {
       expect(firstBoard.width).toBe(0)
       expect(boards[1].width).toBe(inkCanvas().width)
       expect(inkCanvas().width).toBeGreaterThan(0)
+      // The live layer is re-centred on the new width too.
+      expect(gridLayer()!.style.width).toBe(`${Math.floor(window.innerWidth / 24) * 24}px`)
 
       const baked = dotCanvases.length
       await sendEvent('capture-prepare')

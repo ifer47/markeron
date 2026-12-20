@@ -93,6 +93,7 @@ import {
   whiteboardGridStyle,
   type WhiteboardBackground,
   type WhiteboardPattern,
+  type WhiteboardSurface,
 } from '../utils/whiteboardBackground'
 import { logDiagnostic, logSessionEvent, logActionEvent } from '../utils/diagnosticEvents'
 import type { MonitorLogicalBounds } from '../utils/toolbarPosition'
@@ -195,9 +196,11 @@ const whiteboardBackground = ref<WhiteboardBackground>('white')
 const whiteboardPattern = ref<WhiteboardPattern>('none')
 /** Board color plus the optional dot grid; exports bake the same fill the live board shows. */
 const whiteboardBoardFill = computed(() => whiteboardFill(whiteboardBackground.value, whiteboardPattern.value))
+/** Bitmap size and scale of the overlay canvases; the dot grid is centred on it. */
+const overlaySurface = shallowRef<WhiteboardSurface | null>(null)
 const whiteboardColorStyle = computed(() => ({ backgroundColor: whiteboardBoardFill.value.color }))
 /** Style of the dot grid layer; null on a plain board, which mounts no layer. */
-const whiteboardGridLayerStyle = computed(() => whiteboardGridStyle(whiteboardBoardFill.value))
+const whiteboardGridLayerStyle = computed(() => whiteboardGridStyle(whiteboardBoardFill.value, overlaySurface.value))
 
 // Static zoom (issue #92): `pan` magnifies the frozen screen, `draw` annotates the frozen view.
 const zoomPhase = ref<ZoomPhase>('off')
@@ -1267,6 +1270,12 @@ function resizeCanvas() {
       canvas.style.height = next.cssH
       cssChanged = true
     }
+  }
+
+  const dpr = getEffectiveDpr()
+  const surface = overlaySurface.value
+  if (surface?.width !== next.bitmapW || surface.height !== next.bitmapH || surface.dpr !== dpr) {
+    overlaySurface.value = { width: next.bitmapW, height: next.bitmapH, dpr }
   }
 
   // Re-assigning canvas.width to the same value still clears the bitmap in Chromium.
@@ -3925,8 +3934,8 @@ async function buildZoomSource(): Promise<HTMLCanvasElement> {
     // Nothing to read from the desktop: the board is our own fill.
     canvas.width = Math.max(1, ink?.width ?? Math.round(window.innerWidth * (window.devicePixelRatio || 1)))
     canvas.height = Math.max(1, ink?.height ?? Math.round(window.innerHeight * (window.devicePixelRatio || 1)))
-    // Same device-pixel scale as the ink canvas, so the frozen dots match the live board.
-    const dpr = window.innerWidth > 0 ? canvas.width / window.innerWidth : window.devicePixelRatio || 1
+    // Same surface as the live grid layer, so the frozen dots land where the live ones were.
+    const dpr = ink ? getEffectiveDpr() : window.devicePixelRatio || 1
     paintWhiteboardFill(ctx, whiteboardBoardFill.value, canvas.width, canvas.height, dpr)
   } else {
     const body = await invoke<ArrayBuffer | Uint8Array | number[]>('zoom_capture')
@@ -4132,11 +4141,12 @@ function exitDrawing(reason: 'keyboard' | 'toolbar' | 'unknown' = 'unknown') {
       whiteboardMode ? whiteboardColorStyle : undefined,
     ]"
   >
-    <!-- Dot grid: one tiled layer under the zoom frame and the ink, so strokes never repaint it. -->
+    <!-- Dot grid: one tiled layer under the zoom frame and the ink, so strokes never repaint it.
+         Its box is the whole cells centred on the screen, which the style positions. -->
     <div
       v-if="whiteboardMode && whiteboardGridLayerStyle"
       data-whiteboard-grid
-      class="absolute top-0 left-0 w-full h-full pointer-events-none"
+      class="absolute pointer-events-none"
       style="contain: strict"
       :style="whiteboardGridLayerStyle"
     />

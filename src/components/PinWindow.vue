@@ -141,6 +141,7 @@ const toolbarInset = computed(() => {
 let feedbackTimer: ReturnType<typeof setTimeout> | null = null
 let showTimer: ReturnType<typeof setTimeout> | null = null
 let unlistenFocus: (() => void) | null = null
+let unlistenScale: (() => void) | null = null
 let unlistenPinImage: (() => void) | null = null
 let unlistenPinMenu: (() => void) | null = null
 let pinShown = false
@@ -148,8 +149,8 @@ let pinShown = false
  * Alt+D cannot replace this pin's bitmap / size. */
 let warmSealed = false
 let resizeStart: { x: number; width: number; height: number } | null = null
-/** Press point in client pixels, plus the same point in CSS screen pixels. */
-let dragStart: { x: number; y: number; screen: PinPoint } | null = null
+/** The pointer that pressed, its press point in client pixels, and the same point in CSS screen pixels. */
+let dragStart: { pointerId: number; x: number; y: number; screen: PinPoint } | null = null
 /**
  * A drag MarkerOn runs itself, for pen and touch on Windows. `startDragging()` hands
  * the pin to the OS move loop, which follows the mouse button; a pen or a finger
@@ -163,10 +164,31 @@ type PointerDrag = {
   pointer: PinPoint
   /** Window top-left at the press, in physical pixels; null until the backend answers. */
   startWindow: PinPoint | null
-  deviceScale: number
+  /** Physical pixels per CSS pixel on the window's monitor. */
+  scale: number
+  /** Last position handed to the window, in physical pixels. */
+  lastTarget: PinPoint | null
+  /** When this pointer last reported, by `performance.now()`. */
+  lastEventAt: number
 }
+/**
+ * A drag whose pointer has been silent this long has lost its release (the pin was
+ * hidden or made click-through under it), so the next press may replace it.
+ */
+const STALE_POINTER_DRAG_MS = 1000
 let pointerDrag: PointerDrag | null = null
 let pointerDragFrame = 0
+/** Window moves go out one at a time, so a later position can never land before an earlier one. */
+let pinMoveQueued: PinPoint | null = null
+let pinMoveRunning = false
+/**
+ * A drag we run ourselves ends with an ordinary release, so the browser still counts
+ * it as a click. Two drags in a row would otherwise read as a double-click and close
+ * the pin.
+ */
+let dragEndedSinceClick = false
+let lastClickEndedDrag = false
+let previousClickEndedDrag = false
 let resizeFrame = 0
 let pendingSize: { width: number; height: number } | null = null
 /** Pad the backend used for the glow margin; toggling glow restores this. */
@@ -772,7 +794,17 @@ function onRootContextMenu(event: MouseEvent) {
 }
 
 function onRootPointerDown(event: PointerEvent) {
-  if (event.button !== 0 || resizing.value || pointerDrag) return
+  if (event.button !== 0 || resizing.value) return
+  if (pointerDrag) {
+    // A resting palm or a second finger must not take the pin from a drag that is
+    // still reporting. Only a drag that lost its release gives way to a new press.
+    const lostRelease =
+      event.pointerId === pointerDrag.pointerId || performance.now() - pointerDrag.lastEventAt > STALE_POINTER_DRAG_MS
+    if (!lostRelease) return
+    endPointerDrag()
+  }
+  dragStart = null
+  dragEndedSinceClick = false
   active.value = true
   // Focus first so Esc / Ctrl+C work after a click without a separate activation.
   void getCurrentWindow()
@@ -782,7 +814,12 @@ function onRootPointerDown(event: PointerEvent) {
   // A drag must also wait for an in-flight wheel zoom; otherwise the OS move
   // and our setPosition can race and the pin jumps.
   if (locked.value || zoomRunning) return
-  dragStart = { x: event.clientX, y: event.clientY, screen: pointerScreenCss(event) }
+  dragStart = {
+    pointerId: event.pointerId,
+    x: event.clientX,
+    y: event.clientY,
+    screen: pointerScreenCss(event),
+  }
 }
 
 /** Some WebView2 pen paths report no usable `screenX`; the helper falls back to the window origin. */
@@ -793,17 +830,48 @@ function pointerScreenCss(event: PointerEvent): PinPoint {
   )
 }
 
+async function pumpPinMoves() {
+  if (pinMoveRunning) return
+  pinMoveRunning = true
+  try {
+    while (pinMoveQueued && !disposed) {
+      const next = pinMoveQueued
+      pinMoveQueued = null
+      await getCurrentWindow()
+        .setPosition(new PhysicalPosition(next.x, next.y))
+        .catch(() => {})
+    }
+  } finally {
+    pinMoveRunning = false
+  }
+}
+
 function movePinToPointer(drag: PointerDrag) {
   if (!drag.startWindow || disposed) return
   const position = draggedPinPosition({
     startWindow: drag.startWindow,
     startPointer: drag.startPointer,
     pointer: drag.pointer,
-    deviceScale: drag.deviceScale,
+    deviceScale: drag.scale,
   })
-  void getCurrentWindow()
-    .setPosition(new PhysicalPosition(position.x, position.y))
-    .catch(() => {})
+  drag.lastTarget = position
+  // Only the newest position matters; one still waiting is replaced.
+  pinMoveQueued = position
+  void pumpPinMoves()
+}
+
+/**
+ * The pin reached a monitor with another scale. Measure the rest of the drag from
+ * where the pin and the pointer are now, at the new scale.
+ */
+function rebasePointerDrag(scale: number) {
+  const drag = pointerDrag
+  if (!drag || !(scale > 0)) return
+  if (drag.startWindow) {
+    drag.startWindow = drag.lastTarget ?? drag.startWindow
+    drag.startPointer = drag.pointer
+  }
+  drag.scale = scale
 }
 
 /** One window move per frame, however fast the pen reports. */
@@ -822,7 +890,9 @@ function beginPointerDrag(event: PointerEvent, start: NonNullable<typeof dragSta
     startPointer: start.screen,
     pointer: pointerScreenCss(event),
     startWindow: null,
-    deviceScale: currentDeviceScale(),
+    scale: currentDeviceScale(),
+    lastTarget: null,
+    lastEventAt: performance.now(),
   }
   pointerDrag = drag
   try {
@@ -832,25 +902,27 @@ function beginPointerDrag(event: PointerEvent, start: NonNullable<typeof dragSta
     /* pointer already lifted */
   }
   // The pin has not moved since the press, so this is still the press-time position.
-  void getCurrentWindow()
-    .outerPosition()
-    .then(
-      (outer) => {
-        drag.startWindow = { x: outer.x, y: outer.y }
-        // A short flick can end before the answer arrives; still land where it ended.
-        if (pointerDrag === drag) schedulePointerDragMove()
-        else movePinToPointer(drag)
-      },
-      () => {
-        if (pointerDrag === drag) endPointerDrag()
-      },
-    )
+  const win = getCurrentWindow()
+  void Promise.all([win.outerPosition(), win.scaleFactor()]).then(
+    ([outer, scale]) => {
+      // The window's own scale places it; the page's can lag behind a monitor change.
+      if (scale > 0) drag.scale = scale
+      drag.startWindow = { x: outer.x, y: outer.y }
+      // A short flick can end before the answer arrives; still land where it ended.
+      if (pointerDrag === drag) schedulePointerDragMove()
+      else movePinToPointer(drag)
+    },
+    () => {
+      if (pointerDrag === drag) endPointerDrag()
+    },
+  )
 }
 
 function endPointerDrag() {
   const drag = pointerDrag
   if (!drag) return
   pointerDrag = null
+  dragEndedSinceClick = true
   if (pointerDragFrame) {
     cancelAnimationFrame(pointerDragFrame)
     pointerDragFrame = 0
@@ -867,6 +939,7 @@ function endPointerDrag() {
 function onRootPointerMove(event: PointerEvent) {
   if (pointerDrag) {
     if (event.pointerId !== pointerDrag.pointerId) return
+    pointerDrag.lastEventAt = performance.now()
     if ((event.buttons & 1) === 0 || locked.value) {
       endPointerDrag()
       return
@@ -880,6 +953,8 @@ function onRootPointerMove(event: PointerEvent) {
     dragStart = null
     return
   }
+  // Another finger on the pin must not be measured against this press.
+  if (event.pointerId !== dragStart.pointerId) return
   const dx = event.clientX - dragStart.x
   const dy = event.clientY - dragStart.y
   // Wait for a small movement so a click/double-click is not turned into a drag.
@@ -897,11 +972,25 @@ function onRootPointerMove(event: PointerEvent) {
 }
 
 function onRootPointerUp(event: PointerEvent) {
-  dragStart = null
+  if (dragStart?.pointerId === event.pointerId) dragStart = null
   if (pointerDrag && event.pointerId === pointerDrag.pointerId) endPointerDrag()
 }
 
+function onRootPointerLeave(event: PointerEvent) {
+  setPinHover(false)
+  // The press left the pin before it became a drag; its release will not arrive here.
+  if (dragStart?.pointerId === event.pointerId) dragStart = null
+}
+
+function onRootClick() {
+  previousClickEndedDrag = lastClickEndedDrag
+  lastClickEndedDrag = dragEndedSinceClick
+  dragEndedSinceClick = false
+}
+
 function onRootDoubleClick() {
+  // Repositioning twice in a row is not a request to close.
+  if (lastClickEndedDrag || previousClickEndedDrag) return
   void closePin()
 }
 
@@ -1023,6 +1112,9 @@ async function init() {
   unlistenFocus = await pinWindow.onFocusChanged(({ payload }) => {
     active.value = payload
   })
+  unlistenScale = await pinWindow.onScaleChanged(({ payload }) => {
+    rebasePointerDrag(payload.scaleFactor)
+  })
   unlistenPinMenu = await listen<string>('pin-menu-action', (event) => {
     onMenuAction(event.payload)
   })
@@ -1076,6 +1168,8 @@ onUnmounted(() => {
   window.removeEventListener('resize', syncViewport)
   unlistenFocus?.()
   unlistenFocus = null
+  unlistenScale?.()
+  unlistenScale = null
   unlistenPinImage?.()
   unlistenPinImage = null
   unlistenPinMenu?.()
@@ -1089,6 +1183,7 @@ onUnmounted(() => {
   if (resizeFrame) cancelAnimationFrame(resizeFrame)
   if (pointerDragFrame) cancelAnimationFrame(pointerDragFrame)
   pointerDrag = null
+  pinMoveQueued = null
   zoomQueue = null
 })
 </script>
@@ -1097,7 +1192,7 @@ onUnmounted(() => {
   <div
     class="pin-root"
     @pointerenter="setPinHover(true)"
-    @pointerleave="setPinHover(false)"
+    @pointerleave="onRootPointerLeave"
     :style="{
       '--pin-background': pinBackground,
       '--pin-pad': `${pinPad}px`,
@@ -1109,6 +1204,7 @@ onUnmounted(() => {
     @pointermove="onRootPointerMove"
     @pointerup="onRootPointerUp"
     @pointercancel="onRootPointerUp"
+    @click="onRootClick"
     @dblclick="onRootDoubleClick"
     @contextmenu="onRootContextMenu"
     @wheel.prevent="onWheel"

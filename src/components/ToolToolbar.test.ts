@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, h, nextTick, ref, type App } from 'vue'
-import { clearMocks, mockIPC } from '@tauri-apps/api/mocks'
+import { clearMocks, mockIPC, mockWindows } from '@tauri-apps/api/mocks'
 import ToolToolbar from './ToolToolbar.vue'
 import { useI18n } from '../i18n'
 import { COLOR_PALETTE } from '../constants/colors'
@@ -618,5 +618,38 @@ describe('ToolToolbar stroke/fill switcher', () => {
     toggle.click()
     await nextTick()
     expect(emittedTargets).toEqual(['stroke'])
+  })
+})
+
+describe('ToolToolbar panel drag', () => {
+  it('keeps the browser from taking a pen drag on either handle as its own pan gesture', async () => {
+    // Ending a drag reads the window's position to save it.
+    mockWindows('toolbar')
+    mockIPC((command) => {
+      if (command === 'plugin:window|outer_position') return { x: 0, y: 0 }
+      if (command === 'plugin:window|scale_factor') return 1
+      return null
+    })
+    await mount()
+    const { t } = useI18n()
+    const pen = { pointerType: 'pen', pointerId: 7 }
+
+    host.querySelector<HTMLElement>('.cursor-grab')!.dispatchEvent(pointer('pointerdown', pen))
+    window.dispatchEvent(pointer('pointerup', pen))
+
+    const more = Array.from(host.querySelectorAll('button')).find((b) => b.textContent?.trim() === t('toolbar.more'))!
+    more.click()
+    await nextTick()
+    const title = Array.from(host.querySelectorAll('span')).find((s) => s.textContent?.trim() === t('panel.tools'))!
+    title.dispatchEvent(pointer('pointerdown', pen))
+    window.dispatchEvent(pointer('pointerup', pen))
+    // Let the window resize for the expanded panel finish before the toolbar unmounts.
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    // WebView2 treats a pen moving across an element as a pan and cancels the pointer
+    // (`pointercancel`) unless the element that holds the drag opts out.
+    expect(captures).toHaveLength(2)
+    expect(captures[0]).not.toBe(captures[1])
+    for (const handle of captures) expect(handle.classList.contains('touch-none')).toBe(true)
   })
 })

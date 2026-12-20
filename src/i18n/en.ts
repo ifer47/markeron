@@ -177,6 +177,7 @@ export default {
     copy: 'Copy image',
     save: 'Save image',
     close: 'Close',
+    more: 'More actions',
     resize: 'Drag to resize',
     zoom: 'Zoom',
     opacity: 'Opacity',
@@ -440,7 +441,7 @@ export default {
       pinOpacity: 'Ctrl/⌘+scroll makes a pin semi-transparent so you can read what is underneath.',
       pinLock: 'Locks the pin in place so a drag cannot move it; zoom and resize still work.',
       pinGlow:
-        'Hides or restores the blue glow around the pin; hiding it also removes the invisible margin around the image.',
+        'Hides or restores the blue glow around the pin; hiding it also removes the invisible margin around the image (tiny pins keep only the margin the toolbar needs).',
       pinReset: 'Returns the pin to 100% (or fit-to-screen) and full opacity.',
       togglePenetrationLocal:
         'Toggles click-through for this annotation session only. ` (the key below Esc) also enters it, and Esc comes back.',

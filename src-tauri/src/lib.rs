@@ -383,6 +383,7 @@ pub fn run() {
         })
         .manage(capture::CaptureState::default())
         .manage(pin::PinManager::default())
+        .on_menu_event(|app, event| pin::handle_pin_menu_event(app, event.id().as_ref()))
         .invoke_handler(tauri::generate_handler![
             commands::get_config,
             commands::get_overlay_pointer_position,
@@ -442,6 +443,7 @@ pub fn run() {
             pin::pin_copy,
             pin::pin_save,
             pin::pin_close,
+            pin::pin_show_menu,
             zoom::zoom_capture,
             zoom::sample_region,
             zoom::toggle_zoom,

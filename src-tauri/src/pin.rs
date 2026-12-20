@@ -4,7 +4,8 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use image::RgbaImage;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use tauri::menu::{CheckMenuItemBuilder, MenuBuilder, MenuItemBuilder};
 use tauri::window::Color;
 use tauri::Emitter;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
@@ -1431,13 +1432,105 @@ pub fn pin_close(app: AppHandle, window: WebviewWindow) {
     let _ = window.destroy();
 }
 
+const PIN_MENU_PREFIX: &str = "pin-menu:";
+const PIN_MENU_ACTION_EVENT: &str = "pin-menu-action";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PinMenuLabels {
+    copy: String,
+    save: String,
+    lock: String,
+    glow: String,
+    reset: String,
+    close: String,
+}
+
+fn pin_menu_item_id(label: &str, action: &str) -> String {
+    format!("{PIN_MENU_PREFIX}{label}:{action}")
+}
+
+fn parse_pin_menu_id(id: &str) -> Option<(&str, &str)> {
+    id.strip_prefix(PIN_MENU_PREFIX)?.split_once(':')
+}
+
+/// App-level menu event hook: route a pin context-menu choice back to its webview.
+pub fn handle_pin_menu_event(app: &AppHandle, id: &str) {
+    let Some((label, action)) = parse_pin_menu_id(id) else {
+        return;
+    };
+    if app.get_webview_window(label).is_none() {
+        return;
+    }
+    let _ = app.emit_to(label, PIN_MENU_ACTION_EVENT, action);
+}
+
+/// Pop up the native context menu for a pin. Native menus escape the tiny pin
+/// window bounds, so every action stays reachable however small the image is.
+#[tauri::command]
+pub async fn pin_show_menu(
+    app: AppHandle,
+    window: WebviewWindow,
+    labels: PinMenuLabels,
+    locked: bool,
+    glow_visible: bool,
+) -> Result<(), String> {
+    // Reject warm or stale windows that no longer own a pin image.
+    let _ = window_image(&app, &window)?;
+    let label = window.label().to_string();
+    let build_err = |err: tauri::Error| err.to_string();
+
+    let copy = MenuItemBuilder::with_id(pin_menu_item_id(&label, "copy"), labels.copy)
+        .build(&app)
+        .map_err(build_err)?;
+    let save = MenuItemBuilder::with_id(pin_menu_item_id(&label, "save"), labels.save)
+        .build(&app)
+        .map_err(build_err)?;
+    let lock = CheckMenuItemBuilder::with_id(pin_menu_item_id(&label, "lock"), labels.lock)
+        .checked(locked)
+        .build(&app)
+        .map_err(build_err)?;
+    let glow = CheckMenuItemBuilder::with_id(pin_menu_item_id(&label, "glow"), labels.glow)
+        .checked(glow_visible)
+        .build(&app)
+        .map_err(build_err)?;
+    let reset = MenuItemBuilder::with_id(pin_menu_item_id(&label, "reset"), labels.reset)
+        .build(&app)
+        .map_err(build_err)?;
+    let close = MenuItemBuilder::with_id(pin_menu_item_id(&label, "close"), labels.close)
+        .build(&app)
+        .map_err(build_err)?;
+
+    let menu = MenuBuilder::new(&app)
+        .item(&copy)
+        .item(&save)
+        .separator()
+        .item(&lock)
+        .item(&glow)
+        .separator()
+        .item(&reset)
+        .item(&close)
+        .build()
+        .map_err(build_err)?;
+    window.popup_menu(&menu).map_err(build_err)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        clamp_pin_position, pin_padding, pin_save_file_name, write_pin_bmp_owned, PinManager,
+        clamp_pin_position, parse_pin_menu_id, pin_menu_item_id, pin_padding, pin_save_file_name,
+        write_pin_bmp_owned, PinManager,
     };
     use image::{Rgba, RgbaImage};
     use std::time::Duration;
+
+    #[test]
+    fn pin_menu_ids_round_trip_label_and_action() {
+        let id = pin_menu_item_id("pin-12", "lock");
+        assert_eq!(parse_pin_menu_id(&id), Some(("pin-12", "lock")));
+        assert_eq!(parse_pin_menu_id("toggle_drawing"), None);
+        assert_eq!(parse_pin_menu_id("pin-menu:pin-12"), None);
+    }
 
     #[test]
     fn pin_save_name_keeps_a_valid_timestamped_name() {

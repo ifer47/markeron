@@ -217,6 +217,16 @@ describe('useI18n', () => {
     })
   })
 
+  describe('pin toolbar labels', () => {
+    it('labels the compact more-actions trigger in both locales', () => {
+      const { locale, t } = useI18n()
+      locale.locale = 'en'
+      expect(t('pin.more')).toBe('More actions')
+      locale.locale = 'zh-CN'
+      expect(t('pin.more')).toBe('更多操作')
+    })
+  })
+
   describe('feedback form labels', () => {
     it('exposes feedback form copy in both locales', () => {
       const { locale, t } = useI18n()

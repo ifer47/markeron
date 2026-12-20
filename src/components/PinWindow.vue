@@ -12,6 +12,7 @@ import {
   clampPinZoom,
   fitPinZoom,
   minPinZoom,
+  pinLayoutPad,
   pinWindowSizeForZoom,
   pinZoomFromWindow,
   PIN_MAX_ZOOM,
@@ -30,6 +31,64 @@ type PinPayload = {
 }
 
 const GLOW_STORAGE_PREFIX = 'markeron-pin-glow:'
+const PAD_STORAGE_PREFIX = 'markeron-pin-pad:'
+type PinToolbarSize = 'regular' | 'small' | 'micro'
+type PinToolbarMode = 'full' | 'compact' | 'tiny'
+type PinToolbarBox = { width: number; height: number; offset: number }
+/**
+ * Content widths needed by each toolbar density: full row vs ⋯+× pair.
+ * Regular: 6×26px + chrome = 174px, pair = 62px.
+ * Small:   6×20px + chrome = 136px, pair = 48px.
+ * Micro:   6×16px + chrome = 105px, pair = 37px (fits the 40px minimum width).
+ */
+const PIN_TOOLBAR_WIDTHS: Record<PinToolbarSize, { full: number; compact: number }> = {
+  regular: { full: 186, compact: 100 },
+  small: { full: 148, compact: 72 },
+  micro: { full: 112, compact: 40 },
+}
+/** Exact rendered toolbar boxes: keep in sync with the CSS below. */
+const PIN_TOOLBAR_BOXES: Record<PinToolbarSize, Record<PinToolbarMode, PinToolbarBox>> = {
+  regular: {
+    full: { width: 174, height: 34, offset: 6 },
+    compact: { width: 62, height: 34, offset: 6 },
+    tiny: { width: 34, height: 34, offset: 4 },
+  },
+  small: {
+    full: { width: 136, height: 26, offset: 4 },
+    compact: { width: 48, height: 26, offset: 4 },
+    tiny: { width: 26, height: 26, offset: 4 },
+  },
+  micro: {
+    full: { width: 105, height: 20, offset: 0 },
+    compact: { width: 37, height: 20, offset: 0 },
+    tiny: { width: 20, height: 20, offset: 0 },
+  },
+}
+/** Content heights needed by each density: 34px bar + 6px offset, 26px + 4px, 20px + 0. */
+const PIN_REGULAR_TOOLBAR_MIN_HEIGHT = 40
+const PIN_SMALL_TOOLBAR_MIN_HEIGHT = 30
+/** Wide enough for the state chip beside the full toolbar without overlap. */
+const PIN_STATE_CHIP_MIN_WIDTH = 300
+
+function toolbarSizeForHeight(contentHeight: number): PinToolbarSize {
+  if (contentHeight >= PIN_REGULAR_TOOLBAR_MIN_HEIGHT) return 'regular'
+  if (contentHeight >= PIN_SMALL_TOOLBAR_MIN_HEIGHT) return 'small'
+  return 'micro'
+}
+
+function toolbarModeForWidth(contentWidth: number, size: PinToolbarSize): PinToolbarMode {
+  const widths = PIN_TOOLBAR_WIDTHS[size]
+  if (contentWidth >= widths.full) return 'full'
+  if (contentWidth >= widths.compact) return 'compact'
+  return 'tiny'
+}
+
+/** Minimal transparent margin that keeps the toolbar inside the native window. */
+function layoutPadFor(contentWidth: number, contentHeight: number): number {
+  const size = toolbarSizeForHeight(contentHeight)
+  const mode = toolbarModeForWidth(contentWidth, size)
+  return pinLayoutPad(contentWidth, contentHeight, PIN_TOOLBAR_BOXES[size][mode])
+}
 
 const { t } = useI18n()
 const isMac = isMacOS()
@@ -52,11 +111,35 @@ const zoomPercent = ref(100)
 const glowVisible = ref(true)
 const opacityPercent = computed(() => Math.round(pinOpacity.value * 100))
 const showState = computed(() => locked.value || pinOpacity.value < 0.995 || zoomPercent.value !== 100)
+const viewportWidth = ref(window.innerWidth)
+const viewportHeight = ref(window.innerHeight)
+const contentWidth = computed(() => Math.max(0, viewportWidth.value - pinPad.value * 2))
+const contentHeight = computed(() => Math.max(0, viewportHeight.value - pinPad.value * 2))
+const toolbarSize = computed<PinToolbarSize>(() => toolbarSizeForHeight(contentHeight.value))
+const toolbarMode = computed<PinToolbarMode>(() => toolbarModeForWidth(contentWidth.value, toolbarSize.value))
+const showStateChip = computed(
+  () =>
+    toolbarSize.value === 'regular' && toolbarMode.value === 'full' && contentWidth.value >= PIN_STATE_CHIP_MIN_WIDTH,
+)
+const showStateBadge = computed(
+  () => showState.value && !showStateChip.value && !feedback.value && (toolbarMode.value !== 'tiny' || locked.value),
+)
+const toolbarBox = computed(() => PIN_TOOLBAR_BOXES[toolbarSize.value][toolbarMode.value])
+const toolbarInset = computed(() => {
+  const box = toolbarBox.value
+  const maxTop = Math.max(0, viewportHeight.value - box.height)
+  const maxRight = Math.max(0, viewportWidth.value - box.width)
+  return {
+    top: Math.min(pinPad.value + box.offset, maxTop),
+    right: Math.min(pinPad.value + box.offset, maxRight),
+  }
+})
 
 let feedbackTimer: ReturnType<typeof setTimeout> | null = null
 let showTimer: ReturnType<typeof setTimeout> | null = null
 let unlistenFocus: (() => void) | null = null
 let unlistenPinImage: (() => void) | null = null
+let unlistenPinMenu: (() => void) | null = null
 let pinShown = false
 /** After the first warm handoff, ignore further pin-image events so a later
  * Alt+D cannot replace this pin's bitmap / size. */
@@ -68,9 +151,14 @@ let pendingSize: { width: number; height: number } | null = null
 /** Pad the backend used for the glow margin; toggling glow restores this. */
 let glowPad = 12
 let glowToggling = false
+/** Number of queued/running pad resizes; guards zoom from racing them. */
+let padPending = 0
+let padQueue: Promise<unknown> = Promise.resolve()
 type ZoomStep = { factor: number; cursorX: number; cursorY: number }
+type ZoomResult = 'done' | 'busy' | 'drop'
 let zoomQueue: ZoomStep | null = null
 let zoomRunning = false
+let zoomRetryTimer: ReturnType<typeof setTimeout> | null = null
 let resetAfterZoom = false
 let disposed = false
 
@@ -96,6 +184,28 @@ function readStoredGlow(): boolean | null {
 function storeGlow(enabled: boolean) {
   try {
     sessionStorage.setItem(`${GLOW_STORAGE_PREFIX}${pinWindow.label}`, enabled ? '1' : '0')
+  } catch {
+    /* storage disabled */
+  }
+}
+
+/** Effective (glow + toolbar overflow) margin, so a reload keeps window sizes in sync. */
+function readStoredPad(): number | null {
+  try {
+    const value = sessionStorage.getItem(`${PAD_STORAGE_PREFIX}${pinWindow.label}`)
+    if (value !== null) {
+      const parsed = Number(value)
+      if (Number.isFinite(parsed) && parsed >= 0) return parsed
+    }
+  } catch {
+    /* storage disabled */
+  }
+  return null
+}
+
+function storePad(pad: number) {
+  try {
+    sessionStorage.setItem(`${PAD_STORAGE_PREFIX}${pinWindow.label}`, String(pad))
   } catch {
     /* storage disabled */
   }
@@ -140,15 +250,23 @@ function configurePin(payload: PinPayload) {
   // The native window survives a webview reload; restore the margin the user
   // last chose instead of snapping back to the default pad.
   const storedGlow = readStoredGlow()
+  const visualPad = storedGlow === false ? 0 : payloadPad
   if (storedGlow === false) {
-    pinPad.value = 0
     glowVisible.value = false
   } else {
-    pinPad.value = payloadPad
     glowVisible.value = true
   }
+  // On a webview reload the native window keeps its last effective margin.
+  pinPad.value = readStoredPad() ?? visualPad
   imageWidth.value = Math.max(1, payload.width)
   imageHeight.value = Math.max(1, payload.height)
+  syncViewport()
+  const targetPad = Math.max(visualPad, layoutPadFor(contentWidth.value, contentHeight.value))
+  if (Math.abs(targetPad - pinPad.value) > 0.01) {
+    void resizeWindowPad(targetPad).catch((err) => console.error('Failed to fit pin toolbar margin:', err))
+  } else {
+    storePad(pinPad.value)
+  }
   pinOpacity.value = 1
   locked.value = false
   zoomPercent.value = 100
@@ -191,6 +309,18 @@ async function showPinWindow() {
     clearTimeout(showTimer)
     showTimer = null
   }
+  syncViewport()
+  // Warm-handoff events can arrive before the shrunk viewport settles; make
+  // sure a tiny pin has its overflow margin before the window becomes visible.
+  const targetPad = targetPadFor(contentWidth.value, contentHeight.value)
+  if (Math.abs(targetPad - pinPad.value) > 0.01) {
+    try {
+      await resizeWindowPad(targetPad)
+    } catch (err) {
+      console.error('Failed to fit pin toolbar margin before show:', err)
+    }
+  }
+  if (disposed) return
   syncZoomReadout()
   try {
     await invoke('show_pin_window')
@@ -241,7 +371,68 @@ function currentDeviceScale() {
   return window.devicePixelRatio || 1
 }
 
+function syncViewport() {
+  viewportWidth.value = window.innerWidth
+  viewportHeight.value = window.innerHeight
+}
+
+function visualPad(): number {
+  return glowVisible.value ? glowPad : 0
+}
+
+function targetPadFor(contentW: number, contentH: number): number {
+  return Math.max(visualPad(), layoutPadFor(contentW, contentH))
+}
+
+/**
+ * Change the symmetric transparent margin while keeping the image at the same
+ * screen position. Used for glow toggling and for the minimal overflow margin
+ * tiny pins need so the toolbar is never clipped by the native window.
+ */
+async function resizeWindowPad(targetPad: number): Promise<boolean> {
+  padPending += 1
+  const run = async (): Promise<boolean> => {
+    // Re-read pinPad inside the serialized task: an earlier queued resize may
+    // already have applied this target (or changed the window size).
+    const delta = targetPad - pinPad.value
+    if (Math.abs(delta) < 0.01) {
+      storePad(pinPad.value)
+      return true
+    }
+    if (disposed) return false
+    const win = getCurrentWindow()
+    const outer = await win.outerPosition()
+    if (disposed) return false
+    const windowScale = await win.scaleFactor()
+    if (disposed) return false
+    await win.setSize(new LogicalSize(window.innerWidth + 2 * delta, window.innerHeight + 2 * delta))
+    if (disposed) return false
+    // Keep the image's top-left fixed: the window moves opposite to the margin.
+    if (isMac) {
+      await win.setPosition(new LogicalPosition(outer.x / windowScale - delta, outer.y / windowScale - delta))
+    } else {
+      await win.setPosition(
+        new PhysicalPosition(outer.x - Math.round(delta * windowScale), outer.y - Math.round(delta * windowScale)),
+      )
+    }
+    if (disposed) return false
+    pinPad.value = targetPad
+    storePad(targetPad)
+    syncViewport()
+    return true
+  }
+  const result = padQueue.then(run, run)
+  padQueue = result.then(
+    () => undefined,
+    () => undefined,
+  )
+  return result.finally(() => {
+    padPending = Math.max(0, padPending - 1)
+  })
+}
+
 function syncZoomReadout() {
+  syncViewport()
   if (imageWidth.value <= 1 || window.innerWidth <= pinPad.value * 2 + 1) return
   const zoom = pinZoomFromWindow(window.innerWidth, imageWidth.value, currentDeviceScale(), pinPad.value)
   zoomPercent.value = Math.max(1, Math.round(zoom * 100))
@@ -274,52 +465,88 @@ function queueZoom(factor: number, cursorX: number, cursorY: number) {
   void pumpZoom()
 }
 
+function scheduleZoomRetry() {
+  if (zoomRetryTimer !== null || disposed) return
+  zoomRetryTimer = setTimeout(() => {
+    zoomRetryTimer = null
+    void pumpZoom()
+  }, 20)
+}
+
+function requeueZoomStep(step: ZoomStep) {
+  zoomQueue = zoomQueue
+    ? {
+        factor: step.factor * zoomQueue.factor,
+        cursorX: zoomQueue.cursorX,
+        cursorY: zoomQueue.cursorY,
+      }
+    : step
+}
+
 async function pumpZoom() {
   if (zoomRunning) return
+  if (zoomRetryTimer !== null) {
+    clearTimeout(zoomRetryTimer)
+    zoomRetryTimer = null
+  }
   zoomRunning = true
+  let retryBusy = false
   try {
     while (zoomQueue && !disposed) {
       const step = zoomQueue
       zoomQueue = null
-      await applyZoom(step)
+      const result = await applyZoom(step)
+      if (result === 'busy') {
+        requeueZoomStep(step)
+        retryBusy = true
+        break
+      }
     }
   } finally {
     zoomRunning = false
-    if (resetAfterZoom && !disposed) {
+    if (retryBusy && zoomQueue && !disposed) {
+      scheduleZoomRetry()
+    } else if (resetAfterZoom && !disposed && !zoomQueue) {
       resetAfterZoom = false
       resetView()
     }
   }
 }
 
-async function applyZoom(step: ZoomStep) {
-  if (disposed || resizing.value) return
+async function applyZoom(step: ZoomStep): Promise<ZoomResult> {
+  if (disposed || resizing.value) return 'drop'
+  // Pad/glow changes resize the same native window; wait for them instead of
+  // silently swallowing the wheel step.
+  if (glowToggling || padPending > 0) return 'busy'
   const pad = pinPad.value
   const scale = currentDeviceScale()
   const oldWidth = window.innerWidth
   const oldHeight = window.innerHeight
-  if (imageWidth.value <= 1 || oldWidth <= pad * 2 || oldHeight <= pad * 2) return
+  if (imageWidth.value <= 1 || oldWidth <= pad * 2 || oldHeight <= pad * 2) return 'done'
 
   const current = pinZoomFromWindow(oldWidth, imageWidth.value, scale, pad)
   const target = clampPinZoom(current * step.factor, minPinZoom(imageWidth.value, scale), PIN_MAX_ZOOM)
   if (Math.abs(target - current) < 0.001) {
     syncZoomReadout()
-    return
+    return 'done'
   }
 
-  const size = pinWindowSizeForZoom(imageWidth.value, imageHeight.value, target, scale, pad)
+  const targetWidth = (imageWidth.value * target) / scale
+  const targetHeight = (imageHeight.value * target) / scale
+  const newPad = targetPadFor(targetWidth, targetHeight)
+  const size = pinWindowSizeForZoom(imageWidth.value, imageHeight.value, target, scale, newPad)
   const win = getCurrentWindow()
   let outer
   let windowScale = scale
   try {
     outer = await win.outerPosition()
-    if (disposed) return
+    if (disposed) return 'drop'
     windowScale = await win.scaleFactor()
-    if (disposed) return
+    if (disposed) return 'drop'
     // Size first: macOS anchors a resize at the bottom-left, so positioning
     // afterwards keeps the top edge where the pointer expects it.
     await win.setSize(new LogicalSize(size.width, size.height))
-    if (disposed) return
+    if (disposed) return 'drop'
     const position = anchoredPinPosition({
       windowX: outer.x / windowScale,
       windowY: outer.y / windowScale,
@@ -329,7 +556,8 @@ async function applyZoom(step: ZoomStep) {
       newWindowHeight: size.height,
       cursorX: step.cursorX,
       cursorY: step.cursorY,
-      pad,
+      oldPad: pad,
+      newPad,
     })
     // macOS takes logical points here (the backend positions pins the same
     // way). Windows keeps physical pixels so a mixed-DPI monitor change cannot
@@ -343,14 +571,18 @@ async function applyZoom(step: ZoomStep) {
     }
   } catch (err) {
     if (!disposed) console.error('Failed to zoom pin:', err)
-    return
+    return 'drop'
   }
 
-  if (disposed) return
+  if (disposed) return 'drop'
+  pinPad.value = newPad
+  storePad(newPad)
   await waitForLayout()
-  if (disposed) return
+  if (disposed) return 'drop'
+  syncViewport()
   syncZoomReadout()
   showFeedback(`${t('pin.zoom')} ${zoomPercent.value}%`)
+  return 'done'
 }
 
 function adjustOpacity(deltaY: number, deltaMode: number) {
@@ -384,33 +616,21 @@ function toggleLock() {
  * keep the visible image exactly where it was.
  */
 async function setGlow(enabled: boolean) {
-  const targetPad = enabled ? glowPad : 0
+  const visual = enabled ? glowPad : 0
+  const targetPad = Math.max(visual, layoutPadFor(contentWidth.value, contentHeight.value))
   if (glowToggling) return
-  if (targetPad === pinPad.value) {
+  if (Math.abs(targetPad - pinPad.value) < 0.01) {
     glowVisible.value = enabled
+    storeGlow(enabled)
+    storePad(pinPad.value)
+    showFeedback(enabled ? t('pin.glowShown') : t('pin.glowHidden'))
     return
   }
   if (resizing.value || zoomRunning || dragStart) return
   glowToggling = true
-  const win = getCurrentWindow()
-  const delta = targetPad - pinPad.value
   try {
-    const outer = await win.outerPosition()
-    if (disposed) return
-    const windowScale = await win.scaleFactor()
-    if (disposed) return
-    await win.setSize(new LogicalSize(window.innerWidth + 2 * delta, window.innerHeight + 2 * delta))
-    if (disposed) return
-    // Keep the image's top-left fixed: the window moves opposite to the margin.
-    if (isMac) {
-      await win.setPosition(new LogicalPosition(outer.x / windowScale - delta, outer.y / windowScale - delta))
-    } else {
-      await win.setPosition(
-        new PhysicalPosition(outer.x - Math.round(delta * windowScale), outer.y - Math.round(delta * windowScale)),
-      )
-    }
-    if (disposed) return
-    pinPad.value = targetPad
+    const resized = await resizeWindowPad(targetPad)
+    if (disposed || !resized) return
     glowVisible.value = enabled
     storeGlow(enabled)
     showFeedback(enabled ? t('pin.glowShown') : t('pin.glowHidden'))
@@ -480,6 +700,54 @@ async function saveImage() {
 
 async function closePin() {
   await invoke('pin_close').catch(() => {})
+}
+
+async function openMenu() {
+  try {
+    await invoke('pin_show_menu', {
+      labels: {
+        copy: t('pin.copy'),
+        save: t('pin.save'),
+        lock: t('pin.lock'),
+        glow: t('pin.showGlow'),
+        reset: t('pin.reset'),
+        close: t('pin.close'),
+      },
+      locked: locked.value,
+      glowVisible: glowVisible.value,
+    })
+  } catch (err) {
+    console.error('Failed to show pin menu:', err)
+    showFeedback(t('pin.failed'))
+  }
+}
+
+function onMenuAction(action: string) {
+  switch (action) {
+    case 'copy':
+      void copyImage()
+      break
+    case 'save':
+      void saveImage()
+      break
+    case 'lock':
+      toggleLock()
+      break
+    case 'glow':
+      toggleGlow()
+      break
+    case 'reset':
+      resetView()
+      break
+    case 'close':
+      void closePin()
+      break
+  }
+}
+
+function onRootContextMenu(event: MouseEvent) {
+  event.preventDefault()
+  void openMenu()
 }
 
 function onRootPointerDown(event: PointerEvent) {
@@ -564,7 +832,7 @@ function onResizePointerMove(event: PointerEvent) {
   })
 }
 
-function onResizePointerUp(event: PointerEvent) {
+async function onResizePointerUp(event: PointerEvent) {
   if (!resizing.value) return
   resizing.value = false
   resizeStart = null
@@ -578,7 +846,22 @@ function onResizePointerUp(event: PointerEvent) {
   } catch {
     /* already released */
   }
+  syncViewport()
   requestAnimationFrame(syncZoomReadout)
+  // Wait for the last asynchronous setSize to land before reading the final
+  // viewport size, otherwise the margin trim can overwrite the user's resize.
+  await waitForLayout()
+  if (disposed || resizing.value || dragStart || zoomRunning) return
+  syncViewport()
+  // Once the image grew past the toolbar, drop the overflow margin tiny pins needed.
+  const targetPad = targetPadFor(contentWidth.value, contentHeight.value)
+  if (Math.abs(targetPad - pinPad.value) > 0.01) {
+    try {
+      await resizeWindowPad(targetPad)
+    } catch (err) {
+      console.error('Failed to trim pin toolbar margin:', err)
+    }
+  }
 }
 
 async function onKeyDown(event: KeyboardEvent) {
@@ -619,8 +902,12 @@ async function init() {
   window.addEventListener('pointerup', onResizePointerUp)
   window.addEventListener('pointercancel', onResizePointerUp)
   window.addEventListener('keydown', onKeyDown)
+  window.addEventListener('resize', syncViewport)
   unlistenFocus = await pinWindow.onFocusChanged(({ payload }) => {
     active.value = payload
+  })
+  unlistenPinMenu = await listen<string>('pin-menu-action', (event) => {
+    onMenuAction(event.payload)
   })
   active.value = document.hasFocus()
   if (warmMode) {
@@ -669,12 +956,19 @@ onUnmounted(() => {
   window.removeEventListener('pointerup', onResizePointerUp)
   window.removeEventListener('pointercancel', onResizePointerUp)
   window.removeEventListener('keydown', onKeyDown)
+  window.removeEventListener('resize', syncViewport)
   unlistenFocus?.()
   unlistenFocus = null
   unlistenPinImage?.()
   unlistenPinImage = null
+  unlistenPinMenu?.()
+  unlistenPinMenu = null
   if (feedbackTimer) clearTimeout(feedbackTimer)
   if (showTimer) clearTimeout(showTimer)
+  if (zoomRetryTimer !== null) {
+    clearTimeout(zoomRetryTimer)
+    zoomRetryTimer = null
+  }
   if (resizeFrame) cancelAnimationFrame(resizeFrame)
   zoomQueue = null
 })
@@ -689,12 +983,15 @@ onUnmounted(() => {
       '--pin-background': pinBackground,
       '--pin-pad': `${pinPad}px`,
       '--pin-opacity': String(pinOpacity),
+      '--pin-toolbar-top': `${toolbarInset.top}px`,
+      '--pin-toolbar-right': `${toolbarInset.right}px`,
     }"
     @pointerdown="onRootPointerDown"
     @pointermove="onRootPointerMove"
     @pointerup="onRootPointerUp"
     @pointercancel="onRootPointerUp"
     @dblclick="onRootDoubleClick"
+    @contextmenu="onRootContextMenu"
     @wheel.prevent="onWheel"
   >
     <div class="pin-surface" :class="{ 'pin-surface--active': active, 'pin-surface--no-glow': !glowVisible }">
@@ -712,7 +1009,7 @@ onUnmounted(() => {
       <div v-else class="pin-loading">{{ error || t('pin.loading') }}</div>
     </div>
 
-    <div v-if="showState" class="pin-state" @pointerdown.stop @dblclick.stop>
+    <div v-if="showState && showStateChip" class="pin-state" @pointerdown.stop @dblclick.stop>
       <svg v-if="locked" viewBox="0 0 24 24" aria-hidden="true">
         <rect x="5" y="11" width="14" height="10" rx="2" />
         <path d="M8 11V7a4 4 0 0 1 8 0v4" />
@@ -721,67 +1018,127 @@ onUnmounted(() => {
       <span v-if="pinOpacity < 0.995">· {{ opacityPercent }}%</span>
     </div>
 
-    <div class="pin-actions" @pointerdown.stop @dblclick.stop>
-      <button type="button" class="pin-action" :title="`${t('pin.copy')} (${modLabel}+C)`" @click="copyImage">
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <rect x="8" y="8" width="12" height="12" rx="2" />
-          <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" />
-        </svg>
-      </button>
-      <button type="button" class="pin-action" :title="`${t('pin.save')} (${modLabel}+S)`" @click="saveImage">
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M12 3v11m0 0 4-4m-4 4-4-4M5 16v3h14v-3" />
-        </svg>
-      </button>
-      <button
-        type="button"
-        class="pin-action pin-action--lock"
-        :class="{ 'pin-action--active': locked }"
-        :title="`${locked ? t('pin.unlock') : t('pin.lock')} (L)`"
-        @click="toggleLock"
-      >
-        <svg v-if="locked" viewBox="0 0 24 24" aria-hidden="true">
-          <rect x="5" y="11" width="14" height="10" rx="2" />
-          <path d="M8 11V7a4 4 0 0 1 8 0v4" />
-        </svg>
-        <svg v-else viewBox="0 0 24 24" aria-hidden="true">
-          <rect x="5" y="11" width="14" height="10" rx="2" />
-          <path d="M8 11V7a4 4 0 0 1 7.5-1.8" />
-        </svg>
-      </button>
-      <button
-        type="button"
-        class="pin-action pin-action--glow"
-        :class="{ 'pin-action--active': glowVisible }"
-        :title="`${glowVisible ? t('pin.hideGlow') : t('pin.showGlow')} (G)`"
-        @click="toggleGlow"
-      >
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <circle cx="12" cy="12" r="3.5" />
-          <path
-            d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"
-          />
-        </svg>
-      </button>
-      <button
-        type="button"
-        class="pin-action pin-action--reset"
-        :title="`${t('pin.reset')} (${modLabel}+0)`"
-        @click="resetView"
-      >
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M3 12a9 9 0 1 0 2.64-6.36" />
-          <path d="M3 4v6h6" />
-        </svg>
-      </button>
-      <button type="button" class="pin-action" :title="`${t('pin.close')} (Esc)`" @click="closePin">
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="m6 6 12 12M18 6 6 18" />
-        </svg>
-      </button>
+    <div
+      v-if="showStateBadge"
+      class="pin-state-badge"
+      :class="{
+        'pin-state-badge--tiny': toolbarMode === 'tiny',
+        'pin-state-badge--short': toolbarSize !== 'regular',
+      }"
+      @pointerdown.stop
+      @dblclick.stop
+    >
+      <svg v-if="locked" viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="5" y="11" width="14" height="10" rx="2" />
+        <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+      </svg>
+      <template v-if="toolbarMode !== 'tiny'">
+        <span>{{ zoomPercent }}%</span>
+        <span v-if="pinOpacity < 0.995">· {{ opacityPercent }}%</span>
+      </template>
     </div>
 
-    <div class="pin-feedback" :class="{ 'pin-feedback--visible': feedback }">
+    <div
+      class="pin-actions"
+      :class="[`pin-actions--${toolbarMode}`, `pin-actions--${toolbarSize}`]"
+      @pointerdown.stop
+      @dblclick.stop
+    >
+      <template v-if="toolbarMode === 'full'">
+        <button type="button" class="pin-action" :title="`${t('pin.copy')} (${modLabel}+C)`" @click="copyImage">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="8" y="8" width="12" height="12" rx="2" />
+            <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" />
+          </svg>
+        </button>
+        <button type="button" class="pin-action" :title="`${t('pin.save')} (${modLabel}+S)`" @click="saveImage">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 3v11m0 0 4-4m-4 4-4-4M5 16v3h14v-3" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          class="pin-action pin-action--lock"
+          :class="{ 'pin-action--active': locked }"
+          :title="`${locked ? t('pin.unlock') : t('pin.lock')} (L)`"
+          @click="toggleLock"
+        >
+          <svg v-if="locked" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="5" y="11" width="14" height="10" rx="2" />
+            <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+          </svg>
+          <svg v-else viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="5" y="11" width="14" height="10" rx="2" />
+            <path d="M8 11V7a4 4 0 0 1 7.5-1.8" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          class="pin-action pin-action--glow"
+          :class="{ 'pin-action--active': glowVisible }"
+          :title="`${glowVisible ? t('pin.hideGlow') : t('pin.showGlow')} (G)`"
+          @click="toggleGlow"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="3.5" />
+            <path
+              d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"
+            />
+          </svg>
+        </button>
+        <button
+          type="button"
+          class="pin-action pin-action--reset"
+          :title="`${t('pin.reset')} (${modLabel}+0)`"
+          @click="resetView"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 12a9 9 0 1 0 2.64-6.36" />
+            <path d="M3 4v6h6" />
+          </svg>
+        </button>
+        <button type="button" class="pin-action" :title="`${t('pin.close')} (Esc)`" @click="closePin">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="m6 6 12 12M18 6 6 18" />
+          </svg>
+        </button>
+      </template>
+      <template v-else>
+        <button
+          type="button"
+          class="pin-action pin-action--more"
+          :title="t('pin.more')"
+          :aria-label="t('pin.more')"
+          @click="openMenu"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="5" cy="12" r="1.7" />
+            <circle cx="12" cy="12" r="1.7" />
+            <circle cx="19" cy="12" r="1.7" />
+          </svg>
+        </button>
+        <button
+          v-if="toolbarMode === 'compact'"
+          type="button"
+          class="pin-action"
+          :title="`${t('pin.close')} (Esc)`"
+          :aria-label="t('pin.close')"
+          @click="closePin"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="m6 6 12 12M18 6 6 18" />
+          </svg>
+        </button>
+      </template>
+    </div>
+
+    <div
+      class="pin-feedback"
+      :class="{
+        'pin-feedback--visible': feedback,
+        'pin-feedback--compact': toolbarMode !== 'full' || toolbarSize !== 'regular',
+      }"
+    >
       {{ feedback }}
     </div>
 
@@ -858,8 +1215,8 @@ onUnmounted(() => {
 
 .pin-actions {
   position: absolute;
-  top: calc(var(--pin-pad, 12px) + 6px);
-  right: calc(var(--pin-pad, 12px) + 6px);
+  top: var(--pin-toolbar-top, calc(var(--pin-pad, 12px) + 6px));
+  right: var(--pin-toolbar-right, calc(var(--pin-pad, 12px) + 6px));
   z-index: 2;
   display: flex;
   align-items: center;
@@ -916,6 +1273,47 @@ onUnmounted(() => {
   stroke-linejoin: round;
 }
 
+.pin-action--more svg {
+  fill: currentColor;
+  stroke: none;
+}
+
+/* Narrow pins keep every action reachable: ⋯ opens the native context menu at
+   the cursor; the horizontal tiers only decide how many buttons fit. */
+.pin-actions--small {
+  gap: 2px;
+  padding: 2px;
+}
+
+.pin-actions--small .pin-action {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+}
+
+.pin-actions--small .pin-action svg {
+  width: 12px;
+  height: 12px;
+}
+
+.pin-actions--micro {
+  gap: 1px;
+  padding: 1px;
+  border-radius: 5px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+}
+
+.pin-actions--micro .pin-action {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+}
+
+.pin-actions--micro .pin-action svg {
+  width: 10px;
+  height: 10px;
+}
+
 .pin-state {
   position: absolute;
   top: calc(var(--pin-pad, 12px) + 6px);
@@ -943,6 +1341,51 @@ onUnmounted(() => {
 .pin-state svg {
   width: 11px;
   height: 11px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.pin-state-badge {
+  position: absolute;
+  left: calc(var(--pin-pad, 12px) + 6px);
+  bottom: calc(var(--pin-pad, 12px) + 6px);
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: 9999px;
+  background: rgba(28, 28, 30, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.76);
+  font-size: 9.5px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+.pin-root:hover .pin-state-badge {
+  opacity: 1;
+}
+
+.pin-state-badge--short {
+  bottom: calc(var(--pin-pad, 12px) + 2px);
+}
+
+.pin-state-badge--tiny {
+  left: calc(var(--pin-pad, 12px) + 3px);
+  bottom: calc(var(--pin-pad, 12px) + 3px);
+  padding: 1px 2px;
+}
+
+.pin-state-badge svg {
+  width: 10px;
+  height: 10px;
   fill: none;
   stroke: currentColor;
   stroke-width: 2;
@@ -990,29 +1433,13 @@ onUnmounted(() => {
   transform: translateX(-50%) translateY(0);
 }
 
-/* The toolbar only appears on hover; on a narrow pin the state chip and the
-   optional actions cannot coexist, so drop them before they get clipped. */
-@media (max-width: 280px) {
-  .pin-state {
-    display: none;
-  }
-}
-
-@media (max-width: 195px) {
-  .pin-action--reset {
-    display: none;
-  }
-}
-
-@media (max-width: 166px) {
-  .pin-action--lock {
-    display: none;
-  }
-}
-
-@media (max-width: 138px) {
-  .pin-action--glow {
-    display: none;
-  }
+.pin-feedback--compact {
+  bottom: calc(var(--pin-pad, 12px) + 2px);
+  max-width: calc(100vw - 8px);
+  padding: 2px 6px;
+  font-size: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>

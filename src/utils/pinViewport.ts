@@ -107,7 +107,7 @@ export function fitPinZoom(
 
 /**
  * Top-left window position that keeps the image point under the pointer fixed
- * while the window changes size.
+ * while the window changes size (and possibly its transparent margin).
  */
 export function anchoredPinPosition(args: {
   windowX: number
@@ -118,17 +118,38 @@ export function anchoredPinPosition(args: {
   newWindowHeight: number
   cursorX: number
   cursorY: number
-  pad: number
+  oldPad: number
+  newPad: number
 }): PinPoint {
-  const pad = args.pad
-  const oldImageWidth = Math.max(1, args.oldWindowWidth - pad * 2)
-  const oldImageHeight = Math.max(1, args.oldWindowHeight - pad * 2)
-  const newImageWidth = Math.max(1, args.newWindowWidth - pad * 2)
-  const newImageHeight = Math.max(1, args.newWindowHeight - pad * 2)
-  const fractionX = Math.max(0, Math.min(1, (args.cursorX - pad) / oldImageWidth))
-  const fractionY = Math.max(0, Math.min(1, (args.cursorY - pad) / oldImageHeight))
+  const oldPad = args.oldPad
+  const newPad = args.newPad
+  const oldImageWidth = Math.max(1, args.oldWindowWidth - oldPad * 2)
+  const oldImageHeight = Math.max(1, args.oldWindowHeight - oldPad * 2)
+  const newImageWidth = Math.max(1, args.newWindowWidth - newPad * 2)
+  const newImageHeight = Math.max(1, args.newWindowHeight - newPad * 2)
+  const fractionX = Math.max(0, Math.min(1, (args.cursorX - oldPad) / oldImageWidth))
+  const fractionY = Math.max(0, Math.min(1, (args.cursorY - oldPad) / oldImageHeight))
   return {
-    x: Math.round(args.windowX + args.cursorX - pad - fractionX * newImageWidth),
-    y: Math.round(args.windowY + args.cursorY - pad - fractionY * newImageHeight),
+    x: Math.round(args.windowX + args.cursorX - newPad - fractionX * newImageWidth),
+    y: Math.round(args.windowY + args.cursorY - newPad - fractionY * newImageHeight),
   }
+}
+
+/**
+ * Symmetric transparent margin needed so the native window is at least as
+ * large as a toolbar box even when the image is smaller than the toolbar.
+ * The toolbar is clamped against the window edge in CSS, so it may overlap
+ * the transparent margin (or a tiny image) instead of forcing a large
+ * invisible hit area around the pin. Returns a whole CSS pixel count.
+ */
+export function pinLayoutPad(
+  contentWidth: number,
+  contentHeight: number,
+  toolbar: { width: number; height: number; offset: number },
+): number {
+  const need = Math.max(
+    (toolbar.width - Math.max(0, contentWidth)) / 2,
+    (toolbar.height - Math.max(0, contentHeight)) / 2,
+  )
+  return need > 0.01 ? Math.ceil(need) : 0
 }

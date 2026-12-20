@@ -5,6 +5,7 @@ import {
   fitPinZoom,
   minPinZoom,
   normalizeWheelDelta,
+  pinLayoutPad,
   pinWindowSizeForZoom,
   pinZoomFromWindow,
   wheelOpacity,
@@ -101,7 +102,8 @@ describe('pinViewport geometry', () => {
       newWindowHeight: next.height,
       cursorX: cursor.x,
       cursorY: cursor.y,
-      pad: 12,
+      oldPad: 12,
+      newPad: 12,
     })
 
     const oldFractionX = (cursor.x - 12) / (oldWindow.width - 24)
@@ -123,8 +125,43 @@ describe('pinViewport geometry', () => {
       newWindowHeight: 612,
       cursorX: 12,
       cursorY: 12,
-      pad: 12,
+      oldPad: 12,
+      newPad: 12,
     })
     expect(position).toEqual({ x: 50, y: 60 })
+  })
+
+  it('keeps the image point fixed when the layout margin changes', () => {
+    const oldWindow = { x: 100, y: 80, width: 64, height: 64 }
+    const cursor = { x: 20, y: 20 }
+    const pointerScreenX = oldWindow.x + cursor.x
+    const pointerScreenY = oldWindow.y + cursor.y
+    const next = pinWindowSizeForZoom(40, 40, 1, 1, 4)
+    const position = anchoredPinPosition({
+      windowX: oldWindow.x,
+      windowY: oldWindow.y,
+      oldWindowWidth: oldWindow.width,
+      oldWindowHeight: oldWindow.height,
+      newWindowWidth: next.width,
+      newWindowHeight: next.height,
+      cursorX: cursor.x,
+      cursorY: cursor.y,
+      oldPad: 12,
+      newPad: 4,
+    })
+    const oldFractionX = (cursor.x - 12) / (oldWindow.width - 24)
+    const newFractionX = (pointerScreenX - position.x - 4) / (next.width - 8)
+    expect(newFractionX).toBeCloseTo(oldFractionX, 2)
+    expect(position.y).toBe(Math.round(pointerScreenY - 4 - oldFractionX * (next.height - 8)))
+  })
+
+  it('computes the minimal margin needed to keep a toolbar unclipped', () => {
+    const tinyPair = { width: 37, height: 20, offset: 0 }
+    const tinyTrigger = { width: 20, height: 20, offset: 0 }
+    expect(pinLayoutPad(40, 20, tinyPair)).toBe(0)
+    expect(pinLayoutPad(30, 16, tinyPair)).toBe(4)
+    expect(pinLayoutPad(16, 16, tinyTrigger)).toBe(2)
+    expect(pinLayoutPad(4, 100, { width: 34, height: 34, offset: 4 })).toBe(15)
+    expect(pinLayoutPad(16, 16, { width: 174, height: 34, offset: 6 })).toBe(79)
   })
 })

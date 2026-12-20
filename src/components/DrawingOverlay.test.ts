@@ -630,6 +630,47 @@ describe('overlay tool selection across sessions', () => {
     expect(board.width).toBe(0)
   })
 
+  it('holds the grid where the ink saw it across a resize, and centres it again once cleared', async () => {
+    const originalWidth = window.innerWidth
+    const centred = (width: number) => {
+      const columns = Math.floor(width / 24)
+      return { left: `${Math.floor((width - columns * 24) / 2)}px`, width: `${columns * 24}px` }
+    }
+    // A width whose centred grid starts somewhere else than the current one.
+    const resized = originalWidth + 250
+    expect(centred(resized).left).not.toBe(centred(originalWidth).left)
+
+    native.config.general.whiteboardPattern = 'dots'
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'toggleWhiteboard' })
+    expect(gridLayer()!.style.left).toBe(centred(originalWidth).left)
+
+    await pointerDown({ clientX: 40, clientY: 40 })
+    await pointerMove({ clientX: 90, clientY: 70 })
+    await pointerUp({ clientX: 90, clientY: 70 })
+    // Drawing does not move the grid.
+    expect(gridLayer()!.style.left).toBe(centred(originalWidth).left)
+
+    try {
+      window.innerWidth = resized
+      window.dispatchEvent(new Event('resize'))
+      await vi.advanceTimersByTimeAsync(2000)
+      await nextTick()
+      // The ink stayed at its coordinates, so the dots under it must too.
+      expect(gridLayer()!.style.left).toBe(centred(originalWidth).left)
+      expect(parseFloat(gridLayer()!.style.width) % 24).toBe(0)
+      expect(parseFloat(gridLayer()!.style.left) + parseFloat(gridLayer()!.style.width)).toBeLessThanOrEqual(resized)
+
+      await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'clearAll' })
+      // Nothing left to line up with: back to symmetric margins.
+      expect(gridLayer()!.style.left).toBe(centred(resized).left)
+      expect(gridLayer()!.style.width).toBe(centred(resized).width)
+    } finally {
+      window.innerWidth = originalWidth
+    }
+  })
+
   it('waits for a stroke in progress to end before baking the dotted board', async () => {
     const dotCanvases: HTMLCanvasElement[] = []
     const getContext = vi.mocked(HTMLCanvasElement.prototype.getContext)
@@ -1367,6 +1408,39 @@ describe('static zoom (issue #92)', () => {
 
     await key({ key: 'Escape' })
     expect(inkCanvas().style.backgroundColor).not.toBe('')
+  })
+
+  it('keeps the pinned dot grid through a zoom, which stashes the ink it is pinned for', async () => {
+    const originalWidth = window.innerWidth
+    const gridLeft = () => host.querySelector<HTMLElement>('[data-whiteboard-grid]')!.style.left
+    native.config.general.whiteboardPattern = 'dots'
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'toggleWhiteboard' })
+    await drawStroke()
+    const pinned = gridLeft()
+
+    try {
+      // A width that would centre the grid elsewhere: only the pin keeps it in place.
+      window.innerWidth = originalWidth + 250
+      window.dispatchEvent(new Event('resize'))
+      await vi.advanceTimersByTimeAsync(2000)
+      await nextTick()
+      expect(gridLeft()).toBe(pinned)
+
+      await sendEvent('zoom-toggle', { restoreMode: 'drawing' })
+      expect(zoomLayer()).not.toBeNull()
+      // The scene is empty while zoomed; that must not read as "the board was cleared".
+      expect(native.state?.canClear).toBe(false)
+      expect(gridLeft()).toBe(pinned)
+
+      await key({ key: 'Escape' })
+      expect(zoomLayer()).toBeNull()
+      expect(native.state?.canClear).toBe(true)
+      expect(gridLeft()).toBe(pinned)
+    } finally {
+      window.innerWidth = originalWidth
+    }
   })
 
   function zoomResumes() {

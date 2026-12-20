@@ -10,6 +10,7 @@ import {
   whiteboardDotTileSvg,
   whiteboardFill,
   whiteboardGridAxis,
+  whiteboardGridOrigin,
   whiteboardGridStyle,
 } from './whiteboardBackground'
 
@@ -54,8 +55,8 @@ describe('whiteboard pattern', () => {
   })
 
   it('keeps the board color and adds dots only for the dots pattern', () => {
-    expect(whiteboardFill('white', 'none')).toEqual({ color: '#FFFFFF', dotColor: null })
-    expect(whiteboardFill('black', 'none')).toEqual({ color: '#000000', dotColor: null })
+    expect(whiteboardFill('white', 'none')).toEqual({ color: '#FFFFFF', dotColor: null, dotOrigin: null })
+    expect(whiteboardFill('black', 'none')).toEqual({ color: '#000000', dotColor: null, dotOrigin: null })
     expect(whiteboardFill('white', 'dots').color).toBe('#FFFFFF')
     expect(whiteboardFill('black', 'dots').color).toBe('#000000')
   })
@@ -220,6 +221,64 @@ describe('whiteboard pattern', () => {
     expect(surface.fill).toHaveBeenCalledTimes(1)
     // Board first, dots on top.
     expect(fills).toEqual(['rect:#FFFFFF', `path:${fill.dotColor}`])
+  })
+
+  it('centres the grid unless the fill pins its origin', () => {
+    expect(whiteboardFill('white', 'dots').dotOrigin).toBeNull()
+    expect(whiteboardFill('white', 'dots', { x: 8, y: 0 }).dotOrigin).toEqual({ x: 8, y: 0 })
+    expect(whiteboardGridAxis(2560, 1, null)).toEqual(whiteboardGridAxis(2560, 1))
+    expect(whiteboardGridAxis(2560, 1, Number.NaN)).toEqual(whiteboardGridAxis(2560, 1))
+  })
+
+  it('reports the centred origin of a surface in CSS pixels, which pins the grid in place', () => {
+    expect(whiteboardGridOrigin({ width: 2560, height: 1440, dpr: 1 })).toEqual({ x: 8, y: 0 })
+    expect(whiteboardGridOrigin({ width: 1920, height: 1080, dpr: 1 })).toEqual({ x: 0, y: 0 })
+    // Pinning a surface to its own centred origin changes nothing, at any scale factor.
+    for (const surface of [
+      { width: 2560, height: 1440, dpr: 1 },
+      { width: 2561, height: 1440, dpr: 1.5 },
+      { width: 3413, height: 1920, dpr: 1.25 },
+    ]) {
+      const origin = whiteboardGridOrigin(surface)
+      expect(whiteboardGridAxis(surface.width, surface.dpr, origin.x)).toEqual(
+        whiteboardGridAxis(surface.width, surface.dpr),
+      )
+      expect(whiteboardGridAxis(surface.height, surface.dpr, origin.y)).toEqual(
+        whiteboardGridAxis(surface.height, surface.dpr),
+      )
+    }
+  })
+
+  it('keeps pinned dots where the ink saw them when the surface changes size', () => {
+    // Ink drawn against a 1920px board (origin 0), shown again on a 2560px one.
+    const drawnOn = whiteboardDotOffsets(1920, 1)
+    const pinned = whiteboardDotOffsets(2560, 1, whiteboardGridOrigin({ width: 1920, height: 1080, dpr: 1 }).x)
+    expect(pinned.slice(0, drawnOn.length)).toEqual(drawnOn)
+    // Centring the wider board instead would have moved every dot by 8px.
+    expect(whiteboardDotOffsets(2560, 1)[0]).toBe(drawnOn[0] + 8)
+    // The leftover goes to the far edge; the dots are still whole.
+    expect(whiteboardGridAxis(2560, 1, 0)).toEqual({ origin: 0, count: 106, step: 24 })
+    expect(whiteboardGridAxis(1920, 1, 8)).toEqual({ origin: 8, count: 79, step: 24 })
+  })
+
+  it('scales a pinned origin with the device pixel ratio and wraps it into the first cell', () => {
+    expect(whiteboardGridAxis(2880, 1.5, 8)).toEqual({ origin: 12, count: 79, step: 36 })
+    expect(whiteboardGridAxis(240, 1, 24)).toEqual({ origin: 0, count: 10, step: 24 })
+    expect(whiteboardGridAxis(240, 1, -4)).toEqual({ origin: 20, count: 9, step: 24 })
+    expect(whiteboardGridAxis(10, 1, 8).count).toBe(0)
+  })
+
+  it('places the live layer and the export on the pinned origin alike', () => {
+    const fill = whiteboardFill('white', 'dots', { x: 0, y: 4 })
+    const style = whiteboardGridStyle(fill, { width: 2560, height: 1440, dpr: 1 })!
+    expect(style).toMatchObject({ left: '0px', top: '4px', width: '2544px', height: '1416px' })
+
+    const { surface } = fakeSurface()
+    paintWhiteboardFill(surface, whiteboardFill('white', 'dots', { x: 0, y: 4 }), 64, 30, 1)
+    expect(surface.arc.mock.calls.map(([x, y]) => [x, y])).toEqual([
+      [12, 16],
+      [36, 16],
+    ])
   })
 
   it('bakes the grid centred on a surface that is not a whole number of cells', () => {

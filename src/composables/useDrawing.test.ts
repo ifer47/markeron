@@ -4417,6 +4417,25 @@ describe('useDrawing', () => {
       }
     })
 
+    it('keeps the bake when the grid is pinned where it already is, and bakes anew when it moves', () => {
+      const { created, restore } = trackExportCanvases('data:image/png;base64,RE9UUw==')
+      try {
+        drawing.prepareExportBackground(dottedBoard)
+        // 1920x1080 centres at the corner, so pinning it there is the same board.
+        drawing.prepareExportBackground({ ...dottedBoard, dotOrigin: { x: 0, y: 0 } })
+        expect(created).toHaveLength(1)
+
+        // Ink drawn on another screen pinned the grid 8px in: the export has to follow it.
+        drawing.prepareExportBackground({ ...dottedBoard, dotOrigin: { x: 8, y: 0 } })
+        expect(created).toHaveLength(2)
+        expect(created[0].canvas.width).toBe(0)
+        expect(created[1].ctx.arc.mock.calls[0]).toEqual([20, 12, 1.25, 0, Math.PI * 2])
+        expect(created[1].ctx.arc).toHaveBeenCalledTimes(79 * 45)
+      } finally {
+        restore()
+      }
+    })
+
     it('reuses the baked dot grid on later exports instead of rasterising it again', () => {
       const { created, restore } = trackExportCanvases('data:image/png;base64,RE9UUw==')
       try {

@@ -90,8 +90,10 @@ import {
   resolveWhiteboardBackground,
   resolveWhiteboardPattern,
   whiteboardFill,
+  whiteboardGridOrigin,
   whiteboardGridStyle,
   type WhiteboardBackground,
+  type WhiteboardGridOrigin,
   type WhiteboardPattern,
   type WhiteboardSurface,
 } from '../utils/whiteboardBackground'
@@ -194,8 +196,12 @@ const whiteboardMode = ref(false)
 const defaultEntryMode = ref<DefaultEntryMode>('screen')
 const whiteboardBackground = ref<WhiteboardBackground>('white')
 const whiteboardPattern = ref<WhiteboardPattern>('none')
+/** Grid origin held while the scene has ink; null lets the grid centre itself on the screen. */
+const boardGridOrigin = shallowRef<WhiteboardGridOrigin | null>(null)
 /** Board color plus the optional dot grid; exports bake the same fill the live board shows. */
-const whiteboardBoardFill = computed(() => whiteboardFill(whiteboardBackground.value, whiteboardPattern.value))
+const whiteboardBoardFill = computed(() =>
+  whiteboardFill(whiteboardBackground.value, whiteboardPattern.value, boardGridOrigin.value),
+)
 /** Bitmap size and scale of the overlay canvases; the dot grid is centred on it. */
 const overlaySurface = shallowRef<WhiteboardSurface | null>(null)
 const whiteboardColorStyle = computed(() => ({ backgroundColor: whiteboardBoardFill.value.color }))
@@ -1285,6 +1291,16 @@ function resizeCanvas() {
 
 /** False while overlay canvas is catching up after a monitor move / DPI change. */
 const overlayLayoutReady = ref(false)
+
+// Ink is anchored to the top-left corner, the grid to the centre of the screen. While the
+// scene holds ink the grid keeps the origin it had when the ink appeared, so another screen
+// size cannot slide the dots under drawings lined up with them. An empty scene centres it again.
+watch([canClear, overlaySurface, zoomActive], ([hasInk, surface, zooming]) => {
+  // Static zoom stashes the scene; the real one, and the origin it pinned, come back after it.
+  if (zooming) return
+  if (!hasInk) boardGridOrigin.value = null
+  else if (!boardGridOrigin.value && surface) boardGridOrigin.value = whiteboardGridOrigin(surface)
+})
 
 /** Long enough to stay out of the way of the whiteboard entry paint and the first strokes. */
 const BOARD_BAKE_DELAY_MS = 250
@@ -4143,7 +4159,7 @@ function exitDrawing(reason: 'keyboard' | 'toolbar' | 'unknown' = 'unknown') {
     ]"
   >
     <!-- Dot grid: one tiled layer under the zoom frame and the ink, so strokes never repaint it.
-         Its box is the whole cells centred on the screen, which the style positions. -->
+         Its box is the whole cells of the grid, which the style positions. -->
     <div
       v-if="whiteboardMode && whiteboardGridLayerStyle"
       data-whiteboard-grid

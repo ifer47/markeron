@@ -156,7 +156,7 @@ import {
 import { COLOR_PALETTE } from '../constants/colors'
 import { stepPaletteColor } from '../utils/colorOrder'
 import { shapeSampleRect, type MosaicGrain, type MosaicRect } from '../utils/mosaic'
-import { paintWhiteboardFill, type WhiteboardFill } from '../utils/whiteboardBackground'
+import { paintWhiteboardFill, whiteboardGridAxis, type WhiteboardFill } from '../utils/whiteboardBackground'
 
 /** Fill state of a rect / ellipse, restored together by F / B / M / G undo. */
 type ShapeFillSnapshot = Pick<DrawAction, 'fill' | 'borderless' | 'fillMode' | 'mosaic' | 'fillColor'>
@@ -4814,7 +4814,10 @@ export function useDrawing(
   function bakedExportBoard(fill: WhiteboardFill, width: number, height: number): HTMLCanvasElement | null {
     const dpr = getEffectiveDpr()
     // Size and scale are part of the key: a resize or DPI change bakes a fresh board.
-    const key = `${fill.color}|${fill.dotColor}|${width}x${height}@${dpr}`
+    // So is where the grid lands, not how it got there: pinning it in place keeps the bake.
+    const originX = whiteboardGridAxis(width, dpr, fill.dotOrigin?.x).origin
+    const originY = whiteboardGridAxis(height, dpr, fill.dotOrigin?.y).origin
+    const key = `${fill.color}|${fill.dotColor}|${width}x${height}@${dpr}+${originX},${originY}`
     if (exportBoard?.key === key) return exportBoard.canvas
     releaseExportBoard()
     const canvas = document.createElement('canvas')

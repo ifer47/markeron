@@ -630,6 +630,40 @@ describe('overlay tool selection across sessions', () => {
     expect(board.width).toBe(0)
   })
 
+  it('waits for a stroke in progress to end before baking the dotted board', async () => {
+    const dotCanvases: HTMLCanvasElement[] = []
+    const getContext = vi.mocked(HTMLCanvasElement.prototype.getContext)
+    const baseContext = getContext.getMockImplementation()!
+    getContext.mockImplementation(function (this: HTMLCanvasElement, ...args: unknown[]) {
+      const ctx = (baseContext as (...a: unknown[]) => unknown).apply(this, args) as CanvasRenderingContext2D
+      vi.mocked(ctx.arc).mockImplementation(() => {
+        dotCanvases.push(this)
+      })
+      return ctx
+    } as typeof HTMLCanvasElement.prototype.getContext)
+
+    native.config.general.whiteboardPattern = 'dots'
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await emit(TOOLBAR_ACTION_EVENT, { type: 'toggleWhiteboard' })
+    await nextTick()
+    dotCanvases.length = 0
+
+    // The user starts drawing before the idle bake is due and keeps the stroke going past it.
+    await pointerDown({ clientX: 40, clientY: 40 })
+    await pointerMove({ clientX: 90, clientY: 70 })
+    await settle()
+    await settle()
+    await pointerMove({ clientX: 140, clientY: 90 })
+    expect(dotCanvases).toHaveLength(0)
+
+    await pointerUp({ clientX: 140, clientY: 90 })
+    await settle()
+    await settle()
+    expect(dotCanvases.length).toBeGreaterThan(0)
+    expect(new Set(dotCanvases).size).toBe(1)
+  })
+
   it('does not bake a board for a plain whiteboard', async () => {
     const createElement = vi.spyOn(document, 'createElement')
     await mountOverlay()

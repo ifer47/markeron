@@ -1293,7 +1293,8 @@ let boardBakeTimer: ReturnType<typeof setTimeout> | null = null
 // Bake the dotted board while the user is idle on it, so Alt+S does not rasterise the
 // dot grid inside Rust's ink wait. Leaving the board (or going plain) frees the bake.
 // The bake is sized to the canvas, so every settled resize / DPI change re-arms it.
-watch([whiteboardMode, whiteboardBoardFill, overlayLayoutReady], ([onBoard, fill, layoutReady]) => {
+// It blocks the main thread for a moment, so a stroke in progress postpones it to its end.
+watch([whiteboardMode, whiteboardBoardFill, overlayLayoutReady, isDrawing], ([onBoard, fill, layoutReady, drawing]) => {
   if (boardBakeTimer !== null) {
     clearTimeout(boardBakeTimer)
     boardBakeTimer = null
@@ -1303,7 +1304,7 @@ watch([whiteboardMode, whiteboardBoardFill, overlayLayoutReady], ([onBoard, fill
     return
   }
   // Mid-resize the canvas still has its old size; wait for the layout to settle.
-  if (!layoutReady) return
+  if (!layoutReady || drawing) return
   boardBakeTimer = setTimeout(() => {
     boardBakeTimer = null
     if (whiteboardMode.value && overlayLayoutReady.value) prepareExportBackground(whiteboardBoardFill.value)

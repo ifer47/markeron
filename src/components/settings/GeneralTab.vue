@@ -23,6 +23,7 @@ import { applyTheme, type ThemePreference } from '../../composables/useAppTheme'
 import { useI18n } from '../../i18n'
 import { isMacOS } from '../../utils/platform'
 import { isInstalledMode, resolvePortableMode, supportsAutostart } from '../../utils/portable'
+import HelpTruncateLabel from './HelpTruncateLabel.vue'
 
 const autoStartBusy = ref(false)
 const autoStartError = ref<string | null>(null)
@@ -53,8 +54,20 @@ const localeDropdownRef = ref<HTMLElement | null>(null)
 const themeOptions = ['dark', 'light', 'system'] as const
 const dragModeOptions = DRAG_MODE_OPTIONS
 const defaultEntryModeOptions = DEFAULT_ENTRY_MODE_OPTIONS
-const whiteboardBackgroundOptions = WHITEBOARD_BACKGROUND_OPTIONS
-const whiteboardPatternOptions = WHITEBOARD_PATTERN_OPTIONS
+const whiteboardStyleOptions = WHITEBOARD_BACKGROUND_OPTIONS.flatMap((background) =>
+  WHITEBOARD_PATTERN_OPTIONS.map((pattern) => ({
+    key: `${background}-${pattern}`,
+    background,
+    pattern,
+  })),
+)
+
+function whiteboardStyleLabelKey(background: WhiteboardBackground, pattern: WhiteboardPattern): string {
+  if (background === 'white') {
+    return pattern === 'dots' ? 'settings.whiteboardStyleWhiteDots' : 'settings.whiteboardStyleWhitePlain'
+  }
+  return pattern === 'dots' ? 'settings.whiteboardStyleBlackDots' : 'settings.whiteboardStyleBlackPlain'
+}
 const eraserModeOptions = ERASER_MODE_OPTIONS
 const laserModeOptions = LASER_MODE_OPTIONS
 const cursorScaleOptions = CURSOR_SCALE_OPTIONS
@@ -83,6 +96,14 @@ const dragModeDescKey = computed(() => {
       return 'settings.dragModeDescOff'
   }
 })
+
+const dragModeDesc = computed(() =>
+  t(dragModeDescKey.value, props.dragMode === 'modifier' ? { modKey: modKeyLabel.value } : undefined),
+)
+
+const laserModeDesc = computed(() =>
+  t(props.laserMode === 'trail' ? 'settings.laserModeDescTrail' : 'settings.laserModeDescWriting'),
+)
 
 const props = defineProps<{
   theme: ThemePreference
@@ -401,9 +422,12 @@ async function setDefaultEntryMode(mode: DefaultEntryMode) {
   }
 }
 
-async function setWhiteboardBackground(background: WhiteboardBackground) {
-  if (background === props.whiteboardBackground) return
-  emit('update:whiteboardBackground', background)
+async function setWhiteboardStyle(background: WhiteboardBackground, pattern: WhiteboardPattern) {
+  const bgChanged = background !== props.whiteboardBackground
+  const patternChanged = pattern !== props.whiteboardPattern
+  if (!bgChanged && !patternChanged) return
+  if (bgChanged) emit('update:whiteboardBackground', background)
+  if (patternChanged) emit('update:whiteboardPattern', pattern)
   try {
     const cfg = await invoke<AppConfig>('get_config')
     if (!cfg.general)
@@ -411,36 +435,16 @@ async function setWhiteboardBackground(background: WhiteboardBackground) {
         dragMode: props.dragMode,
         defaultEntryMode: props.defaultEntryMode,
         whiteboardBackground: background,
-        preserveDrawings: false,
-        whiteboardPreserveDrawings: true,
-        angleSnapStep: props.angleSnapStep,
-      }
-    cfg.general.whiteboardBackground = background
-    await invoke('save_general', { general: cfg.general })
-  } catch (error) {
-    console.error('Failed to save whiteboard background:', error)
-  }
-}
-
-async function setWhiteboardPattern(pattern: WhiteboardPattern) {
-  if (pattern === props.whiteboardPattern) return
-  emit('update:whiteboardPattern', pattern)
-  try {
-    const cfg = await invoke<AppConfig>('get_config')
-    if (!cfg.general)
-      cfg.general = {
-        dragMode: props.dragMode,
-        defaultEntryMode: props.defaultEntryMode,
-        whiteboardBackground: props.whiteboardBackground,
         whiteboardPattern: pattern,
         preserveDrawings: false,
         whiteboardPreserveDrawings: true,
         angleSnapStep: props.angleSnapStep,
       }
+    cfg.general.whiteboardBackground = background
     cfg.general.whiteboardPattern = pattern
     await invoke('save_general', { general: cfg.general })
   } catch (error) {
-    console.error('Failed to save whiteboard pattern:', error)
+    console.error('Failed to save whiteboard style:', error)
   }
 }
 
@@ -708,7 +712,7 @@ async function commitPenCursorRotation(rotation: number) {
 
       <div class="settings-card">
         <div class="settings-card-row">
-          <span class="settings-text-label">{{ t('settings.dragMode') }}</span>
+          <HelpTruncateLabel :text="t('settings.dragMode')" :tip="dragModeDesc" />
           <div class="flex items-center gap-1 shrink-0 flex-wrap justify-end max-w-[62%]">
             <button
               v-for="mode in dragModeOptions"
@@ -722,14 +726,11 @@ async function commitPenCursorRotation(rotation: number) {
             </button>
           </div>
         </div>
-        <p class="settings-card-desc">
-          {{ t(dragModeDescKey, dragMode === 'modifier' ? { modKey: modKeyLabel } : undefined) }}
-        </p>
       </div>
 
       <div class="settings-card">
         <div class="settings-card-row">
-          <span class="settings-text-label">{{ t('settings.angleSnapStep') }}</span>
+          <HelpTruncateLabel :text="t('settings.angleSnapStep')" :tip="t('settings.angleSnapStepDesc')" />
           <div class="flex items-center gap-2 shrink-0">
             <input
               type="range"
@@ -760,12 +761,11 @@ async function commitPenCursorRotation(rotation: number) {
             </label>
           </div>
         </div>
-        <p class="settings-card-desc">{{ t('settings.angleSnapStepDesc') }}</p>
       </div>
 
       <div class="settings-card">
         <div class="settings-card-row">
-          <span class="settings-text-label">{{ t('settings.cursorScale') }}</span>
+          <HelpTruncateLabel :text="t('settings.cursorScale')" :tip="t('settings.cursorScaleDesc')" />
           <div class="flex items-center gap-1 shrink-0 flex-wrap justify-end max-w-[62%]">
             <button
               v-for="scale in cursorScaleOptions"
@@ -779,12 +779,11 @@ async function commitPenCursorRotation(rotation: number) {
             </button>
           </div>
         </div>
-        <p class="settings-card-desc">{{ t('settings.cursorScaleDesc') }}</p>
       </div>
 
       <div class="settings-card">
         <div class="settings-card-row">
-          <span class="settings-text-label">{{ t('settings.penCursorRotation') }}</span>
+          <HelpTruncateLabel :text="t('settings.penCursorRotation')" :tip="t('settings.penCursorRotationDesc')" />
           <div class="flex items-center gap-2 shrink-0">
             <input
               type="range"
@@ -815,7 +814,6 @@ async function commitPenCursorRotation(rotation: number) {
             </label>
           </div>
         </div>
-        <p class="settings-card-desc">{{ t('settings.penCursorRotationDesc') }}</p>
       </div>
 
       <div class="settings-card">
@@ -838,7 +836,7 @@ async function commitPenCursorRotation(rotation: number) {
 
       <div class="settings-card">
         <div class="settings-card-row">
-          <span class="settings-text-label">{{ t('settings.laserMode') }}</span>
+          <HelpTruncateLabel :text="t('settings.laserMode')" :tip="laserModeDesc" />
           <div class="flex items-center gap-1 shrink-0 flex-wrap justify-end max-w-[62%]">
             <button
               v-for="mode in laserModeOptions"
@@ -852,14 +850,11 @@ async function commitPenCursorRotation(rotation: number) {
             </button>
           </div>
         </div>
-        <p class="settings-card-desc">
-          {{ t(laserMode === 'trail' ? 'settings.laserModeDescTrail' : 'settings.laserModeDescWriting') }}
-        </p>
       </div>
 
       <div class="settings-card">
         <div class="settings-card-row">
-          <span class="settings-text-label">{{ t('settings.autoRevertToPen') }}</span>
+          <HelpTruncateLabel :text="t('settings.autoRevertToPen')" :tip="t('settings.autoRevertToPenDesc')" />
           <button
             role="switch"
             :aria-checked="autoRevertToPen"
@@ -874,12 +869,14 @@ async function commitPenCursorRotation(rotation: number) {
             />
           </button>
         </div>
-        <p class="settings-card-desc">{{ t('settings.autoRevertToPenDesc') }}</p>
       </div>
 
       <div class="settings-card">
         <div class="settings-card-row">
-          <span class="settings-text-label">{{ t('settings.reverseArrowDirection') }}</span>
+          <HelpTruncateLabel
+            :text="t('settings.reverseArrowDirection')"
+            :tip="t('settings.reverseArrowDirectionDesc')"
+          />
           <button
             role="switch"
             :aria-checked="reverseArrowDirection"
@@ -894,12 +891,11 @@ async function commitPenCursorRotation(rotation: number) {
             />
           </button>
         </div>
-        <p class="settings-card-desc">{{ t('settings.reverseArrowDirectionDesc') }}</p>
       </div>
 
       <div class="settings-card">
         <div class="settings-card-row">
-          <span class="settings-text-label">{{ t('settings.guideLines') }}</span>
+          <HelpTruncateLabel :text="t('settings.guideLines')" :tip="t('settings.guideLinesDesc')" />
           <button
             role="switch"
             :aria-checked="guideLines"
@@ -914,12 +910,11 @@ async function commitPenCursorRotation(rotation: number) {
             />
           </button>
         </div>
-        <p class="settings-card-desc">{{ t('settings.guideLinesDesc') }}</p>
       </div>
 
       <div class="settings-card">
         <div class="settings-card-row">
-          <span class="settings-text-label">{{ t('settings.inkTaper') }}</span>
+          <HelpTruncateLabel :text="t('settings.inkTaper')" :tip="t('settings.inkTaperDesc')" />
           <button
             role="switch"
             :aria-checked="inkTaper"
@@ -934,7 +929,6 @@ async function commitPenCursorRotation(rotation: number) {
             />
           </button>
         </div>
-        <p class="settings-card-desc">{{ t('settings.inkTaperDesc') }}</p>
       </div>
 
       <div class="settings-card">
@@ -959,42 +953,30 @@ async function commitPenCursorRotation(rotation: number) {
         </div>
 
         <div class="settings-card-row settings-card-row--divided">
-          <span class="settings-text-label">{{ t('settings.whiteboardBackground') }}</span>
-          <div class="flex items-center gap-1 shrink-0 flex-wrap justify-end max-w-[62%]">
+          <HelpTruncateLabel :text="t('settings.whiteboardStyle')" :tip="t('settings.whiteboardStyleDesc')" />
+          <div class="flex items-center gap-1.5 shrink-0">
             <button
-              v-for="background in whiteboardBackgroundOptions"
-              :key="background"
-              class="px-2 py-1 rounded-md ui-segment leading-none transition-colors duration-120 whitespace-nowrap"
-              :class="{ 'ui-segment--active': whiteboardBackground === background }"
-              :aria-pressed="whiteboardBackground === background"
-              @click="setWhiteboardBackground(background)"
-            >
-              {{ t(`settings.whiteboardBackground${background === 'white' ? 'White' : 'Black'}`) }}
-            </button>
+              v-for="styleOpt in whiteboardStyleOptions"
+              :key="styleOpt.key"
+              type="button"
+              class="whiteboard-style-swatch"
+              :class="[
+                `whiteboard-style-swatch--${styleOpt.background}`,
+                styleOpt.pattern === 'dots' ? 'whiteboard-style-swatch--dots' : '',
+                whiteboardBackground === styleOpt.background && whiteboardPattern === styleOpt.pattern
+                  ? 'whiteboard-style-swatch--active'
+                  : '',
+              ]"
+              :title="t(whiteboardStyleLabelKey(styleOpt.background, styleOpt.pattern))"
+              :aria-label="t(whiteboardStyleLabelKey(styleOpt.background, styleOpt.pattern))"
+              :aria-pressed="whiteboardBackground === styleOpt.background && whiteboardPattern === styleOpt.pattern"
+              @click="setWhiteboardStyle(styleOpt.background, styleOpt.pattern)"
+            />
           </div>
         </div>
 
         <div class="settings-card-row settings-card-row--divided">
-          <span class="settings-text-label">{{ t('settings.whiteboardPattern') }}</span>
-          <div class="flex items-center gap-1 shrink-0 flex-wrap justify-end max-w-[62%]">
-            <button
-              v-for="pattern in whiteboardPatternOptions"
-              :key="pattern"
-              class="px-2 py-1 rounded-md ui-segment leading-none transition-colors duration-120 whitespace-nowrap"
-              :class="{ 'ui-segment--active': whiteboardPattern === pattern }"
-              :aria-pressed="whiteboardPattern === pattern"
-              @click="setWhiteboardPattern(pattern)"
-            >
-              {{ t(`settings.whiteboardPattern${pattern === 'dots' ? 'Dots' : 'None'}`) }}
-            </button>
-          </div>
-        </div>
-
-        <div class="settings-card-row settings-card-row--divided">
-          <div class="flex flex-col gap-0.5 min-w-0">
-            <span class="settings-text-label">{{ t('settings.preserveDrawings') }}</span>
-            <span class="settings-row-hint">{{ preserveDrawingsHint }}</span>
-          </div>
+          <HelpTruncateLabel :text="t('settings.preserveDrawings')" :tip="preserveDrawingsHint" />
           <button
             role="switch"
             :aria-checked="preserveDrawings"
@@ -1137,6 +1119,54 @@ async function commitPenCursorRotation(rotation: number) {
   color: var(--ui-control-text);
   font-size: 0.75rem;
   line-height: 1;
+}
+
+.whiteboard-style-swatch {
+  width: 36px;
+  height: 22px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid var(--ui-control-border);
+  cursor: pointer;
+  outline: none;
+  transition:
+    border-color 0.12s ease,
+    box-shadow 0.12s ease,
+    transform 0.12s ease;
+}
+
+.whiteboard-style-swatch:hover {
+  border-color: var(--ui-control-border-hover);
+}
+
+.whiteboard-style-swatch:focus-visible {
+  box-shadow: 0 0 0 2px var(--ui-accent-ring);
+}
+
+.whiteboard-style-swatch--white {
+  background-color: #ffffff;
+}
+
+.whiteboard-style-swatch--black {
+  background-color: #000000;
+}
+
+.whiteboard-style-swatch--white.whiteboard-style-swatch--dots {
+  background-image: radial-gradient(circle, #b6bdc8 1.1px, transparent 1.2px);
+  background-size: 7px 7px;
+  background-position: center;
+}
+
+.whiteboard-style-swatch--black.whiteboard-style-swatch--dots {
+  background-image: radial-gradient(circle, #5b626d 1.1px, transparent 1.2px);
+  background-size: 7px 7px;
+  background-position: center;
+}
+
+.whiteboard-style-swatch--active,
+.whiteboard-style-swatch--active:hover {
+  border-color: var(--ui-accent-border-strong);
+  box-shadow: 0 0 0 2px var(--ui-accent-ring);
 }
 
 .dropdown-enter-active,

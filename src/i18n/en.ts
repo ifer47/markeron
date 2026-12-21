@@ -297,6 +297,13 @@ export default {
     defaultEntryModeWhiteboard: 'Whiteboard',
     defaultEntryModeDesc:
       'Choose whether annotation mode starts on the screen overlay or directly in whiteboard mode. Press W anytime to switch.',
+    whiteboardStyle: 'Board style',
+    whiteboardStyleDesc:
+      'Background and pattern used in whiteboard mode. Dots are included when you copy or capture the board.',
+    whiteboardStyleWhitePlain: 'White (plain)',
+    whiteboardStyleWhiteDots: 'White (dots)',
+    whiteboardStyleBlackPlain: 'Black (plain)',
+    whiteboardStyleBlackDots: 'Black (dots)',
     whiteboardBackground: 'Board color',
     whiteboardBackgroundWhite: 'White',
     whiteboardBackgroundBlack: 'Black',

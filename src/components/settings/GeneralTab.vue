@@ -7,8 +7,8 @@ import type { DragMode } from '../../utils/dragMode'
 import { DRAG_MODE_OPTIONS } from '../../utils/dragMode'
 import type { DefaultEntryMode } from '../../utils/entryMode'
 import { DEFAULT_ENTRY_MODE_OPTIONS } from '../../utils/entryMode'
-import type { WhiteboardBackground } from '../../utils/whiteboardBackground'
-import { WHITEBOARD_BACKGROUND_OPTIONS } from '../../utils/whiteboardBackground'
+import type { WhiteboardBackground, WhiteboardPattern } from '../../utils/whiteboardBackground'
+import { WHITEBOARD_BACKGROUND_OPTIONS, WHITEBOARD_PATTERN_OPTIONS } from '../../utils/whiteboardBackground'
 import type { EraserMode } from '../../utils/eraserMode'
 import { ERASER_MODE_OPTIONS } from '../../utils/eraserMode'
 import { LASER_MODE_OPTIONS, type LaserMode } from '../../utils/laserMode'
@@ -54,6 +54,7 @@ const themeOptions = ['dark', 'light', 'system'] as const
 const dragModeOptions = DRAG_MODE_OPTIONS
 const defaultEntryModeOptions = DEFAULT_ENTRY_MODE_OPTIONS
 const whiteboardBackgroundOptions = WHITEBOARD_BACKGROUND_OPTIONS
+const whiteboardPatternOptions = WHITEBOARD_PATTERN_OPTIONS
 const eraserModeOptions = ERASER_MODE_OPTIONS
 const laserModeOptions = LASER_MODE_OPTIONS
 const cursorScaleOptions = CURSOR_SCALE_OPTIONS
@@ -88,6 +89,7 @@ const props = defineProps<{
   dragMode: DragMode
   defaultEntryMode: DefaultEntryMode
   whiteboardBackground: WhiteboardBackground
+  whiteboardPattern: WhiteboardPattern
   eraserMode: EraserMode
   laserMode: LaserMode
   cursorScale: CursorScalePercent
@@ -109,6 +111,7 @@ const emit = defineEmits<{
   'update:dragMode': [value: DragMode]
   'update:defaultEntryMode': [value: DefaultEntryMode]
   'update:whiteboardBackground': [value: WhiteboardBackground]
+  'update:whiteboardPattern': [value: WhiteboardPattern]
   'update:eraserMode': [value: EraserMode]
   'update:laserMode': [value: LaserMode]
   'update:cursorScale': [value: CursorScalePercent]
@@ -416,6 +419,28 @@ async function setWhiteboardBackground(background: WhiteboardBackground) {
     await invoke('save_general', { general: cfg.general })
   } catch (error) {
     console.error('Failed to save whiteboard background:', error)
+  }
+}
+
+async function setWhiteboardPattern(pattern: WhiteboardPattern) {
+  if (pattern === props.whiteboardPattern) return
+  emit('update:whiteboardPattern', pattern)
+  try {
+    const cfg = await invoke<AppConfig>('get_config')
+    if (!cfg.general)
+      cfg.general = {
+        dragMode: props.dragMode,
+        defaultEntryMode: props.defaultEntryMode,
+        whiteboardBackground: props.whiteboardBackground,
+        whiteboardPattern: pattern,
+        preserveDrawings: false,
+        whiteboardPreserveDrawings: true,
+        angleSnapStep: props.angleSnapStep,
+      }
+    cfg.general.whiteboardPattern = pattern
+    await invoke('save_general', { general: cfg.general })
+  } catch (error) {
+    console.error('Failed to save whiteboard pattern:', error)
   }
 }
 
@@ -945,6 +970,22 @@ async function commitPenCursorRotation(rotation: number) {
               @click="setWhiteboardBackground(background)"
             >
               {{ t(`settings.whiteboardBackground${background === 'white' ? 'White' : 'Black'}`) }}
+            </button>
+          </div>
+        </div>
+
+        <div class="settings-card-row settings-card-row--divided">
+          <span class="settings-text-label">{{ t('settings.whiteboardPattern') }}</span>
+          <div class="flex items-center gap-1 shrink-0 flex-wrap justify-end max-w-[62%]">
+            <button
+              v-for="pattern in whiteboardPatternOptions"
+              :key="pattern"
+              class="px-2 py-1 rounded-md ui-segment leading-none transition-colors duration-120 whitespace-nowrap"
+              :class="{ 'ui-segment--active': whiteboardPattern === pattern }"
+              :aria-pressed="whiteboardPattern === pattern"
+              @click="setWhiteboardPattern(pattern)"
+            >
+              {{ t(`settings.whiteboardPattern${pattern === 'dots' ? 'Dots' : 'None'}`) }}
             </button>
           </div>
         </div>

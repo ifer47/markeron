@@ -163,6 +163,7 @@ beforeEach(async () => {
   native.config.general.guideLines = false
   native.config.general.toolbarVisibility = 'space'
   native.config.general.selectionMode = 'rect'
+  delete native.config.general.whiteboardPattern
   delete native.config.general.drawingColor
   delete native.config.general.shapeFillColor
   delete native.config.general.shapeFill
@@ -488,6 +489,251 @@ describe('overlay tool selection across sessions', () => {
 
     await sendEvent('overlay-mode-changed', 'preserved')
     expect(container.style.backgroundColor).toBe('')
+  })
+
+  const gridLayer = () => host.querySelector<HTMLElement>('[data-whiteboard-grid]')
+  const inkCanvas = () => host.querySelector('canvas.pointer-events-none') as HTMLCanvasElement
+
+  it('shows a plain board with no grid layer unless the dots pattern is configured', async () => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'toggleWhiteboard' })
+    const container = host.firstElementChild as HTMLElement
+    expect(container.style.backgroundColor).not.toBe('')
+    expect(gridLayer()).toBeNull()
+    // The plain board keeps the opaque ink canvas it always had.
+    expect(inkCanvas().style.backgroundColor).not.toBe('')
+  })
+
+  it('draws the dot grid on its own layer under the ink and follows live setting changes', async () => {
+    native.config.general.whiteboardPattern = 'dots'
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    const container = host.firstElementChild as HTMLElement
+    // The dots belong to the board, never to the screen overlay.
+    expect(gridLayer()).toBeNull()
+
+    await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'toggleWhiteboard' })
+    const layer = gridLayer()!
+    expect(layer.style.backgroundSize).toBe('24px 24px')
+    // Whole cells only, centred: the leftover width is split between the two edges.
+    const columns = Math.floor(window.innerWidth / 24)
+    expect(columns * 24).toBeLessThan(window.innerWidth)
+    expect(layer.style.width).toBe(`${columns * 24}px`)
+    expect(layer.style.left).toBe(`${Math.floor((window.innerWidth - columns * 24) / 2)}px`)
+    expect(layer.style.height).toBe(`${Math.floor(window.innerHeight / 24) * 24}px`)
+    expect(container.style.backgroundColor).not.toBe('')
+    // Under the ink in paint order, and never in the way of the pointer.
+    expect(layer.compareDocumentPosition(inkCanvas()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(layer.classList.contains('pointer-events-none')).toBe(true)
+    // An opaque ink canvas would cover the grid.
+    expect(inkCanvas().style.backgroundColor).toBe('')
+
+    native.config.general.whiteboardPattern = 'none'
+    await sendEvent('config-changed', native.config)
+    expect(gridLayer()).toBeNull()
+    expect(container.style.backgroundColor).not.toBe('')
+    expect(inkCanvas().style.backgroundColor).not.toBe('')
+
+    native.config.general.whiteboardPattern = 'dots'
+    await sendEvent('config-changed', native.config)
+    expect(gridLayer()).not.toBeNull()
+    await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'toggleWhiteboard' })
+    expect(native.state?.whiteboardMode).toBe(false)
+    expect(gridLayer()).toBeNull()
+  })
+
+  it('bakes the dotted board again after the overlay is resized', async () => {
+    const dotCanvases: HTMLCanvasElement[] = []
+    const getContext = vi.mocked(HTMLCanvasElement.prototype.getContext)
+    const baseContext = getContext.getMockImplementation()!
+    getContext.mockImplementation(function (this: HTMLCanvasElement, ...args: unknown[]) {
+      const ctx = (baseContext as (...a: unknown[]) => unknown).apply(this, args) as CanvasRenderingContext2D
+      vi.mocked(ctx.arc).mockImplementation(() => {
+        dotCanvases.push(this)
+      })
+      return ctx
+    } as typeof HTMLCanvasElement.prototype.getContext)
+    const originalWidth = window.innerWidth
+
+    native.config.general.whiteboardPattern = 'dots'
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    dotCanvases.length = 0
+    await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'toggleWhiteboard' })
+    await settle()
+    await settle()
+    const firstBoard = dotCanvases[0]
+    expect(firstBoard.width).toBe(inkCanvas().width)
+
+    try {
+      window.innerWidth = originalWidth + 240
+      window.dispatchEvent(new Event('resize'))
+      await vi.advanceTimersByTimeAsync(2000)
+      await nextTick()
+
+      // The stale bake is freed and a board of the new size takes its place, off the capture path.
+      const boards = [...new Set(dotCanvases)]
+      expect(boards).toHaveLength(2)
+      expect(firstBoard.width).toBe(0)
+      expect(boards[1].width).toBe(inkCanvas().width)
+      expect(inkCanvas().width).toBeGreaterThan(0)
+      // The live layer is re-centred on the new width too.
+      expect(gridLayer()!.style.width).toBe(`${Math.floor(window.innerWidth / 24) * 24}px`)
+
+      const baked = dotCanvases.length
+      await sendEvent('capture-prepare')
+      expect(dotCanvases).toHaveLength(baked)
+    } finally {
+      window.innerWidth = originalWidth
+    }
+  })
+
+  it('bakes the dotted board while idle so Alt+S only blits it, and frees it off the board', async () => {
+    // Record which canvas each dot is rasterised on.
+    const dotCanvases: HTMLCanvasElement[] = []
+    const getContext = vi.mocked(HTMLCanvasElement.prototype.getContext)
+    const baseContext = getContext.getMockImplementation()!
+    getContext.mockImplementation(function (this: HTMLCanvasElement, ...args: unknown[]) {
+      const ctx = (baseContext as (...a: unknown[]) => unknown).apply(this, args) as CanvasRenderingContext2D
+      vi.mocked(ctx.arc).mockImplementation(() => {
+        dotCanvases.push(this)
+      })
+      return ctx
+    } as typeof HTMLCanvasElement.prototype.getContext)
+
+    native.config.general.whiteboardPattern = 'dots'
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    dotCanvases.length = 0
+    await emit(TOOLBAR_ACTION_EVENT, { type: 'toggleWhiteboard' })
+    await vi.advanceTimersByTimeAsync(100)
+    // Entering the board must not pay for the bake up front.
+    expect(dotCanvases).toHaveLength(0)
+
+    await settle()
+    await settle()
+    const baked = dotCanvases.length
+    expect(baked).toBeGreaterThan(0)
+    const board = dotCanvases[0]
+    expect(board.isConnected).toBe(false)
+    expect(new Set(dotCanvases).size).toBe(1)
+
+    // The capture export reuses the bake instead of rasterising the grid again.
+    await sendEvent('capture-prepare')
+    expect(native.calls.filter((call) => call.command === 'submit_capture_ink')).toHaveLength(1)
+    expect(dotCanvases).toHaveLength(baked)
+    expect(board.width).toBeGreaterThan(0)
+
+    await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'toggleWhiteboard' })
+    expect(native.state?.whiteboardMode).toBe(false)
+    expect(board.width).toBe(0)
+  })
+
+  it('holds the grid where the ink saw it across a resize, until no ink can come back', async () => {
+    const originalWidth = window.innerWidth
+    const centred = (width: number) => {
+      const columns = Math.floor(width / 24)
+      return { left: `${Math.floor((width - columns * 24) / 2)}px`, width: `${columns * 24}px` }
+    }
+    // A width whose centred grid starts somewhere else than the current one.
+    const resized = originalWidth + 250
+    expect(centred(resized).left).not.toBe(centred(originalWidth).left)
+
+    native.config.general.whiteboardPattern = 'dots'
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'toggleWhiteboard' })
+    expect(gridLayer()!.style.left).toBe(centred(originalWidth).left)
+
+    await pointerDown({ clientX: 40, clientY: 40 })
+    await pointerMove({ clientX: 90, clientY: 70 })
+    await pointerUp({ clientX: 90, clientY: 70 })
+    // Drawing does not move the grid.
+    expect(gridLayer()!.style.left).toBe(centred(originalWidth).left)
+
+    try {
+      window.innerWidth = resized
+      window.dispatchEvent(new Event('resize'))
+      await vi.advanceTimersByTimeAsync(2000)
+      await nextTick()
+      // The ink stayed at its coordinates, so the dots under it must too.
+      expect(gridLayer()!.style.left).toBe(centred(originalWidth).left)
+      expect(parseFloat(gridLayer()!.style.width) % 24).toBe(0)
+      expect(parseFloat(gridLayer()!.style.left) + parseFloat(gridLayer()!.style.width)).toBeLessThanOrEqual(resized)
+
+      // A cleared board can still get its ink back, which must land on the dots it left.
+      await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'clearAll' })
+      expect(native.state?.canClear).toBe(false)
+      expect(gridLayer()!.style.left).toBe(centred(originalWidth).left)
+      await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'undo' })
+      expect(native.state?.canClear).toBe(true)
+      expect(gridLayer()!.style.left).toBe(centred(originalWidth).left)
+
+      // The same goes for ink that was undone and can be redone.
+      await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'undo' })
+      expect(native.state?.canClear).toBe(false)
+      expect(gridLayer()!.style.left).toBe(centred(originalWidth).left)
+      await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'redo' })
+      expect(native.state?.canClear).toBe(true)
+      expect(gridLayer()!.style.left).toBe(centred(originalWidth).left)
+
+      // Ending the session drops the scene and its history: nothing left to line up with.
+      await sendEvent('overlay-mode-changed', 'hidden')
+      await sendEvent('overlay-mode-changed', 'drawing')
+      await vi.advanceTimersByTimeAsync(2000)
+      await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'toggleWhiteboard' })
+      expect(native.state?.canUndo).toBe(false)
+      expect(gridLayer()!.style.left).toBe(centred(resized).left)
+      expect(gridLayer()!.style.width).toBe(centred(resized).width)
+    } finally {
+      window.innerWidth = originalWidth
+    }
+  })
+
+  it('waits for a stroke in progress to end before baking the dotted board', async () => {
+    const dotCanvases: HTMLCanvasElement[] = []
+    const getContext = vi.mocked(HTMLCanvasElement.prototype.getContext)
+    const baseContext = getContext.getMockImplementation()!
+    getContext.mockImplementation(function (this: HTMLCanvasElement, ...args: unknown[]) {
+      const ctx = (baseContext as (...a: unknown[]) => unknown).apply(this, args) as CanvasRenderingContext2D
+      vi.mocked(ctx.arc).mockImplementation(() => {
+        dotCanvases.push(this)
+      })
+      return ctx
+    } as typeof HTMLCanvasElement.prototype.getContext)
+
+    native.config.general.whiteboardPattern = 'dots'
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await emit(TOOLBAR_ACTION_EVENT, { type: 'toggleWhiteboard' })
+    await nextTick()
+    dotCanvases.length = 0
+
+    // The user starts drawing before the idle bake is due and keeps the stroke going past it.
+    await pointerDown({ clientX: 40, clientY: 40 })
+    await pointerMove({ clientX: 90, clientY: 70 })
+    await settle()
+    await settle()
+    await pointerMove({ clientX: 140, clientY: 90 })
+    expect(dotCanvases).toHaveLength(0)
+
+    await pointerUp({ clientX: 140, clientY: 90 })
+    await settle()
+    await settle()
+    expect(dotCanvases.length).toBeGreaterThan(0)
+    expect(new Set(dotCanvases).size).toBe(1)
+  })
+
+  it('does not bake a board for a plain whiteboard', async () => {
+    const createElement = vi.spyOn(document, 'createElement')
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    createElement.mockClear()
+    await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'toggleWhiteboard' })
+    await settle()
+    await settle()
+    expect(createElement.mock.calls.filter(([tag]) => tag === 'canvas')).toHaveLength(0)
   })
 
   it('starts from the pen when resuming from preserved mode with auto-revert enabled', async () => {
@@ -1182,6 +1428,39 @@ describe('static zoom (issue #92)', () => {
 
     await key({ key: 'Escape' })
     expect(inkCanvas().style.backgroundColor).not.toBe('')
+  })
+
+  it('keeps the pinned dot grid through a zoom, which stashes the ink it is pinned for', async () => {
+    const originalWidth = window.innerWidth
+    const gridLeft = () => host.querySelector<HTMLElement>('[data-whiteboard-grid]')!.style.left
+    native.config.general.whiteboardPattern = 'dots'
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'toggleWhiteboard' })
+    await drawStroke()
+    const pinned = gridLeft()
+
+    try {
+      // A width that would centre the grid elsewhere: only the pin keeps it in place.
+      window.innerWidth = originalWidth + 250
+      window.dispatchEvent(new Event('resize'))
+      await vi.advanceTimersByTimeAsync(2000)
+      await nextTick()
+      expect(gridLeft()).toBe(pinned)
+
+      await sendEvent('zoom-toggle', { restoreMode: 'drawing' })
+      expect(zoomLayer()).not.toBeNull()
+      // The scene is empty while zoomed; that must not read as "the board was cleared".
+      expect(native.state?.canClear).toBe(false)
+      expect(gridLeft()).toBe(pinned)
+
+      await key({ key: 'Escape' })
+      expect(zoomLayer()).toBeNull()
+      expect(native.state?.canClear).toBe(true)
+      expect(gridLeft()).toBe(pinned)
+    } finally {
+      window.innerWidth = originalWidth
+    }
   })
 
   function zoomResumes() {

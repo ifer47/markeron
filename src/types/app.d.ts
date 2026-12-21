@@ -30,6 +30,8 @@ export interface AppConfig {
     toolbarVisibility?: ToolbarVisibility
     defaultEntryMode?: DefaultEntryMode
     whiteboardBackground?: WhiteboardBackground
+    /** Grid drawn on the whiteboard under the ink. Default `none` (plain board). */
+    whiteboardPattern?: WhiteboardPattern
     eraserMode?: EraserMode
     laserMode?: LaserMode
     penCursorStyle?: PenCursorStyle
@@ -91,6 +93,7 @@ export interface AppConfig {
 export type ToolbarVisibility = 'space' | 'always'
 export type DefaultEntryMode = 'screen' | 'whiteboard'
 export type WhiteboardBackground = 'white' | 'black'
+export type WhiteboardPattern = 'none' | 'dots'
 export type EraserMode = 'stroke' | 'object'
 export type LaserMode = 'trail' | 'writing'
 export type PenCursorStyle = 'pen' | 'dot'

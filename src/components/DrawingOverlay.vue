@@ -86,9 +86,16 @@ import { isDragEnabled, resolveDragMode, type DragMode } from '../utils/dragMode
 import { isToolbarPinned, resolveToolbarVisibility, type ToolbarVisibility } from '../utils/toolbarSettings'
 import { resolveDefaultEntryMode, shouldClearWhiteboardOnEntry, type DefaultEntryMode } from '../utils/entryMode'
 import {
+  paintWhiteboardFill,
   resolveWhiteboardBackground,
-  whiteboardBackgroundColor,
+  resolveWhiteboardPattern,
+  whiteboardFill,
+  whiteboardGridOrigin,
+  whiteboardGridStyle,
   type WhiteboardBackground,
+  type WhiteboardGridOrigin,
+  type WhiteboardPattern,
+  type WhiteboardSurface,
 } from '../utils/whiteboardBackground'
 import { logDiagnostic, logSessionEvent, logActionEvent } from '../utils/diagnosticEvents'
 import type { MonitorLogicalBounds } from '../utils/toolbarPosition'
@@ -188,7 +195,18 @@ const textBoxPos = ref<{ x: number; y: number } | null>(null)
 const whiteboardMode = ref(false)
 const defaultEntryMode = ref<DefaultEntryMode>('screen')
 const whiteboardBackground = ref<WhiteboardBackground>('white')
-const whiteboardBgColor = computed(() => whiteboardBackgroundColor(whiteboardBackground.value))
+const whiteboardPattern = ref<WhiteboardPattern>('none')
+/** Grid origin held while the scene has ink or could get it back; null centres the grid on the screen. */
+const boardGridOrigin = shallowRef<WhiteboardGridOrigin | null>(null)
+/** Board color plus the optional dot grid; exports bake the same fill the live board shows. */
+const whiteboardBoardFill = computed(() =>
+  whiteboardFill(whiteboardBackground.value, whiteboardPattern.value, boardGridOrigin.value),
+)
+/** Bitmap size and scale of the overlay canvases; the dot grid is centred on it. */
+const overlaySurface = shallowRef<WhiteboardSurface | null>(null)
+const whiteboardColorStyle = computed(() => ({ backgroundColor: whiteboardBoardFill.value.color }))
+/** Style of the dot grid layer; null on a plain board, which mounts no layer. */
+const whiteboardGridLayerStyle = computed(() => whiteboardGridStyle(whiteboardBoardFill.value, overlaySurface.value))
 
 // Static zoom (issue #92): `pan` magnifies the frozen screen, `draw` annotates the frozen view.
 const zoomPhase = ref<ZoomPhase>('off')
@@ -539,6 +557,7 @@ const {
   clearAll,
   exportAsDataURL,
   exportCaptureInkLayer,
+  prepareExportBackground,
   hardReset,
   stashScene,
   restoreScene,
@@ -730,6 +749,7 @@ function applyDefaultEntryFromConfig(general?: AppConfig['general']) {
 
 function applyWhiteboardBackgroundFromConfig(general?: AppConfig['general']) {
   whiteboardBackground.value = resolveWhiteboardBackground(general)
+  whiteboardPattern.value = resolveWhiteboardPattern(general)
 }
 
 function applyEraserModeFromConfig(general?: AppConfig['general']) {
@@ -1258,6 +1278,12 @@ function resizeCanvas() {
     }
   }
 
+  const dpr = getEffectiveDpr()
+  const surface = overlaySurface.value
+  if (surface?.width !== next.bitmapW || surface.height !== next.bitmapH || surface.dpr !== dpr) {
+    overlaySurface.value = { width: next.bitmapW, height: next.bitmapH, dpr }
+  }
+
   // Re-assigning canvas.width to the same value still clears the bitmap in Chromium.
   // Skip that when a deferred geometry pulse did not actually change layout.
   if (bitmapChanged || cssChanged) redrawAll()
@@ -1265,6 +1291,43 @@ function resizeCanvas() {
 
 /** False while overlay canvas is catching up after a monitor move / DPI change. */
 const overlayLayoutReady = ref(false)
+
+// Ink is anchored to the top-left corner, the grid to the centre of the screen. While the
+// scene holds ink the grid keeps the origin it had when the ink appeared, so another screen
+// size cannot slide the dots under drawings lined up with them. Cleared or undone ink can
+// still come back through undo / redo and must find the dots where it left them, so the grid
+// only centres again once the scene is empty and nothing can restore it.
+watch([canClear, canUndo, canRedo, overlaySurface, zoomActive], ([hasInk, undoable, redoable, surface, zooming]) => {
+  // Static zoom stashes the scene; the real one, and the origin it pinned, come back after it.
+  if (zooming) return
+  if (!hasInk && !undoable && !redoable) boardGridOrigin.value = null
+  else if (hasInk && !boardGridOrigin.value && surface) boardGridOrigin.value = whiteboardGridOrigin(surface)
+})
+
+/** Long enough to stay out of the way of the whiteboard entry paint and the first strokes. */
+const BOARD_BAKE_DELAY_MS = 250
+let boardBakeTimer: ReturnType<typeof setTimeout> | null = null
+
+// Bake the dotted board while the user is idle on it, so Alt+S does not rasterise the
+// dot grid inside Rust's ink wait. Leaving the board (or going plain) frees the bake.
+// The bake is sized to the canvas, so every settled resize / DPI change re-arms it.
+// It blocks the main thread for a moment, so a stroke in progress postpones it to its end.
+watch([whiteboardMode, whiteboardBoardFill, overlayLayoutReady, isDrawing], ([onBoard, fill, layoutReady, drawing]) => {
+  if (boardBakeTimer !== null) {
+    clearTimeout(boardBakeTimer)
+    boardBakeTimer = null
+  }
+  if (!onBoard || !fill.dotColor) {
+    prepareExportBackground(null)
+    return
+  }
+  // Mid-resize the canvas still has its old size; wait for the layout to settle.
+  if (!layoutReady || drawing) return
+  boardBakeTimer = setTimeout(() => {
+    boardBakeTimer = null
+    if (whiteboardMode.value && overlayLayoutReady.value) prepareExportBackground(whiteboardBoardFill.value)
+  }, BOARD_BAKE_DELAY_MS)
+})
 let overlayResizeGeneration = 0
 let overlayResizeInFlight: Promise<void> | null = null
 
@@ -3273,7 +3336,7 @@ onMounted(async () => {
         offsetY?: number
       } = { pngBase64: null }
       try {
-        const layer = exportCaptureInkLayer(whiteboardMode.value ? whiteboardBgColor.value : undefined)
+        const layer = exportCaptureInkLayer(whiteboardMode.value ? whiteboardBoardFill.value : undefined)
         if (layer) {
           payload = {
             pngBase64: layer.pngBase64 ?? null,
@@ -3542,6 +3605,7 @@ onUnmounted(() => {
   unlisteners.forEach((fn) => fn())
   resetCopyModifierState()
   disposeTooltip()
+  if (boardBakeTimer !== null) clearTimeout(boardBakeTimer)
   destroy()
 })
 
@@ -3743,7 +3807,7 @@ async function copyWhiteboard(reason = 'unknown') {
     logDiagnostic('copy', 'copyWhiteboard skipped', { reason, cause: 'already-copying' }, 'warn')
     return
   }
-  const dataUrl = exportAsDataURL(whiteboardBgColor.value)
+  const dataUrl = exportAsDataURL(whiteboardBoardFill.value)
   if (!dataUrl) {
     logDiagnostic('copy', 'copyWhiteboard skipped', { reason, cause: 'empty-canvas' }, 'warn')
     return
@@ -3889,8 +3953,9 @@ async function buildZoomSource(): Promise<HTMLCanvasElement> {
     // Nothing to read from the desktop: the board is our own fill.
     canvas.width = Math.max(1, ink?.width ?? Math.round(window.innerWidth * (window.devicePixelRatio || 1)))
     canvas.height = Math.max(1, ink?.height ?? Math.round(window.innerHeight * (window.devicePixelRatio || 1)))
-    ctx.fillStyle = whiteboardBgColor.value
-    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    // Same surface as the live grid layer, so the frozen dots land where the live ones were.
+    const dpr = ink ? getEffectiveDpr() : window.devicePixelRatio || 1
+    paintWhiteboardFill(ctx, whiteboardBoardFill.value, canvas.width, canvas.height, dpr)
   } else {
     const body = await invoke<ArrayBuffer | Uint8Array | number[]>('zoom_capture')
     const frame = parseZoomFrame(body)
@@ -4092,9 +4157,18 @@ function exitDrawing(reason: 'keyboard' | 'toolbar' | 'unknown' = 'unknown') {
     :class="[active ? 'pointer-events-auto' : 'pointer-events-none']"
     :style="[
       active || zoomEntryPending ? { cursor: canvasCursor } : undefined,
-      whiteboardMode ? { backgroundColor: whiteboardBgColor } : undefined,
+      whiteboardMode ? whiteboardColorStyle : undefined,
     ]"
   >
+    <!-- Dot grid: one tiled layer under the zoom frame and the ink, so strokes never repaint it.
+         Its box is the whole cells of the grid, which the style positions. -->
+    <div
+      v-if="whiteboardMode && whiteboardGridLayerStyle"
+      data-whiteboard-grid
+      class="absolute pointer-events-none"
+      style="contain: strict"
+      :style="whiteboardGridLayerStyle"
+    />
     <!-- Static zoom: above the canvases while panning, the still backdrop while drawing. -->
     <ZoomLayer
       v-if="zoomPhase !== 'off' && zoomSource"
@@ -4106,11 +4180,13 @@ function exitDrawing(reason: 'keyboard' | 'toolbar' | 'unknown' = 'unknown') {
       @lock="onZoomLock"
       @zoom-change="onZoomChange"
     />
+    <!-- A plain board keeps its opaque ink canvas; a dotted one lets the grid layer show
+         through, the way the frozen zoom frame already does. -->
     <canvas
       ref="historyCanvasRef"
       class="absolute top-0 left-0 w-full h-full pointer-events-none"
       style="contain: strict"
-      :style="whiteboardMode && !zoomActive ? { backgroundColor: whiteboardBgColor } : undefined"
+      :style="whiteboardMode && !zoomActive && !whiteboardGridLayerStyle ? whiteboardColorStyle : undefined"
     />
     <canvas
       ref="previewCanvasRef"

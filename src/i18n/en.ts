@@ -289,7 +289,7 @@ export default {
       'When enabled, pressing W to enter or exit whiteboard mode keeps the existing whiteboard content. Turn this off to start whiteboard mode with a clean canvas each time.',
     whiteboardSection: 'Whiteboard & content',
     whiteboardSectionDesc:
-      'Default entry chooses screen overlay or whiteboard. Board color sets a white or black canvas in whiteboard mode. Keep ink after exit means the toggle-annotation shortcut leaves your drawings on screen as a click-through layer over the desktop, and one Esc does the same while a second Esc tucks the layer away. Keep on W toggle preserves drawings when switching modes without exiting; turn off to start with a blank board each time you press W.',
+      'Default entry chooses screen overlay or whiteboard. Board color sets a white or black canvas in whiteboard mode. Board pattern adds a dot grid to the board for lining up writing and diagrams. Keep ink after exit means the toggle-annotation shortcut leaves your drawings on screen as a click-through layer over the desktop, and one Esc does the same while a second Esc tucks the layer away. Keep on W toggle preserves drawings when switching modes without exiting; turn off to start with a blank board each time you press W.',
     angleSnapStep: 'Angle snap step',
     angleSnapStepDesc: 'Straight lines drawn while holding Alt snap to this angle (1–90°). Use 1° for precise angles.',
     defaultEntryMode: 'Default entry',
@@ -302,6 +302,11 @@ export default {
     whiteboardBackgroundBlack: 'Black',
     whiteboardBackgroundDesc:
       'Background color used while whiteboard mode is on. Does not affect screen overlay annotations.',
+    whiteboardPattern: 'Board pattern',
+    whiteboardPatternNone: 'Plain',
+    whiteboardPatternDots: 'Dots',
+    whiteboardPatternDesc:
+      'Adds a dot grid to the whiteboard for lining up writing and diagrams. The dots are included when you copy or capture the board.',
     eraserMode: 'Eraser mode',
     eraserModeStroke: 'Stroke',
     eraserModeObject: 'Object',

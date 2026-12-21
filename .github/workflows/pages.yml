@@ -8,6 +8,8 @@ on:
       - '.github/workflows/pages.yml'
       - 'scripts/generate-downloads-badge.mjs'
       - 'scripts/lib/downloads-badge.mjs'
+      - 'scripts/generate-stars-badge.mjs'
+      - 'scripts/lib/stars-badge.mjs'
   # Downloads keep accumulating between releases, so refresh the README badge
   # number even when nothing is deployed by hand.
   schedule:
@@ -51,6 +53,19 @@ jobs:
           node scripts/generate-downloads-badge.mjs docs/downloads.json || {
             echo "::warning::Could not read releases; reusing the published badge value."
             curl -fsSL https://markeron.cn/downloads.json -o docs/downloads.json
+          }
+
+      # Same reliability rationale as downloads.json: shields.io's built-in
+      # github/stars badge periodically returns "invalid" when it hits GitHub
+      # API rate limits or transient errors.
+      - name: Write stars badge JSON
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          node scripts/generate-stars-badge.mjs docs/stars.json || {
+            echo "::warning::Could not read repo stars; reusing the published badge value."
+            curl -fsSL https://markeron.cn/stars.json -o docs/stars.json
           }
 
       - name: Upload artifact

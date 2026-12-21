@@ -911,7 +911,7 @@ onUnmounted(() => {
         :class="standaloneWindow ? 'overlay-panel overlay-panel--standalone' : 'overlay-panel'"
       >
         <div
-          class="h-2.5 cursor-grab active:cursor-grabbing"
+          class="h-2.5 cursor-grab active:cursor-grabbing touch-none"
           :class="isDragging ? 'cursor-grabbing' : ''"
           @pointerdown="startDrag"
         />
@@ -1053,7 +1053,7 @@ onUnmounted(() => {
 
         <!-- Detailed tools -->
         <div v-else class="px-3.5 pt-0 pb-2.5">
-          <div class="flex items-center justify-between mb-2 cursor-default" @pointerdown="startDrag">
+          <div class="flex items-center justify-between mb-2 cursor-default touch-none" @pointerdown="startDrag">
             <span class="text-[11px] font-semibold overlay-text-section tracking-[0.5px] font-sans">{{
               t('panel.tools')
             }}</span>

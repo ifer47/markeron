@@ -6,7 +6,7 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 use tracing::{info, warn};
 
 use crate::config::{lock_or_recover, AppState};
-use crate::diagnostics::log_backend_event;
+use crate::diagnostics::{log_backend_event, set_shortcut_statuses, ShortcutStatus};
 
 type MainThreadTask = Box<dyn FnOnce() + Send + 'static>;
 
@@ -114,6 +114,7 @@ pub fn register_shortcuts(app: &AppHandle) {
         warn!("Failed to unregister shortcuts: {}", e);
     }
 
+    let mut statuses: Vec<ShortcutStatus> = Vec::new();
     let app_handle = app.clone();
     if let Some(shortcut) = parse_shortcut(&config.shortcuts.toggle_drawing) {
         let h = app_handle.clone();
@@ -136,11 +137,23 @@ pub fn register_shortcuts(app: &AppHandle) {
                 })
         {
             warn!("Failed to register toggle_drawing shortcut: {}", e);
+            statuses.push(ShortcutStatus {
+                name: "toggleDrawing".into(),
+                binding: config.shortcuts.toggle_drawing.clone(),
+                registered: false,
+                error: Some(e.to_string()),
+            });
         } else {
             info!(
                 "Registered toggle_drawing shortcut: {}",
                 config.shortcuts.toggle_drawing
             );
+            statuses.push(ShortcutStatus {
+                name: "toggleDrawing".into(),
+                binding: config.shortcuts.toggle_drawing.clone(),
+                registered: true,
+                error: None,
+            });
         }
     }
 
@@ -164,6 +177,19 @@ pub fn register_shortcuts(app: &AppHandle) {
             })
         {
             warn!("Failed to register clear_drawing shortcut: {}", e);
+            statuses.push(ShortcutStatus {
+                name: "clearDrawing".into(),
+                binding: config.shortcuts.clear_drawing.clone(),
+                registered: false,
+                error: Some(e.to_string()),
+            });
+        } else {
+            statuses.push(ShortcutStatus {
+                name: "clearDrawing".into(),
+                binding: config.shortcuts.clear_drawing.clone(),
+                registered: true,
+                error: None,
+            });
         }
     }
 
@@ -187,11 +213,23 @@ pub fn register_shortcuts(app: &AppHandle) {
             })
         {
             warn!("Failed to register toggle_penetration shortcut: {}", e);
+            statuses.push(ShortcutStatus {
+                name: "togglePenetration".into(),
+                binding: config.shortcuts.toggle_penetration.clone(),
+                registered: false,
+                error: Some(e.to_string()),
+            });
         } else {
             info!(
                 "Registered toggle_penetration shortcut: {}",
                 config.shortcuts.toggle_penetration
             );
+            statuses.push(ShortcutStatus {
+                name: "togglePenetration".into(),
+                binding: config.shortcuts.toggle_penetration.clone(),
+                registered: true,
+                error: None,
+            });
         }
     }
 
@@ -218,11 +256,23 @@ pub fn register_shortcuts(app: &AppHandle) {
                 })
         {
             warn!("Failed to register screenshot shortcut: {}", e);
+            statuses.push(ShortcutStatus {
+                name: "screenshot".into(),
+                binding: config.shortcuts.screenshot.clone(),
+                registered: false,
+                error: Some(e.to_string()),
+            });
         } else {
             info!(
                 "Registered screenshot shortcut: {}",
                 config.shortcuts.screenshot
             );
+            statuses.push(ShortcutStatus {
+                name: "screenshot".into(),
+                binding: config.shortcuts.screenshot.clone(),
+                registered: true,
+                error: None,
+            });
         }
     }
 
@@ -258,6 +308,14 @@ pub fn register_shortcuts(app: &AppHandle) {
                                     return;
                                 }
                                 warn!("Pin from clipboard failed: {}", err);
+                                let state = h.state::<AppState>();
+                                log_backend_event(
+                                    &state,
+                                    "pin",
+                                    "pin from clipboard failed",
+                                    Some(serde_json::json!({ "error": err })),
+                                    "error",
+                                );
                                 let s = crate::i18n::strings();
                                 // Never block the main thread here: this handler runs on
                                 // the thread that owns the event loop and the tray menu.
@@ -271,11 +329,23 @@ pub fn register_shortcuts(app: &AppHandle) {
                 })
         {
             warn!("Failed to register pin_from_clipboard shortcut: {}", e);
+            statuses.push(ShortcutStatus {
+                name: "pinFromClipboard".into(),
+                binding: config.shortcuts.pin_from_clipboard.clone(),
+                registered: false,
+                error: Some(e.to_string()),
+            });
         } else {
             info!(
                 "Registered pin_from_clipboard shortcut: {}",
                 config.shortcuts.pin_from_clipboard
             );
+            statuses.push(ShortcutStatus {
+                name: "pinFromClipboard".into(),
+                binding: config.shortcuts.pin_from_clipboard.clone(),
+                registered: true,
+                error: None,
+            });
         }
     }
 
@@ -300,10 +370,24 @@ pub fn register_shortcuts(app: &AppHandle) {
                 })
         {
             warn!("Failed to register zoom shortcut: {}", e);
+            statuses.push(ShortcutStatus {
+                name: "zoom".into(),
+                binding: config.shortcuts.zoom.clone(),
+                registered: false,
+                error: Some(e.to_string()),
+            });
         } else {
             info!("Registered zoom shortcut: {}", config.shortcuts.zoom);
+            statuses.push(ShortcutStatus {
+                name: "zoom".into(),
+                binding: config.shortcuts.zoom.clone(),
+                registered: true,
+                error: None,
+            });
         }
     }
+
+    set_shortcut_statuses(statuses);
 
     // `unregister_all` dropped the preserved-layer Esc binding along with the configured
     // shortcuts; re-register it if the ink is still on screen.

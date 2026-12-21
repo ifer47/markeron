@@ -982,6 +982,14 @@ pub fn present_staged_pin(app: &AppHandle, staged: StagedPin) -> Result<String, 
             let positioned = place_pin_window(&window, placement, width, height, pad_phys);
             if let Err(err) = positioned {
                 tracing::warn!("Warm pin window setup failed: {err}");
+                let state = app.state::<crate::config::AppState>();
+                crate::diagnostics::log_backend_event(
+                    &state,
+                    "pin",
+                    "warm pin window setup failed",
+                    Some(serde_json::json!({ "error": err.to_string() })),
+                    "error",
+                );
                 manager.remove(&label);
                 let _ = std::fs::remove_file(&bmp_path);
                 let _ = window.destroy();

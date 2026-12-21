@@ -51,7 +51,15 @@ async function exportDiagnostics() {
       if (emptyThisSession) {
         showMessage('warn', t('diagnostics.exportSuccessEmpty', { path }))
       } else {
-        showMessage('success', t('diagnostics.exportSuccess', { path }))
+        showMessage(
+          'success',
+          t('diagnostics.exportSuccess', {
+            path,
+            sinceLaunch: String(summary?.sinceLaunch ?? 0),
+            errors: String(summary?.errors ?? 0),
+            warnings: String(summary?.warnings ?? 0),
+          }),
+        )
       }
     } else if (emptyThisSession) {
       showMessage('warn', t('diagnostics.emptyEventsHint'))

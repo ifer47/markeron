@@ -518,7 +518,7 @@ export default {
       '请填写具体问题与复现步骤（选填）。例如：macOS 触控板连续书写时，每次抬笔都会弹出「已复制到剪贴板」。',
     export: '导出日志',
     exporting: '正在导出...',
-    exportSuccess: '已保存至 {path}',
+    exportSuccess: '已保存至 {path}（本次会话 {sinceLaunch} 条，共 {errors} 个错误 / {warnings} 个警告）',
     exportSuccessEmpty: '已保存至 {path}。本次启动尚无新的操作记录，建议先在标注模式复现问题后再导出。',
     exportFailed: '导出失败，请重试',
     revealFolder: '打开所在文件夹',

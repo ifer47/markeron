@@ -80,6 +80,13 @@ pub fn toggle(app: &AppHandle) {
     };
     if let Err(e) = app.emit_to(OVERLAY_LABEL, ZOOM_TOGGLE_EVENT, payload) {
         warn!("Failed to emit {ZOOM_TOGGLE_EVENT}: {e}");
+        crate::diagnostics::log_backend_event(
+            &state,
+            "zoom",
+            "failed to emit zoom toggle event",
+            Some(serde_json::json!({ "error": e.to_string() })),
+            "error",
+        );
         return;
     }
     match previous {
@@ -137,7 +144,16 @@ pub fn zoom_finish(app: AppHandle, state: tauri::State<'_, AppState>, restore_mo
         Some(OverlayMode::Preserved) => overlay::preserve_drawing(&app, &state),
         Some(OverlayMode::Penetration) => overlay::enter_penetration_mode(&app, &state),
         Some(OverlayMode::Drawing) => {}
-        None => warn!("zoom_finish: unknown restore mode {restore_mode:?}"),
+        None => {
+            warn!("zoom_finish: unknown restore mode {restore_mode:?}");
+            crate::diagnostics::log_backend_event(
+                &state,
+                "zoom",
+                "unknown restore mode",
+                Some(serde_json::json!({ "restoreMode": restore_mode })),
+                "warn",
+            );
+        }
     }
     // The zoom hid the toolbar for the frozen frame. Hidden / preserved sessions keep it
     // away; drawing / click-through put a pinned panel back where it was.

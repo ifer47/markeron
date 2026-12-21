@@ -422,6 +422,14 @@ fn start_capture_with_settle(app: &AppHandle, settle_ms: u64) -> Result<(), Stri
     let result = start_capture_inner(app, settle_ms);
     if let Err(err) = &result {
         tracing::warn!("screenshot failed: {err}");
+        let state = app.state::<crate::config::AppState>();
+        crate::diagnostics::log_backend_event(
+            &state,
+            "capture",
+            "screenshot failed",
+            Some(serde_json::json!({ "error": err })),
+            "error",
+        );
         let s = crate::i18n::strings();
         // Non-blocking: this runs on the main thread (global shortcut handler), and
         // a modal loop there would freeze the tray and delay app.exit on quit.
@@ -1138,6 +1146,14 @@ fn publish_capture_frame(
             }
             Err(err) => {
                 tracing::warn!("capture preview write failed: {err}");
+                let state = app.state::<crate::config::AppState>();
+                crate::diagnostics::log_backend_event(
+                    &state,
+                    "capture",
+                    "capture preview write failed",
+                    Some(serde_json::json!({ "error": err })),
+                    "error",
+                );
             }
         }
     }

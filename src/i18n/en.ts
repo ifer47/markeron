@@ -534,7 +534,7 @@ export default {
       'Describe what happened and how to reproduce (optional). Example: repeated “Copied to clipboard” toast after each pen stroke on macOS trackpad.',
     export: 'Export logs',
     exporting: 'Exporting...',
-    exportSuccess: 'Saved to {path}',
+    exportSuccess: 'Saved to {path} ({sinceLaunch} this session, {errors} errors / {warnings} warnings total)',
     exportSuccessEmpty:
       'Saved to {path}. No new interaction events in this session — reproduce the issue in annotation mode, then export again.',
     exportFailed: 'Export failed, please try again',

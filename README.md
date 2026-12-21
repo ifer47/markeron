@@ -103,97 +103,391 @@ On **macOS**, use <kbd>Command</kbd> (⌘) in place of <kbd>Ctrl</kbd>, and <kbd
 
 ### Global Shortcuts
 
-| Action | Shortcut |
-| :--- | :--- |
-| Toggle annotation mode | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>D</kbd> |
-| Clear all annotations | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>C</kbd> |
-| Toggle click-through mode | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>X</kbd> |
-| Screenshot region | <kbd>Alt</kbd> + <kbd>S</kbd> |
-| Pin clipboard image | <kbd>Alt</kbd> + <kbd>D</kbd> |
-| Screen zoom (press again to exit) | <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd> |
+<table width="100%">
+<thead>
+<tr>
+<th width="28%" align="left">Action</th>
+<th width="27%" align="left">Shortcut</th>
+<th width="45%" align="left">Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Toggle annotation mode</td>
+<td><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>D</kbd></td>
+<td>Customizable in Settings → Shortcuts</td>
+</tr>
+<tr>
+<td>Clear all annotations</td>
+<td><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>C</kbd></td>
+<td>Undo restores them</td>
+</tr>
+<tr>
+<td>Toggle click-through mode</td>
+<td><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>X</kbd></td>
+<td>Interact with apps below while ink stays visible</td>
+</tr>
+<tr>
+<td>Screenshot region</td>
+<td><kbd>Alt</kbd> + <kbd>S</kbd></td>
+<td>Double-click selection to pin</td>
+</tr>
+<tr>
+<td>Pin clipboard image</td>
+<td><kbd>Alt</kbd> + <kbd>D</kbd></td>
+<td>Pins the current clipboard image above other apps</td>
+</tr>
+<tr>
+<td>Screen zoom</td>
+<td><kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd></td>
+<td>Press again to exit</td>
+</tr>
+</tbody>
+</table>
 
 ### Screen Zoom
 
-| Action | Shortcut | Notes |
-| :--- | :--- | :--- |
-| Zoom in / out (1×–8×) | Scroll, <kbd>↑</kbd> / <kbd>↓</kbd>, <kbd>+</kbd> / <kbd>-</kbd> | — |
-| Pan | Move the pointer | — |
-| Freeze & draw | Left-click or tool key | Tool keys (<kbd>1</kbd>–<kbd>8</kbd>, <kbd>V</kbd>, <kbd>T</kbd>, <kbd>N</kbd>) also switch tools |
-| Back to panning | <kbd>Esc</kbd> or scroll | Drawings move with the image |
-| Copy zoomed view | <kbd>Ctrl</kbd> + <kbd>C</kbd> | — |
-| Screenshot zoomed view | <kbd>Alt</kbd> + <kbd>S</kbd> | Zoom stays active |
-| Exit while panning | <kbd>Esc</kbd> | Drawings on the zoomed view are discarded |
+<table width="100%">
+<thead>
+<tr>
+<th width="28%" align="left">Action</th>
+<th width="27%" align="left">Shortcut</th>
+<th width="45%" align="left">Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Zoom in / out (1×–8×)</td>
+<td>Scroll, <kbd>↑</kbd> / <kbd>↓</kbd>, <kbd>+</kbd> / <kbd>-</kbd></td>
+<td>—</td>
+</tr>
+<tr>
+<td>Pan</td>
+<td>Move the pointer</td>
+<td>—</td>
+</tr>
+<tr>
+<td>Freeze &amp; draw</td>
+<td>Left-click or tool key</td>
+<td>Tool keys (<kbd>1</kbd>–<kbd>8</kbd>, <kbd>V</kbd>, <kbd>T</kbd>, <kbd>N</kbd>) also switch tools</td>
+</tr>
+<tr>
+<td>Back to panning</td>
+<td><kbd>Esc</kbd> or scroll</td>
+<td>Drawings move with the image</td>
+</tr>
+<tr>
+<td>Copy zoomed view</td>
+<td><kbd>Ctrl</kbd> + <kbd>C</kbd></td>
+<td>—</td>
+</tr>
+<tr>
+<td>Screenshot zoomed view</td>
+<td><kbd>Alt</kbd> + <kbd>S</kbd></td>
+<td>Zoom stays active</td>
+</tr>
+<tr>
+<td>Exit while panning</td>
+<td><kbd>Esc</kbd></td>
+<td>Drawings on the zoomed view are discarded</td>
+</tr>
+</tbody>
+</table>
 
 ### Pin Window
 
-| Action | Shortcut | Notes |
-| :--- | :--- | :--- |
-| Zoom around pointer | Scroll | Up to 4× |
-| Adjust opacity | <kbd>Ctrl</kbd> + Scroll | 10%–100% |
-| Lock / unlock position | <kbd>L</kbd> | — |
-| Reset zoom & opacity | <kbd>Ctrl</kbd> + <kbd>0</kbd> | — |
-| Copy / save image | <kbd>Ctrl</kbd> + <kbd>C</kbd> / <kbd>S</kbd> | — |
-| Close | <kbd>Esc</kbd> or double-click | — |
+<table width="100%">
+<thead>
+<tr>
+<th width="28%" align="left">Action</th>
+<th width="27%" align="left">Shortcut</th>
+<th width="45%" align="left">Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Zoom around pointer</td>
+<td>Scroll</td>
+<td>Up to 4×</td>
+</tr>
+<tr>
+<td>Adjust opacity</td>
+<td><kbd>Ctrl</kbd> + Scroll</td>
+<td>10%–100%</td>
+</tr>
+<tr>
+<td>Lock / unlock position</td>
+<td><kbd>L</kbd></td>
+<td>—</td>
+</tr>
+<tr>
+<td>Reset zoom &amp; opacity</td>
+<td><kbd>Ctrl</kbd> + <kbd>0</kbd></td>
+<td>—</td>
+</tr>
+<tr>
+<td>Copy / save image</td>
+<td><kbd>Ctrl</kbd> + <kbd>C</kbd> / <kbd>S</kbd></td>
+<td>—</td>
+</tr>
+<tr>
+<td>Close</td>
+<td><kbd>Esc</kbd> or double-click</td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
 
 ### Tool Switching
 
-| Key | Tool | Key | Tool |
-| :---: | :--- | :---: | :--- |
-| <kbd>V</kbd> | Select | <kbd>5</kbd> | Ellipse |
-| <kbd>1</kbd> | Pen | <kbd>6</kbd> | Line |
-| <kbd>2</kbd> | Highlighter | <kbd>7</kbd> | Eraser |
-| <kbd>3</kbd> | Arrow | <kbd>8</kbd> | Laser |
-| <kbd>4</kbd> | Rectangle | <kbd>T</kbd> | Text |
-|  |  | <kbd>N</kbd> | Stamp |
+<table width="100%">
+<thead>
+<tr>
+<th width="14%" align="center">Key</th>
+<th width="36%" align="left">Tool</th>
+<th width="14%" align="center">Key</th>
+<th width="36%" align="left">Tool</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="center"><kbd>V</kbd></td>
+<td>Select</td>
+<td align="center"><kbd>5</kbd></td>
+<td>Ellipse</td>
+</tr>
+<tr>
+<td align="center"><kbd>1</kbd></td>
+<td>Pen</td>
+<td align="center"><kbd>6</kbd></td>
+<td>Line</td>
+</tr>
+<tr>
+<td align="center"><kbd>2</kbd></td>
+<td>Highlighter</td>
+<td align="center"><kbd>7</kbd></td>
+<td>Eraser</td>
+</tr>
+<tr>
+<td align="center"><kbd>3</kbd></td>
+<td>Arrow</td>
+<td align="center"><kbd>8</kbd></td>
+<td>Laser</td>
+</tr>
+<tr>
+<td align="center"><kbd>4</kbd></td>
+<td>Rectangle</td>
+<td align="center"><kbd>T</kbd></td>
+<td>Text</td>
+</tr>
+<tr>
+<td></td>
+<td></td>
+<td align="center"><kbd>N</kbd></td>
+<td>Stamp</td>
+</tr>
+</tbody>
+</table>
 
 ### Common Actions
 
-| Action | Shortcut | Notes |
-| :--- | :--- | :--- |
-| Toggle toolbar | <kbd>Space</kbd> | — |
-| Click-through (while drawing) | <kbd>X</kbd> / <kbd>`</kbd> | Disabled in whiteboard mode |
-| Cycle eraser mode | <kbd>7</kbd> | While eraser is selected: stroke ↔ object |
-| Copy screen / whiteboard / selection | <kbd>Ctrl</kbd> + <kbd>C</kbd> | Copies selection if active, otherwise full screen/board |
-| Paste selection | <kbd>Ctrl</kbd> + <kbd>V</kbd> | — |
-| Delete selection | <kbd>Delete</kbd> / <kbd>Backspace</kbd> | — |
-| Undo / Redo | <kbd>Ctrl</kbd> + <kbd>Z</kbd> / <kbd>Y</kbd> | — |
-| Stroke width | <kbd>Ctrl</kbd> + Scroll | Pen, laser & shapes share; highlighter, eraser & text/stamp are separate |
-| Color target (outline ↔ fill) | <kbd>G</kbd> | Rect, ellipse; then use <kbd>Q</kbd> / <kbd>E</kbd> to cycle color |
-| Stroke style | <kbd>D</kbd> / <kbd>Shift</kbd> + <kbd>D</kbd> | Solid → dashed → dotted (`Shift` reverses); pen, line, arrow, rect, ellipse |
-| Shape fill | <kbd>F</kbd> / <kbd>Shift</kbd> + <kbd>F</kbd> | Outline → 25% → 50% → 75% → solid (`Shift` reverses); rect, ellipse; exits mosaic mode |
-| Mosaic fill | <kbd>M</kbd> | Rect, ellipse: opaque mosaic tiles of desktop; press <kbd>F</kbd> for color fill |
-| Border on / off | <kbd>B</kbd> | Filled rect, ellipse (borderless by default) |
-| Toggle whiteboard | <kbd>W</kbd> | — |
-| Exit annotation | <kbd>Esc</kbd> | — |
+<table width="100%">
+<thead>
+<tr>
+<th width="28%" align="left">Action</th>
+<th width="27%" align="left">Shortcut</th>
+<th width="45%" align="left">Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Toggle toolbar</td>
+<td><kbd>Space</kbd></td>
+<td>—</td>
+</tr>
+<tr>
+<td>Click-through (while drawing)</td>
+<td><kbd>X</kbd> / <kbd>`</kbd></td>
+<td>Disabled in whiteboard mode</td>
+</tr>
+<tr>
+<td>Cycle eraser mode</td>
+<td><kbd>7</kbd></td>
+<td>While eraser is selected: stroke ↔ object</td>
+</tr>
+<tr>
+<td>Copy screen / whiteboard / selection</td>
+<td><kbd>Ctrl</kbd> + <kbd>C</kbd></td>
+<td>Copies selection if active, otherwise full screen/board</td>
+</tr>
+<tr>
+<td>Paste selection</td>
+<td><kbd>Ctrl</kbd> + <kbd>V</kbd></td>
+<td>—</td>
+</tr>
+<tr>
+<td>Delete selection</td>
+<td><kbd>Delete</kbd> / <kbd>Backspace</kbd></td>
+<td>—</td>
+</tr>
+<tr>
+<td>Undo / Redo</td>
+<td><kbd>Ctrl</kbd> + <kbd>Z</kbd> / <kbd>Y</kbd></td>
+<td>—</td>
+</tr>
+<tr>
+<td>Stroke width</td>
+<td><kbd>Ctrl</kbd> + Scroll</td>
+<td>Pen, laser &amp; shapes share; highlighter, eraser &amp; text/stamp are separate</td>
+</tr>
+<tr>
+<td>Color target (outline ↔ fill)</td>
+<td><kbd>G</kbd></td>
+<td>Rect, ellipse; then use <kbd>Q</kbd> / <kbd>E</kbd> to cycle color</td>
+</tr>
+<tr>
+<td>Stroke style</td>
+<td><kbd>D</kbd> / <kbd>Shift</kbd> + <kbd>D</kbd></td>
+<td>Solid → dashed → dotted (<kbd>Shift</kbd> reverses); pen, line, arrow, rect, ellipse</td>
+</tr>
+<tr>
+<td>Shape fill</td>
+<td><kbd>F</kbd> / <kbd>Shift</kbd> + <kbd>F</kbd></td>
+<td>Outline → 25% → 50% → 75% → solid (<kbd>Shift</kbd> reverses); rect, ellipse; exits mosaic mode</td>
+</tr>
+<tr>
+<td>Mosaic fill</td>
+<td><kbd>M</kbd></td>
+<td>Rect, ellipse: opaque mosaic tiles of desktop; press <kbd>F</kbd> for color fill</td>
+</tr>
+<tr>
+<td>Border on / off</td>
+<td><kbd>B</kbd></td>
+<td>Filled rect, ellipse (borderless by default)</td>
+</tr>
+<tr>
+<td>Toggle whiteboard</td>
+<td><kbd>W</kbd></td>
+<td>—</td>
+</tr>
+<tr>
+<td>Exit annotation</td>
+<td><kbd>Esc</kbd></td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
 
 <details>
 <summary><strong>All Shortcuts</strong></summary>
 
 #### Drawing with Modifier Keys
 
-| Draws | Shortcut | Notes |
-| :--- | :--- | :--- |
-| Current tool (default: pen) | Drag | — |
-| Line | <kbd>Alt</kbd> + Drag | Also snaps to angle step |
-| Rectangle | <kbd>Ctrl</kbd> + Drag | — |
-| Square | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + Drag | — |
-| Ellipse | <kbd>Shift</kbd> + Drag | — |
-| Circle | <kbd>Shift</kbd> + <kbd>Alt</kbd> + Drag | — |
-| Arrow | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + Drag | — |
+<table width="100%">
+<thead>
+<tr>
+<th width="28%" align="left">Draws</th>
+<th width="27%" align="left">Shortcut</th>
+<th width="45%" align="left">Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Current tool (default: pen)</td>
+<td>Drag</td>
+<td>—</td>
+</tr>
+<tr>
+<td>Line</td>
+<td><kbd>Alt</kbd> + Drag</td>
+<td>Also snaps to angle step</td>
+</tr>
+<tr>
+<td>Rectangle</td>
+<td><kbd>Ctrl</kbd> + Drag</td>
+<td>—</td>
+</tr>
+<tr>
+<td>Square</td>
+<td><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + Drag</td>
+<td>—</td>
+</tr>
+<tr>
+<td>Ellipse</td>
+<td><kbd>Shift</kbd> + Drag</td>
+<td>—</td>
+</tr>
+<tr>
+<td>Circle</td>
+<td><kbd>Shift</kbd> + <kbd>Alt</kbd> + Drag</td>
+<td>—</td>
+</tr>
+<tr>
+<td>Arrow</td>
+<td><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + Drag</td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
 
-#### Editing, Color & Other
+#### Editing, Color &amp; Other
 
-| Action | Shortcut | Notes |
-| :--- | :--- | :--- |
-| Select / lasso / select all | <kbd>V</kbd> / <kbd>Ctrl</kbd> + <kbd>A</kbd> | Press <kbd>V</kbd> again for lasso (remembered); double-press <kbd>V</kbd> to select all (again to clear) |
-| Resize / rotate selection | Drag handles | <kbd>Shift</kbd> snaps; <kbd>Alt</kbd> resizes from center; <kbd>Esc</kbd> clears selection |
-| Nudge selection | Arrow keys | 1px per press; hold <kbd>Shift</kbd> for 10px |
-| Edit / confirm text | Double-click / <kbd>Ctrl</kbd> + <kbd>Enter</kbd> | Re-enter edit mode on existing text; double right-click also confirms |
-| New text at cursor | Double-click empty area | While <kbd>T</kbd> (Text) mode is active |
-| Stamp mode / reset | <kbd>N</kbd> / <kbd>Shift</kbd> + <kbd>N</kbd> | Press <kbd>N</kbd> again for number ↔ letter; <kbd>Shift</kbd> + <kbd>N</kbd> resets counter |
-| Previous / next color | <kbd>Q</kbd> / <kbd>E</kbd> | — |
-| Quick erase | Right-click (hold) | Release restores previous tool |
-| Redo (alternate) | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd> | — |
+<table width="100%">
+<thead>
+<tr>
+<th width="28%" align="left">Action</th>
+<th width="27%" align="left">Shortcut</th>
+<th width="45%" align="left">Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Select / lasso / select all</td>
+<td><kbd>V</kbd> / <kbd>Ctrl</kbd> + <kbd>A</kbd></td>
+<td>Press <kbd>V</kbd> again for lasso (remembered); double-press <kbd>V</kbd> to select all (again to clear)</td>
+</tr>
+<tr>
+<td>Resize / rotate selection</td>
+<td>Drag handles</td>
+<td><kbd>Shift</kbd> snaps; <kbd>Alt</kbd> resizes from center; <kbd>Esc</kbd> clears selection</td>
+</tr>
+<tr>
+<td>Nudge selection</td>
+<td>Arrow keys</td>
+<td>1px per press; hold <kbd>Shift</kbd> for 10px</td>
+</tr>
+<tr>
+<td>Edit / confirm text</td>
+<td>Double-click / <kbd>Ctrl</kbd> + <kbd>Enter</kbd></td>
+<td>Re-enter edit mode on existing text; double right-click also confirms</td>
+</tr>
+<tr>
+<td>New text at cursor</td>
+<td>Double-click empty area</td>
+<td>While <kbd>T</kbd> (Text) mode is active</td>
+</tr>
+<tr>
+<td>Stamp mode / reset</td>
+<td><kbd>N</kbd> / <kbd>Shift</kbd> + <kbd>N</kbd></td>
+<td>Press <kbd>N</kbd> again for number ↔ letter; <kbd>Shift</kbd> + <kbd>N</kbd> resets counter</td>
+</tr>
+<tr>
+<td>Previous / next color</td>
+<td><kbd>Q</kbd> / <kbd>E</kbd></td>
+<td>—</td>
+</tr>
+<tr>
+<td>Quick erase</td>
+<td>Right-click (hold)</td>
+<td>Release restores previous tool</td>
+</tr>
+<tr>
+<td>Redo (alternate)</td>
+<td><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd></td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
 
 </details>
 
@@ -224,12 +518,37 @@ Thanks to everyone who supports MarkerOn! Tiers only change the label color and 
 <details>
 <summary><strong>View tier guidelines</strong></summary>
 
-| Tier | Meaning | Guideline |
-| :--- | :--- | :--- |
-| **Supporter** | Any kind of support | Any amount, or a one-time donation |
-| **Patron** | Sustained or notable support | ¥50 cumulative, or 3 consecutive months |
-| **Guardian** | Long-term or major support | ¥200 cumulative, or 12 consecutive months |
-| **Co-creator** | Code, docs, translation, design, or outreach | Merged PRs or other meaningful contributions |
+<table width="100%">
+<thead>
+<tr>
+<th width="28%" align="left">Tier</th>
+<th width="27%" align="left">Meaning</th>
+<th width="45%" align="left">Guideline</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Supporter</strong></td>
+<td>Any kind of support</td>
+<td>Any amount, or a one-time donation</td>
+</tr>
+<tr>
+<td><strong>Patron</strong></td>
+<td>Sustained or notable support</td>
+<td>¥50 cumulative, or 3 consecutive months</td>
+</tr>
+<tr>
+<td><strong>Guardian</strong></td>
+<td>Long-term or major support</td>
+<td>¥200 cumulative, or 12 consecutive months</td>
+</tr>
+<tr>
+<td><strong>Co-creator</strong></td>
+<td>Code, docs, translation, design, or outreach</td>
+<td>Merged PRs or other meaningful contributions</td>
+</tr>
+</tbody>
+</table>
 
 - Amounts and durations are guidelines and may be adjusted case by case; keeping amounts private is fine too.
 - The list lives in [`src/data/sponsors.json`](./src/data/sponsors.json); co-creators are synced from GitHub Contributors automatically.

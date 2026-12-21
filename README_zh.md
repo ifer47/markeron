@@ -103,97 +103,391 @@ winget install --id 9N6623X973JV --source msstore
 
 ### 全局快捷键
 
-| 功能 | 快捷键 |
-| :--- | :--- |
-| 开启 / 退出标注模式 | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>D</kbd> |
-| 清除所有标注 | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>C</kbd> |
-| 切换穿透模式 | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>X</kbd> |
-| 截图（框选区域） | <kbd>Alt</kbd> + <kbd>S</kbd> |
-| 贴图（剪贴板图片） | <kbd>Alt</kbd> + <kbd>D</kbd> |
-| 屏幕放大（再按一次退出） | <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd> |
+<table width="100%">
+<thead>
+<tr>
+<th width="28%" align="left">功能</th>
+<th width="27%" align="left">快捷键</th>
+<th width="45%" align="left">说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>开启 / 退出标注模式</td>
+<td><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>D</kbd></td>
+<td>可在「设置 → 快捷键」自定义</td>
+</tr>
+<tr>
+<td>清除所有标注</td>
+<td><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>C</kbd></td>
+<td>可撤销恢复</td>
+</tr>
+<tr>
+<td>切换穿透模式</td>
+<td><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>X</kbd></td>
+<td>保留标注的同时操作下层应用</td>
+</tr>
+<tr>
+<td>截图（框选区域）</td>
+<td><kbd>Alt</kbd> + <kbd>S</kbd></td>
+<td>双击选区直接贴图</td>
+</tr>
+<tr>
+<td>贴图（剪贴板图片）</td>
+<td><kbd>Alt</kbd> + <kbd>D</kbd></td>
+<td>将剪贴板中的图片置顶贴到桌面</td>
+</tr>
+<tr>
+<td>屏幕放大</td>
+<td><kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd></td>
+<td>再按一次退出</td>
+</tr>
+</tbody>
+</table>
 
 ### 屏幕放大
 
-| 功能 | 快捷键 | 说明 |
-| :--- | :--- | :--- |
-| 放大 / 缩小（1×–8×） | 滚轮、<kbd>↑</kbd> / <kbd>↓</kbd>、<kbd>+</kbd> / <kbd>-</kbd> | — |
-| 平移 | 移动鼠标 | — |
-| 冻结画面并开始标注 | 左键单击或工具键 | 按工具键（<kbd>1</kbd>–<kbd>8</kbd>、<kbd>V</kbd>、<kbd>T</kbd>、<kbd>N</kbd>）同时切换工具 |
-| 回到平移 | <kbd>Esc</kbd> 或滚轮 | 已画内容跟随画面 |
-| 复制放大后的画面 | <kbd>Ctrl</kbd> + <kbd>C</kbd> | — |
-| 截取放大后的画面 | <kbd>Alt</kbd> + <kbd>S</kbd> | 截图后仍保持放大 |
-| 平移时退出 | <kbd>Esc</kbd> | 放大画面上的标注不保留 |
+<table width="100%">
+<thead>
+<tr>
+<th width="28%" align="left">功能</th>
+<th width="27%" align="left">快捷键</th>
+<th width="45%" align="left">说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>放大 / 缩小（1×–8×）</td>
+<td>滚轮、<kbd>↑</kbd> / <kbd>↓</kbd>、<kbd>+</kbd> / <kbd>-</kbd></td>
+<td>—</td>
+</tr>
+<tr>
+<td>平移</td>
+<td>移动鼠标</td>
+<td>—</td>
+</tr>
+<tr>
+<td>冻结画面并开始标注</td>
+<td>左键单击或工具键</td>
+<td>按工具键（<kbd>1</kbd>–<kbd>8</kbd>、<kbd>V</kbd>、<kbd>T</kbd>、<kbd>N</kbd>）同时切换工具</td>
+</tr>
+<tr>
+<td>回到平移</td>
+<td><kbd>Esc</kbd> 或滚轮</td>
+<td>已画内容跟随画面</td>
+</tr>
+<tr>
+<td>复制放大后的画面</td>
+<td><kbd>Ctrl</kbd> + <kbd>C</kbd></td>
+<td>—</td>
+</tr>
+<tr>
+<td>截取放大后的画面</td>
+<td><kbd>Alt</kbd> + <kbd>S</kbd></td>
+<td>截图后仍保持放大</td>
+</tr>
+<tr>
+<td>平移时退出</td>
+<td><kbd>Esc</kbd></td>
+<td>放大画面上的标注不保留</td>
+</tr>
+</tbody>
+</table>
 
 ### 贴图窗口
 
-| 功能 | 快捷键 | 说明 |
-| :--- | :--- | :--- |
-| 以鼠标位置为中心缩放 | 滚轮 | 最高 4× |
-| 调节透明度 | <kbd>Ctrl</kbd> + 滚轮 | 10%–100% |
-| 锁定 / 解锁位置 | <kbd>L</kbd> | — |
-| 重置缩放与透明度 | <kbd>Ctrl</kbd> + <kbd>0</kbd> | — |
-| 复制 / 保存图片 | <kbd>Ctrl</kbd> + <kbd>C</kbd> / <kbd>S</kbd> | — |
-| 关闭 | <kbd>Esc</kbd> 或双击 | — |
+<table width="100%">
+<thead>
+<tr>
+<th width="28%" align="left">功能</th>
+<th width="27%" align="left">快捷键</th>
+<th width="45%" align="left">说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>以鼠标位置为中心缩放</td>
+<td>滚轮</td>
+<td>最高 4×</td>
+</tr>
+<tr>
+<td>调节透明度</td>
+<td><kbd>Ctrl</kbd> + 滚轮</td>
+<td>10%–100%</td>
+</tr>
+<tr>
+<td>锁定 / 解锁位置</td>
+<td><kbd>L</kbd></td>
+<td>—</td>
+</tr>
+<tr>
+<td>重置缩放与透明度</td>
+<td><kbd>Ctrl</kbd> + <kbd>0</kbd></td>
+<td>—</td>
+</tr>
+<tr>
+<td>复制 / 保存图片</td>
+<td><kbd>Ctrl</kbd> + <kbd>C</kbd> / <kbd>S</kbd></td>
+<td>—</td>
+</tr>
+<tr>
+<td>关闭</td>
+<td><kbd>Esc</kbd> 或双击</td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
 
 ### 工具切换
 
-| 按键 | 工具 | 按键 | 工具 |
-| :---: | :--- | :---: | :--- |
-| <kbd>V</kbd> | 选择 | <kbd>5</kbd> | 椭圆 |
-| <kbd>1</kbd> | 画笔 | <kbd>6</kbd> | 直线 |
-| <kbd>2</kbd> | 荧光笔 | <kbd>7</kbd> | 橡皮擦 |
-| <kbd>3</kbd> | 箭头 | <kbd>8</kbd> | 激光笔 |
-| <kbd>4</kbd> | 矩形 | <kbd>T</kbd> | 文字 |
-|  |  | <kbd>N</kbd> | 序号 |
+<table width="100%">
+<thead>
+<tr>
+<th width="14%" align="center">按键</th>
+<th width="36%" align="left">工具</th>
+<th width="14%" align="center">按键</th>
+<th width="36%" align="left">工具</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td align="center"><kbd>V</kbd></td>
+<td>选择</td>
+<td align="center"><kbd>5</kbd></td>
+<td>椭圆</td>
+</tr>
+<tr>
+<td align="center"><kbd>1</kbd></td>
+<td>画笔</td>
+<td align="center"><kbd>6</kbd></td>
+<td>直线</td>
+</tr>
+<tr>
+<td align="center"><kbd>2</kbd></td>
+<td>荧光笔</td>
+<td align="center"><kbd>7</kbd></td>
+<td>橡皮擦</td>
+</tr>
+<tr>
+<td align="center"><kbd>3</kbd></td>
+<td>箭头</td>
+<td align="center"><kbd>8</kbd></td>
+<td>激光笔</td>
+</tr>
+<tr>
+<td align="center"><kbd>4</kbd></td>
+<td>矩形</td>
+<td align="center"><kbd>T</kbd></td>
+<td>文字</td>
+</tr>
+<tr>
+<td></td>
+<td></td>
+<td align="center"><kbd>N</kbd></td>
+<td>序号</td>
+</tr>
+</tbody>
+</table>
 
 ### 常用操作
 
-| 功能 | 快捷键 | 说明 |
-| :--- | :--- | :--- |
-| 呼出 / 隐藏工具栏 | <kbd>Space</kbd> | — |
-| 穿透模式（绘制中） | <kbd>X</kbd> / <kbd>`</kbd> | 白板模式下不可用 |
-| 切换橡皮擦模式 | <kbd>7</kbd> | 选中橡皮擦后再按：轨迹 ↔ 对象 |
-| 复制屏幕 / 白板 / 选中内容 | <kbd>Ctrl</kbd> + <kbd>C</kbd> | 有选中时复制选区，否则复制整屏/白板 |
-| 粘贴选中内容 | <kbd>Ctrl</kbd> + <kbd>V</kbd> | — |
-| 删除选中 | <kbd>Delete</kbd> / <kbd>Backspace</kbd> | — |
-| 撤销 / 重做 | <kbd>Ctrl</kbd> + <kbd>Z</kbd> / <kbd>Y</kbd> | — |
-| 调整线宽 | <kbd>Ctrl</kbd> + 滚轮 | 画笔、激光笔与形状共用；荧光笔/橡皮擦/文字与序号各自独立 |
-| 切换配色目标（描边 ↔ 填充） | <kbd>G</kbd> | 矩形、椭圆；切换后用 <kbd>Q</kbd> / <kbd>E</kbd> 换色 |
-| 线型切换 | <kbd>D</kbd> / <kbd>Shift</kbd> + <kbd>D</kbd> | 实线 → 虚线 → 点线（`Shift` 反向）；画笔、直线、箭头、矩形、椭圆 |
-| 图形填充 | <kbd>F</kbd> / <kbd>Shift</kbd> + <kbd>F</kbd> | 仅边框 → 25% → 50% → 75% → 实色（`Shift` 反向）；矩形、椭圆；马赛克下按 <kbd>F</kbd> 切回颜色填充 |
-| 马赛克打码 | <kbd>M</kbd> | 矩形、椭圆改用框内桌面马赛克遮挡；按 <kbd>F</kbd> 切回颜色填充 |
-| 边框开关 | <kbd>B</kbd> | 有填充的矩形、椭圆（默认无边框） |
-| 白板模式切换 | <kbd>W</kbd> | — |
-| 退出标注 | <kbd>Esc</kbd> | — |
+<table width="100%">
+<thead>
+<tr>
+<th width="28%" align="left">功能</th>
+<th width="27%" align="left">快捷键</th>
+<th width="45%" align="left">说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>呼出 / 隐藏工具栏</td>
+<td><kbd>Space</kbd></td>
+<td>—</td>
+</tr>
+<tr>
+<td>穿透模式（绘制中）</td>
+<td><kbd>X</kbd> / <kbd>`</kbd></td>
+<td>白板模式下不可用</td>
+</tr>
+<tr>
+<td>切换橡皮擦模式</td>
+<td><kbd>7</kbd></td>
+<td>选中橡皮擦后再按：轨迹 ↔ 对象</td>
+</tr>
+<tr>
+<td>复制屏幕 / 白板 / 选中内容</td>
+<td><kbd>Ctrl</kbd> + <kbd>C</kbd></td>
+<td>有选中时复制选区，否则复制整屏/白板</td>
+</tr>
+<tr>
+<td>粘贴选中内容</td>
+<td><kbd>Ctrl</kbd> + <kbd>V</kbd></td>
+<td>—</td>
+</tr>
+<tr>
+<td>删除选中</td>
+<td><kbd>Delete</kbd> / <kbd>Backspace</kbd></td>
+<td>—</td>
+</tr>
+<tr>
+<td>撤销 / 重做</td>
+<td><kbd>Ctrl</kbd> + <kbd>Z</kbd> / <kbd>Y</kbd></td>
+<td>—</td>
+</tr>
+<tr>
+<td>调整线宽</td>
+<td><kbd>Ctrl</kbd> + 滚轮</td>
+<td>画笔、激光笔与形状共用；荧光笔/橡皮擦/文字与序号各自独立</td>
+</tr>
+<tr>
+<td>切换配色目标（描边 ↔ 填充）</td>
+<td><kbd>G</kbd></td>
+<td>矩形、椭圆；切换后用 <kbd>Q</kbd> / <kbd>E</kbd> 换色</td>
+</tr>
+<tr>
+<td>线型切换</td>
+<td><kbd>D</kbd> / <kbd>Shift</kbd> + <kbd>D</kbd></td>
+<td>实线 → 虚线 → 点线（<kbd>Shift</kbd> 反向）；画笔、直线、箭头、矩形、椭圆</td>
+</tr>
+<tr>
+<td>图形填充</td>
+<td><kbd>F</kbd> / <kbd>Shift</kbd> + <kbd>F</kbd></td>
+<td>仅边框 → 25% → 50% → 75% → 实色（<kbd>Shift</kbd> 反向）；矩形、椭圆；马赛克下按 <kbd>F</kbd> 切回颜色填充</td>
+</tr>
+<tr>
+<td>马赛克打码</td>
+<td><kbd>M</kbd></td>
+<td>矩形、椭圆改用框内桌面马赛克遮挡；按 <kbd>F</kbd> 切回颜色填充</td>
+</tr>
+<tr>
+<td>边框开关</td>
+<td><kbd>B</kbd></td>
+<td>有填充的矩形、椭圆（默认无边框）</td>
+</tr>
+<tr>
+<td>白板模式切换</td>
+<td><kbd>W</kbd></td>
+<td>—</td>
+</tr>
+<tr>
+<td>退出标注</td>
+<td><kbd>Esc</kbd></td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
 
 <details>
 <summary><strong>全部快捷键</strong></summary>
 
 #### 修饰键绘制
 
-| 绘制内容 | 快捷键 | 说明 |
-| :--- | :--- | :--- |
-| 当前工具（默认画笔） | 拖动 | — |
-| 直线 | <kbd>Alt</kbd> + 拖动 | 按设定步进角度吸附 |
-| 矩形 | <kbd>Ctrl</kbd> + 拖动 | — |
-| 正方形 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + 拖动 | — |
-| 椭圆 | <kbd>Shift</kbd> + 拖动 | — |
-| 正圆 | <kbd>Shift</kbd> + <kbd>Alt</kbd> + 拖动 | — |
-| 箭头 | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + 拖动 | — |
+<table width="100%">
+<thead>
+<tr>
+<th width="28%" align="left">绘制内容</th>
+<th width="27%" align="left">快捷键</th>
+<th width="45%" align="left">说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>当前工具（默认画笔）</td>
+<td>拖动</td>
+<td>—</td>
+</tr>
+<tr>
+<td>直线</td>
+<td><kbd>Alt</kbd> + 拖动</td>
+<td>按设定步进角度吸附</td>
+</tr>
+<tr>
+<td>矩形</td>
+<td><kbd>Ctrl</kbd> + 拖动</td>
+<td>—</td>
+</tr>
+<tr>
+<td>正方形</td>
+<td><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + 拖动</td>
+<td>—</td>
+</tr>
+<tr>
+<td>椭圆</td>
+<td><kbd>Shift</kbd> + 拖动</td>
+<td>—</td>
+</tr>
+<tr>
+<td>正圆</td>
+<td><kbd>Shift</kbd> + <kbd>Alt</kbd> + 拖动</td>
+<td>—</td>
+</tr>
+<tr>
+<td>箭头</td>
+<td><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + 拖动</td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
 
 #### 编辑、颜色与其他
 
-| 操作 | 快捷键 | 说明 |
-| :--- | :--- | :--- |
-| 选择 / 套索 / 全选 | <kbd>V</kbd> / <kbd>Ctrl</kbd> + <kbd>A</kbd> | 再按 <kbd>V</kbd> 切换套索（记住上次选择）；双击 <kbd>V</kbd> 全选（再次双击取消） |
-| 缩放 / 旋转选中项 | 拖动手柄 | <kbd>Shift</kbd> 吸附；<kbd>Alt</kbd> 从中心缩放；<kbd>Esc</kbd> 清空选中 |
-| 微调选中项位置 | 方向键 | 每次 1px；按住 <kbd>Shift</kbd> 为 10px |
-| 编辑 / 确认文字 | 双击文字 / <kbd>Ctrl</kbd> + <kbd>Enter</kbd> | 再次双击进入编辑；双击右键也可确认 |
-| 光标处新建文字 | 双击空白处 | 处于 <kbd>T</kbd>（文字）模式下 |
-| 序号切换 / 重置 | <kbd>N</kbd> / <kbd>Shift</kbd> + <kbd>N</kbd> | 再按 <kbd>N</kbd> 切换数字 ↔ 字母；<kbd>Shift</kbd> + <kbd>N</kbd> 重置计数 |
-| 上一个 / 下一个颜色 | <kbd>Q</kbd> / <kbd>E</kbd> | — |
-| 临时擦除 | 右键按住 | 松开恢复原工具 |
-| 重做（备用） | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd> | — |
+<table width="100%">
+<thead>
+<tr>
+<th width="28%" align="left">操作</th>
+<th width="27%" align="left">快捷键</th>
+<th width="45%" align="left">说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>选择 / 套索 / 全选</td>
+<td><kbd>V</kbd> / <kbd>Ctrl</kbd> + <kbd>A</kbd></td>
+<td>再按 <kbd>V</kbd> 切换套索（记住上次选择）；双击 <kbd>V</kbd> 全选（再次双击取消）</td>
+</tr>
+<tr>
+<td>缩放 / 旋转选中项</td>
+<td>拖动手柄</td>
+<td><kbd>Shift</kbd> 吸附；<kbd>Alt</kbd> 从中心缩放；<kbd>Esc</kbd> 清空选中</td>
+</tr>
+<tr>
+<td>微调选中项位置</td>
+<td>方向键</td>
+<td>每次 1px；按住 <kbd>Shift</kbd> 为 10px</td>
+</tr>
+<tr>
+<td>编辑 / 确认文字</td>
+<td>双击文字 / <kbd>Ctrl</kbd> + <kbd>Enter</kbd></td>
+<td>再次双击进入编辑；双击右键也可确认</td>
+</tr>
+<tr>
+<td>光标处新建文字</td>
+<td>双击空白处</td>
+<td>处于 <kbd>T</kbd>（文字）模式下</td>
+</tr>
+<tr>
+<td>序号切换 / 重置</td>
+<td><kbd>N</kbd> / <kbd>Shift</kbd> + <kbd>N</kbd></td>
+<td>再按 <kbd>N</kbd> 切换数字 ↔ 字母；<kbd>Shift</kbd> + <kbd>N</kbd> 重置计数</td>
+</tr>
+<tr>
+<td>上一个 / 下一个颜色</td>
+<td><kbd>Q</kbd> / <kbd>E</kbd></td>
+<td>—</td>
+</tr>
+<tr>
+<td>临时擦除</td>
+<td>右键按住</td>
+<td>松开恢复原工具</td>
+</tr>
+<tr>
+<td>重做（备用）</td>
+<td><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd></td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
 
 </details>
 
@@ -224,12 +518,37 @@ winget install --id 9N6623X973JV --source msstore
 <details>
 <summary><strong>查看档位说明</strong></summary>
 
-| 档位 | 含义 | 参考标准 |
-| :--- | :--- | :--- |
-| **支持者** Supporter | 任意形式的支持 | 任意金额，或一次性赞助 |
-| **同行者** Patron | 持续或较多的支持 | 累计 ≥ ¥50，或连续支持 3 个月 |
-| **守护者** Guardian | 长期或大额的支持 | 累计 ≥ ¥200，或连续支持 12 个月 |
-| **共创者** Co-creator | 代码、文档、翻译、设计、推广等贡献 | 有被合并的 PR 或其他有效贡献 |
+<table width="100%">
+<thead>
+<tr>
+<th width="28%" align="left">档位</th>
+<th width="27%" align="left">含义</th>
+<th width="45%" align="left">参考标准</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>支持者</strong> Supporter</td>
+<td>任意形式的支持</td>
+<td>任意金额，或一次性赞助</td>
+</tr>
+<tr>
+<td><strong>同行者</strong> Patron</td>
+<td>持续或较多的支持</td>
+<td>累计 ≥ ¥50，或连续支持 3 个月</td>
+</tr>
+<tr>
+<td><strong>守护者</strong> Guardian</td>
+<td>长期或大额的支持</td>
+<td>累计 ≥ ¥200，或连续支持 12 个月</td>
+</tr>
+<tr>
+<td><strong>共创者</strong> Co-creator</td>
+<td>代码、文档、翻译、设计、推广等贡献</td>
+<td>有被合并的 PR 或其他有效贡献</td>
+</tr>
+</tbody>
+</table>
 
 - 金额与时长只是参考标准，会按实际情况调整，也可以不公开金额。
 - 名单维护在 [`src/data/sponsors.json`](./src/data/sponsors.json)；共创者由 GitHub Contributors 自动同步。

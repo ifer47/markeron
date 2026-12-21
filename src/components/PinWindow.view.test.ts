@@ -9,6 +9,12 @@ let app: App | null = null
 let host: HTMLDivElement
 const setSize = vi.fn()
 const setPosition = vi.fn()
+const startDragging = vi.fn()
+const closePin = vi.fn()
+let mockScale = 1
+let mockOuterPhysical = { x: 200, y: 150 }
+/** When set, the window position is only answered once this settles. */
+let outerGate: Promise<void> | null = null
 const menuCalls: Array<Record<string, unknown>> = []
 const mockImage = { width: 600, height: 400 }
 const originalWidth = window.innerWidth
@@ -28,6 +34,11 @@ beforeEach(() => {
   mockWindows('pin-1')
   setSize.mockClear()
   setPosition.mockClear()
+  startDragging.mockClear()
+  closePin.mockClear()
+  mockScale = 1
+  mockOuterPhysical = { x: 200, y: 150 }
+  outerGate = null
   menuCalls.length = 0
   mockImage.width = 600
   mockImage.height = 400
@@ -46,12 +57,16 @@ beforeEach(() => {
       if (command === 'get_pin_data_url') return 'data:image/png;base64,AAAA'
       if (command === 'show_pin_window') return null
       if (command === 'pin_copy' || command === 'pin_save') return null
+      if (command === 'pin_close') return closePin()
       if (command === 'pin_show_menu') {
         menuCalls.push(args as Record<string, unknown>)
         return null
       }
-      if (command === 'plugin:window|outer_position') return { x: 200, y: 150 }
-      if (command === 'plugin:window|scale_factor') return 1
+      if (command === 'plugin:window|outer_position') {
+        const outer = mockOuterPhysical
+        return outerGate ? outerGate.then(() => outer) : outer
+      }
+      if (command === 'plugin:window|scale_factor') return mockScale
       if (command === 'plugin:window|set_size') {
         setSize(args)
         const size = (args as { value?: { size?: { width: number; height: number } } } | undefined)?.value?.size
@@ -70,6 +85,7 @@ beforeEach(() => {
       }
       if (command === 'plugin:window|set_position') return setPosition(args)
       if (command === 'plugin:window|set_focus') return null
+      if (command === 'plugin:window|start_dragging') return startDragging()
       return null
     },
     { shouldMockEvents: true },
@@ -372,4 +388,381 @@ it('keeps the state badge on short wide pins instead of dropping it', async () =
   } finally {
     vi.useRealTimers()
   }
+})
+
+type PointerInit = MouseEventInit & { pointerType?: string; pointerId?: number }
+
+/** Press at client (100, 80) with the window at screen (200, 150), unless overridden. */
+function pointer(type: string, options: PointerInit = {}) {
+  const buttons = options.buttons ?? (type === 'pointerup' ? 0 : 1)
+  const event = new PointerEvent(type, {
+    bubbles: true,
+    cancelable: true,
+    button: 0,
+    pointerId: 7,
+    pointerType: 'pen',
+    clientX: 100,
+    clientY: 80,
+    screenX: 300,
+    screenY: 230,
+    ...options,
+    buttons,
+  })
+  // jsdom reports `buttons` as 0 on synthetic pointer events.
+  Object.defineProperty(event, 'buttons', { value: buttons })
+  root().dispatchEvent(event)
+}
+
+function lastPositionPhysical() {
+  return setPosition.mock.calls.at(-1)?.[0].value.position
+}
+
+it('moves the window itself for a pen drag instead of starting an OS drag', async () => {
+  await waitForLayout()
+
+  pointer('pointerdown')
+  pointer('pointermove', { clientX: 130, clientY: 100, screenX: 330, screenY: 250 })
+
+  // The OS move loop follows the mouse button, which a pen never presses.
+  await vi.waitFor(() => expect(setPosition).toHaveBeenCalled())
+  expect(startDragging).not.toHaveBeenCalled()
+  // Window started at (200, 150); the pen travelled 30 right and 20 down.
+  expect(lastPositionPhysical()).toMatchObject({ x: 230, y: 170 })
+
+  pointer('pointermove', { clientX: 100, clientY: 80, screenX: 360, screenY: 210 })
+  await vi.waitFor(() => expect(lastPositionPhysical()).toMatchObject({ x: 260, y: 130 }))
+})
+
+it('lands a pen drag on the point where the pen lifted', async () => {
+  await waitForLayout()
+
+  pointer('pointerdown')
+  pointer('pointermove', { screenX: 320, screenY: 240, clientX: 120, clientY: 90 })
+  await vi.waitFor(() => expect(setPosition).toHaveBeenCalled())
+  // Reported and lifted within one frame: the move must not be dropped.
+  pointer('pointermove', { screenX: 400, screenY: 300, clientX: 100, clientY: 80 })
+  pointer('pointerup', { screenX: 400, screenY: 300, clientX: 100, clientY: 80 })
+
+  await vi.waitFor(() => expect(lastPositionPhysical()).toMatchObject({ x: 300, y: 220 }))
+
+  // The drag is over: a hovering pen no longer moves the pin.
+  const calls = setPosition.mock.calls.length
+  pointer('pointermove', { screenX: 500, screenY: 400, buttons: 0 })
+  await waitForLayout()
+  expect(setPosition).toHaveBeenCalledTimes(calls)
+})
+
+it('follows the pen when WebView2 reports no screen position for it', async () => {
+  await waitForLayout()
+  Object.defineProperty(window, 'screenX', { configurable: true, value: 200 })
+  Object.defineProperty(window, 'screenY', { configurable: true, value: 150 })
+  try {
+    pointer('pointerdown', { screenX: 0, screenY: 0 })
+    pointer('pointermove', { clientX: 140, clientY: 110, screenX: 0, screenY: 0 })
+
+    // Screen (0, 0) would throw the pin to the corner; the window origin stands in.
+    await vi.waitFor(() => expect(lastPositionPhysical()).toMatchObject({ x: 240, y: 180 }))
+  } finally {
+    Object.defineProperty(window, 'screenX', { configurable: true, value: 0 })
+    Object.defineProperty(window, 'screenY', { configurable: true, value: 0 })
+  }
+})
+
+it('does not turn a pen tap into a drag', async () => {
+  await waitForLayout()
+
+  pointer('pointerdown')
+  pointer('pointermove', { clientX: 102, clientY: 81, screenX: 302, screenY: 231 })
+  pointer('pointerup', { clientX: 102, clientY: 81, screenX: 302, screenY: 231 })
+  await waitForLayout()
+
+  expect(setPosition).not.toHaveBeenCalled()
+  expect(startDragging).not.toHaveBeenCalled()
+})
+
+it('keeps a locked pin in place under a pen', async () => {
+  await waitForLayout()
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true, cancelable: true }))
+  await nextTick()
+
+  pointer('pointerdown')
+  pointer('pointermove', { clientX: 160, clientY: 120, screenX: 360, screenY: 270 })
+  await waitForLayout()
+
+  expect(setPosition).not.toHaveBeenCalled()
+  expect(startDragging).not.toHaveBeenCalled()
+})
+
+it('still hands a mouse drag to the OS', async () => {
+  await waitForLayout()
+
+  pointer('pointerdown', { pointerType: 'mouse' })
+  pointer('pointermove', { pointerType: 'mouse', clientX: 130, clientY: 100, screenX: 330, screenY: 250 })
+
+  await vi.waitFor(() => expect(startDragging).toHaveBeenCalledOnce())
+  expect(setPosition).not.toHaveBeenCalled()
+})
+
+/** Long enough for a scheduled frame to run, so "nothing moved" is not a race. */
+async function settleFrames() {
+  await new Promise((resolve) => setTimeout(resolve, 50))
+}
+
+function click(type: 'click' | 'dblclick') {
+  root().dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }))
+}
+
+it('does not jump when a second finger lands on the pin', async () => {
+  await waitForLayout()
+  const first = { pointerType: 'touch', pointerId: 11 }
+  const second = { pointerType: 'touch', pointerId: 12 }
+
+  pointer('pointerdown', { ...first, clientX: 50, clientY: 50, screenX: 250, screenY: 200 })
+  pointer('pointerdown', { ...second, clientX: 300, clientY: 200, screenX: 500, screenY: 350 })
+  // One pixel of travel must not be measured against the other finger's press.
+  pointer('pointermove', { ...first, clientX: 51, clientY: 50, screenX: 251, screenY: 200 })
+  await settleFrames()
+  expect(setPosition).not.toHaveBeenCalled()
+
+  // The finger that pressed last drags, from its own press point.
+  pointer('pointermove', { ...second, clientX: 330, clientY: 220, screenX: 530, screenY: 370 })
+  await vi.waitFor(() => expect(lastPositionPhysical()).toMatchObject({ x: 230, y: 170 }))
+})
+
+it('keeps dragging when focus flickers during a pen drag', async () => {
+  await waitForLayout()
+  pointer('pointerdown')
+  pointer('pointermove', { clientX: 130, clientY: 100, screenX: 330, screenY: 250 })
+  await vi.waitFor(() => expect(lastPositionPhysical()).toMatchObject({ x: 230, y: 170 }))
+
+  // Taking focus on the press makes the WebView report a blur and a focus again.
+  await emit('tauri://blur')
+  await emit('tauri://focus')
+  pointer('pointermove', { clientX: 100, clientY: 80, screenX: 400, screenY: 300 })
+
+  await vi.waitFor(() => expect(lastPositionPhysical()).toMatchObject({ x: 300, y: 220 }))
+})
+
+it('hands the pin to a new press from another pointer', async () => {
+  await waitForLayout()
+  pointer('pointerdown')
+  pointer('pointermove', { clientX: 130, clientY: 100, screenX: 330, screenY: 250 })
+  await vi.waitFor(() => expect(lastPositionPhysical()).toMatchObject({ x: 230, y: 170 }))
+  mockOuterPhysical = { x: 230, y: 170 }
+
+  const finger = { pointerType: 'touch', pointerId: 21 }
+  pointer('pointerdown', { ...finger, clientX: 400, clientY: 300, screenX: 630, screenY: 470 })
+  const calls = setPosition.mock.calls.length
+
+  // The pen no longer moves the pin, even if its release never arrived.
+  pointer('pointermove', { clientX: 100, clientY: 80, screenX: 500, screenY: 400 })
+  await settleFrames()
+  expect(setPosition).toHaveBeenCalledTimes(calls)
+
+  // The finger drags it from where it is, measured from its own press.
+  pointer('pointermove', { ...finger, clientX: 430, clientY: 320, screenX: 660, screenY: 490 })
+  await vi.waitFor(() => expect(lastPositionPhysical()).toMatchObject({ x: 260, y: 190 }))
+  expect(startDragging).not.toHaveBeenCalled()
+})
+
+it('drops a position the pen reported just before another press', async () => {
+  await waitForLayout()
+  pointer('pointerdown')
+  pointer('pointermove', { clientX: 130, clientY: 100, screenX: 330, screenY: 250 })
+  await vi.waitFor(() => expect(lastPositionPhysical()).toMatchObject({ x: 230, y: 170 }))
+  const calls = setPosition.mock.calls.length
+
+  // Reported and interrupted within one frame: the interruption wins.
+  pointer('pointermove', { clientX: 100, clientY: 80, screenX: 500, screenY: 400 })
+  pointer('pointerdown', { pointerType: 'mouse', pointerId: 1 })
+  await settleFrames()
+  expect(setPosition).toHaveBeenCalledTimes(calls)
+})
+
+it('ends a pen drag when a toolbar button is pressed', async () => {
+  await waitForLayout()
+  pointer('pointerdown')
+  pointer('pointermove', { clientX: 130, clientY: 100, screenX: 330, screenY: 250 })
+  await vi.waitFor(() => expect(lastPositionPhysical()).toMatchObject({ x: 230, y: 170 }))
+  const calls = setPosition.mock.calls.length
+
+  // The toolbar keeps its presses from the pin, but they still end a drag.
+  const button = host.querySelector('.pin-action') as HTMLElement
+  button.dispatchEvent(
+    new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1, pointerType: 'mouse' }),
+  )
+  pointer('pointermove', { clientX: 100, clientY: 80, screenX: 500, screenY: 400 })
+  await settleFrames()
+  expect(setPosition).toHaveBeenCalledTimes(calls)
+})
+
+it('ends a pen drag when the wheel zooms the pin', async () => {
+  await waitForLayout()
+  pointer('pointerdown')
+  pointer('pointermove', { clientX: 130, clientY: 100, screenX: 330, screenY: 250 })
+  await vi.waitFor(() => expect(lastPositionPhysical()).toMatchObject({ x: 230, y: 170 }))
+
+  // No release is needed first: this is also how a drag that lost its release is freed.
+  wheel({ deltaY: -100 })
+  await vi.waitFor(() => expect(setSize).toHaveBeenCalledOnce())
+  await vi.waitFor(() => expect(setPosition).toHaveBeenCalledTimes(2))
+
+  // The zoom placed the pin; the old drag must not move it again.
+  pointer('pointermove', { clientX: 100, clientY: 80, screenX: 500, screenY: 400 })
+  await settleFrames()
+  expect(setPosition).toHaveBeenCalledTimes(2)
+})
+
+it('ends a pen drag when a key acts on the pin, but not for a bare modifier', async () => {
+  await waitForLayout()
+  const key = (name: string) =>
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }))
+  pointer('pointerdown')
+  pointer('pointermove', { clientX: 130, clientY: 100, screenX: 330, screenY: 250 })
+  await vi.waitFor(() => expect(lastPositionPhysical()).toMatchObject({ x: 230, y: 170 }))
+
+  // Pen tablets map side buttons to modifiers; holding one keeps the drag.
+  key('Control')
+  pointer('pointermove', { clientX: 100, clientY: 80, screenX: 340, screenY: 250 })
+  await vi.waitFor(() => expect(lastPositionPhysical()).toMatchObject({ x: 240, y: 170 }))
+
+  key('+')
+  await vi.waitFor(() => expect(setSize).toHaveBeenCalledOnce())
+  await settleFrames()
+  const calls = setPosition.mock.calls.length
+  pointer('pointermove', { clientX: 100, clientY: 80, screenX: 500, screenY: 400 })
+  await settleFrames()
+  expect(setPosition).toHaveBeenCalledTimes(calls)
+})
+
+it('lets a new press drag the pin after a drag that never saw its release', async () => {
+  await waitForLayout()
+  pointer('pointerdown')
+  pointer('pointermove', { clientX: 130, clientY: 100, screenX: 330, screenY: 250 })
+  await vi.waitFor(() => expect(lastPositionPhysical()).toMatchObject({ x: 230, y: 170 }))
+
+  // A capture hid the pin mid-drag; the pen comes back as a new pointer.
+  pointer('pointerdown', { pointerId: 8 })
+  pointer('pointermove', { pointerId: 8, clientX: 110, clientY: 80, screenX: 310, screenY: 230 })
+  await vi.waitFor(() => expect(lastPositionPhysical()).toMatchObject({ x: 210, y: 150 }))
+  expect(startDragging).not.toHaveBeenCalled()
+})
+
+it('sends window moves one at a time so the last position wins', async () => {
+  await waitForLayout()
+  let release: () => void = () => {}
+  setPosition.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        release = resolve
+      }),
+  )
+
+  pointer('pointerdown')
+  pointer('pointermove', { clientX: 110, clientY: 80, screenX: 310, screenY: 230 })
+  await vi.waitFor(() => expect(setPosition).toHaveBeenCalledOnce())
+
+  // Two more samples and the lift while the first move is still on its way.
+  pointer('pointermove', { screenX: 350, screenY: 230 })
+  await settleFrames()
+  pointer('pointermove', { screenX: 380, screenY: 240 })
+  pointer('pointerup', { screenX: 380, screenY: 240 })
+  await settleFrames()
+  expect(setPosition).toHaveBeenCalledOnce()
+
+  release()
+  await vi.waitFor(() => expect(setPosition).toHaveBeenCalledTimes(2))
+  expect(lastPositionPhysical()).toMatchObject({ x: 280, y: 160 })
+})
+
+it('converts pen travel with the window scale factor', async () => {
+  await waitForLayout()
+  mockScale = 1.5
+
+  pointer('pointerdown')
+  pointer('pointermove', { clientX: 130, clientY: 100, screenX: 330, screenY: 250 })
+
+  // 30 logical px right and 20 down are 45 and 30 physical px at 150%.
+  await vi.waitFor(() => expect(lastPositionPhysical()).toMatchObject({ x: 245, y: 180 }))
+})
+
+it('grabs the pin again under the pen after a monitor scale change', async () => {
+  await waitForLayout()
+  pointer('pointerdown')
+  pointer('pointermove', { clientX: 130, clientY: 100, screenX: 330, screenY: 250 })
+  await vi.waitFor(() => expect(lastPositionPhysical()).toMatchObject({ x: 230, y: 170 }))
+
+  // The pin crossed onto a 200% monitor: it came to rest somewhere else, and the
+  // pen's screen position is now measured on that monitor's terms.
+  let answer: () => void = () => {}
+  mockOuterPhysical = { x: 2000, y: 100 }
+  mockScale = 2
+  outerGate = new Promise<void>((resolve) => {
+    answer = resolve
+  })
+  await emit('tauri://scale-change', { scaleFactor: 2, size: { width: 1248, height: 848 } })
+  const calls = setPosition.mock.calls.length
+
+  // Travel measured across the change would throw the pin hundreds of pixels.
+  const after = { clientX: 160, clientY: 90, screenX: 1180, screenY: 140 }
+  pointer('pointermove', after)
+  await settleFrames()
+  expect(setPosition).toHaveBeenCalledTimes(calls)
+
+  answer()
+  await settleFrames()
+  // The pen is 60 right of and 10 below the point it grabbed (100, 80); at 200%
+  // the window moves 120 and 20 from where it rests to put that point back.
+  pointer('pointermove', after)
+  await vi.waitFor(() => expect(lastPositionPhysical()).toMatchObject({ x: 2120, y: 120 }))
+
+  // From there on the pen is followed at the new scale.
+  pointer('pointermove', { clientX: 100, clientY: 80, screenX: 1190, screenY: 140 })
+  await vi.waitFor(() => expect(lastPositionPhysical()).toMatchObject({ x: 2140, y: 120 }))
+})
+
+it('leaves the pin in place when the pen hovers back after a lost release', async () => {
+  await waitForLayout()
+  pointer('pointerdown')
+  pointer('pointermove', { clientX: 130, clientY: 100, screenX: 330, screenY: 250 })
+  await vi.waitFor(() => expect(lastPositionPhysical()).toMatchObject({ x: 230, y: 170 }))
+  await settleFrames()
+  const calls = setPosition.mock.calls.length
+
+  // The last point was sent long ago; ending the drag must not send it again.
+  pointer('pointermove', { buttons: 0, clientX: 300, clientY: 200, screenX: 500, screenY: 350 })
+  await settleFrames()
+  expect(setPosition).toHaveBeenCalledTimes(calls)
+})
+
+it('does not close the pin when two quick pen drags read as a double-click', async () => {
+  await waitForLayout()
+  const far = { clientX: 130, clientY: 100, screenX: 330, screenY: 250 }
+
+  pointer('pointerdown')
+  pointer('pointermove', far)
+  pointer('pointerup', far)
+  click('click')
+  pointer('pointerdown')
+  pointer('pointermove', far)
+  pointer('pointerup', far)
+  click('click')
+  click('dblclick')
+  await settleFrames()
+  expect(closePin).not.toHaveBeenCalled()
+
+  // A drag followed by one tap is not a double-tap either.
+  pointer('pointerdown')
+  pointer('pointerup')
+  click('click')
+  click('dblclick')
+  await settleFrames()
+  expect(closePin).not.toHaveBeenCalled()
+
+  // Two plain taps still close the pin.
+  pointer('pointerdown')
+  pointer('pointerup')
+  click('click')
+  click('dblclick')
+  await vi.waitFor(() => expect(closePin).toHaveBeenCalledOnce())
 })

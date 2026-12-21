@@ -136,6 +136,23 @@ export function anchoredPinPosition(args: {
 }
 
 /**
+ * Top-left of a pin window that follows a pen or touch pointer, in physical pixels:
+ * where the window was, plus the pointer's travel since then.
+ */
+export function draggedPinPosition(args: {
+  startWindowPhysical: PinPoint
+  startPointerLogical: PinPoint
+  pointerLogical: PinPoint
+  deviceScale: number
+}): PinPoint {
+  const scale = safeScale(args.deviceScale)
+  return {
+    x: Math.round(args.startWindowPhysical.x + (args.pointerLogical.x - args.startPointerLogical.x) * scale),
+    y: Math.round(args.startWindowPhysical.y + (args.pointerLogical.y - args.startPointerLogical.y) * scale),
+  }
+}
+
+/**
  * Symmetric transparent margin needed so the native window is at least as
  * large as a toolbar box even when the image is smaller than the toolbar.
  * The toolbar is clamped against the window edge in CSS, so it may overlap

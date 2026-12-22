@@ -98,6 +98,8 @@ cargo build --manifest-path src-tauri/Cargo.toml
 
 ## Agent defaults
 
+- On Windows, if a running MarkerOn dev instance locks the default build output, you may close it without asking and retry in the default Cargo target directory. First verify its executable path matches this checkout's `src-tauri/target/debug/markeron.exe`. Leave installed copies and other checkouts running. Avoid a fresh temporary target directory for this lock.
+
 - **Do not** manually bump versions, create tags, or write release notes — use `npm run release -- patch` (or `minor` / `major`) ([release skill](./.agents/skills/release/SKILL.md)).
 - **Do not** use Tailwind opacity classes for borders, text, or backgrounds — use semantic classes in `src/style.css` ([skill](./.agents/skills/cross-platform-tauri-ui/SKILL.md)).
 - **Do not** add UI strings in only one locale — sync `en.ts` and `zh-CN.ts`, and update `i18n.rs` for tray/system strings ([skill](./.agents/skills/i18n/SKILL.md)).

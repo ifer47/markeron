@@ -481,6 +481,11 @@ fn clamp_toolbar_to_overlay_monitor(app: &AppHandle) {
         .get_webview_window("overlay")
         .and_then(|w| w.scale_factor().ok())
         .unwrap_or(1.0);
+    // Windows positions and monitor origins share the physical desktop. Convert both
+    // with the destination scale, even if the toolbar still lives on another screen.
+    #[cfg(windows)]
+    let toolbar_scale = overlay_scale;
+    #[cfg(not(windows))]
     let toolbar_scale = window.scale_factor().unwrap_or(overlay_scale);
 
     let Ok(pos) = window.outer_position() else {

@@ -651,6 +651,8 @@ async function openToolbarPopupAtPointer(): Promise<void> {
   } catch {
     // non-fatal for positioning; still log client-side coords
   }
+  // Esc or a canvas press can close the popup while positioning IPC is pending.
+  if (!showToolbarPopup.value || toolbarPinned.value) return
   const { left, top } = toolbarPopupScreenPosition(pointerX, pointerY, panelW, panelH, monitorBounds, {
     width: window.innerWidth * cssToLogical,
     height: window.innerHeight * cssToLogical,
@@ -2211,14 +2213,15 @@ function onPointerUp(e: PointerEvent) {
   }
 
   if (isMarqueeSelecting) {
-    finishMarqueeSelection(e.clientX, e.clientY)
+    if (e.type === 'pointercancel') cancelMarqueeSelection()
+    else finishMarqueeSelection(e.clientX, e.clientY)
     stopPenRawUpdates()
     markPointerInteractionEnded()
     resetPointerGestureState()
     return
   }
 
-  finishDrawingStroke(e, true)
+  finishDrawingStroke(e, e.type !== 'pointercancel')
 }
 
 /**
@@ -3117,11 +3120,29 @@ watch(
   () => syncOverlayStateToToolbar(),
 )
 
+function onWindowBlur() {
+  pointerPressEpoch++
+  resetCopyModifierState()
+  finishActivePointerInteraction()
+}
+
 function onKeyDown(e: KeyboardEvent) {
+  if (e.isComposing || e.keyCode === 229 || (e.key === 'Escape' && e.repeat)) return
   if (props.captureActive || hideUiForCapture.value) return
   if (eyedropperTarget.value && e.key === 'Escape') {
     e.preventDefault()
     eyedropperTarget.value = null
+    return
+  }
+  if (
+    e.key === 'Escape' &&
+    showToolbarPopup.value &&
+    !toolbarPinned.value &&
+    !showQuickColors.value &&
+    !textBoxPos.value
+  ) {
+    e.preventDefault()
+    void setToolbarPopupVisible(false)
     return
   }
   if (zoomActive.value && handleZoomKeyDown(e)) return
@@ -3132,7 +3153,7 @@ function onKeyDown(e: KeyboardEvent) {
 
 /** Zoom-owned keys; returns true when the key must not reach the drawing shortcuts. */
 function handleZoomKeyDown(e: KeyboardEvent): boolean {
-  if (zoomExiting || (e.key === 'Escape' && e.repeat)) return true
+  if (zoomExiting) return true
   const toolDef = e.key.length === 1 ? TOOL_DEFS.find((def) => def.key === e.key.toUpperCase()) : undefined
   const intent = zoomKeyIntent(e, {
     phase: zoomPhase.value,
@@ -3211,6 +3232,7 @@ function resolveThemePref(general?: AppConfig['general']): ThemePreference {
 onMounted(async () => {
   void scheduleOverlayResize()
   window.addEventListener('resize', debouncedResize)
+  window.addEventListener('blur', onWindowBlur)
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('keyup', onKeyUp)
   watchDpr()
@@ -3591,6 +3613,7 @@ onUnmounted(() => {
   flushPersistDrawingStyle()
   dprMediaQuery?.removeEventListener('change', onDprChange)
   dprMediaQuery = null
+  window.removeEventListener('blur', onWindowBlur)
   window.removeEventListener('keydown', onKeyDown)
   window.removeEventListener('keyup', onKeyUp)
   if (hoverRafId !== null) {

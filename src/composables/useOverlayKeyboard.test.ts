@@ -146,6 +146,18 @@ describe('useOverlayKeyboard', () => {
   })
 
   describe('tool switching', () => {
+    it.each([{ ctrlKey: true }, { altKey: true }, { metaKey: true }, { repeat: true }])(
+      'ignores tool and mode shortcuts with %o',
+      (mods) => {
+        const initial = ctx.currentTool.value
+        for (const k of ['2', 't', 'n', 'w', 'x', ' ']) handler(key(k, mods))
+        expect(ctx.currentTool.value).toBe(initial)
+        expect(actions.calls.enterWhiteboardMode).toHaveLength(0)
+        expect(actions.calls.togglePenetrationMode).toHaveLength(0)
+        expect(actions.calls.toggleToolbarPopupVisible).toHaveLength(0)
+      },
+    )
+
     it('key 2 selects highlighter', () => {
       handler(key('2'))
       expect(ctx.currentTool.value).toBe('highlighter')

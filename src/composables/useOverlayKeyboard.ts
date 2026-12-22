@@ -117,7 +117,7 @@ const ARROW_NUDGE: Record<string, readonly [number, number] | undefined> = {
 
 /** Mod+C without Shift — used when the toolbar window has OS focus (overlay never sees the chord). */
 export function isCopyShortcut(e: KeyboardEvent): boolean {
-  if (!modDown(e) || e.shiftKey) return false
+  if (!modDown(e) || e.shiftKey || e.altKey) return false
   return e.key === 'c' || e.key === 'C'
 }
 
@@ -227,6 +227,11 @@ export function createKeyDownHandler(ctx: KeyboardContext, actions: KeyboardActi
       !ctx.showQuickColors.value &&
       !ctx.textBoxPos.value
     if (!plainSelectAllKey) resetSelectAllPress()
+
+    // Leave system chords alone. Keep repeat for nudging, undo and color cycling.
+    const plainToolKey = /^[1-8qetnwvxd ]$/i.test(e.key) || e.code === 'Backquote'
+    if (plainToolKey && (e.altKey || e.ctrlKey || e.metaKey) && !isPasteShortcut(e)) return
+    if (plainToolKey && e.repeat && !/^[qe]$/i.test(e.key)) return
 
     // Prevent Alt key from triggering system menu focus
     if (e.key === 'Alt') {

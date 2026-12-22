@@ -970,6 +970,17 @@ describe('pen hover after lift', () => {
     native.diagnostics = []
   }
 
+  it('commits a pen stroke on window blur and accepts a fresh press', async () => {
+    await activatePen()
+    await pointerDown({ ...pen, pressure: 0.8 })
+    window.dispatchEvent(new Event('blur'))
+    await settle()
+    expect(native.state?.canClear).toBe(true)
+    await pointerDown({ ...pen, pressure: 0.8 })
+    await pointerUp({ ...pen })
+    expect(strokeEndPointCounts()).toHaveLength(1)
+  })
+
   it('keeps contact samples and commits them on pointerup', async () => {
     await activatePen()
     await pointerDown({ ...pen, pressure: 0.8 })
@@ -1344,6 +1355,22 @@ describe('static zoom (issue #92)', () => {
     await key({ key: 'Escape' })
     expect(zoomLayer()).toBeNull()
     expect(callsOf('zoom_finish').map((call) => call.payload)).toEqual([{ restoreMode: 'hidden' }])
+  })
+
+  it('closes a pending toolbar popup on Escape without leaving drawing', async () => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ' }))
+    await key({ key: 'Escape' })
+    expect(callsOf('set_toolbar_popup').map((call) => (call.payload as { visible: boolean }).visible)).toEqual([false])
+    expect(callsOf('exit_drawing')).toHaveLength(0)
+  })
+
+  it('leaves Escape to the input method during composition', async () => {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    await key({ key: 'Escape', isComposing: true })
+    expect(callsOf('exit_drawing')).toHaveLength(0)
   })
 
   it('copies the magnified view, not the desktop under it', async () => {

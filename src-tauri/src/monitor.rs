@@ -298,6 +298,20 @@ mod tests {
     }
 
     #[test]
+    fn toolbar_on_negative_origin_monitor_preserves_margin_for_oversized_panel() {
+        let monitor = MonitorLogicalBounds {
+            left: -1280.0,
+            top: -720.0,
+            width: 1280.0,
+            height: 720.0,
+        };
+        assert_eq!(
+            clamp_logical_position_to_monitor(100.0, 100.0, 272.0, 800.0, &monitor, 8.0),
+            (-280.0, -712.0)
+        );
+    }
+
+    #[test]
     fn clamp_logical_position_limits_right_edge() {
         let monitor = MonitorLogicalBounds {
             left: 0.0,

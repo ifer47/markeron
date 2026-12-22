@@ -555,7 +555,7 @@ const {
   canRedo,
   canClear,
   clearAll,
-  exportAsDataURL,
+  exportClipboardPng,
   exportCaptureInkLayer,
   prepareExportBackground,
   hardReset,
@@ -3221,6 +3221,18 @@ function onKeyUp(e: KeyboardEvent) {
 }
 
 const unlisteners: UnlistenFn[] = []
+let disposed = false
+
+// Native event registrations are independent. Do not serialize overlay startup on
+// every IPC round trip, and release a late subscription if its window already closed.
+function registerListener(subscription: Promise<UnlistenFn>) {
+  void subscription
+    .then((unlisten) => {
+      if (disposed) unlisten()
+      else unlisteners.push(unlisten)
+    })
+    .catch((error) => console.error('Overlay listener registration failed:', error))
+}
 let currentTheme: ThemePreference = 'dark'
 let stopThemeWatch: (() => void) | null = null
 
@@ -3238,19 +3250,19 @@ onMounted(async () => {
   watchDpr()
 
   const overlayWindow = getCurrentWindow()
-  unlisteners.push(
-    await overlayWindow.onResized(() => {
+  registerListener(
+    overlayWindow.onResized(() => {
       debouncedResize()
     }),
   )
-  unlisteners.push(
-    await overlayWindow.onScaleChanged(() => {
+  registerListener(
+    overlayWindow.onScaleChanged(() => {
       watchDpr()
       debouncedResize()
     }),
   )
-  unlisteners.push(
-    await listen('overlay-geometry-changed', () => {
+  registerListener(
+    listen('overlay-geometry-changed', () => {
       // 50ms/200ms pulses must not drop overlayLayoutReady or wipe canvases
       // when DPI has already settled (would flash ink on the first stroke).
       if (overlayLayoutReady.value && overlayCanvasMatchesLayout()) return
@@ -3285,14 +3297,16 @@ onMounted(async () => {
     guideLinesEnabled.value = cfg.general?.guideLines ?? false
     currentTheme = resolveThemePref(cfg.general)
     await applyTheme(currentTheme)
+    if (disposed) return
     stopThemeWatch = watchSystemTheme(() => currentTheme)
   } catch (error) {
     console.error('Failed to get initial config:', error)
   }
 
+  if (disposed) return
   // Listen to config changes
-  unlisteners.push(
-    await listen<AppConfig>('config-changed', (event) => {
+  registerListener(
+    listen<AppConfig>('config-changed', (event) => {
       applyDragModeFromConfig(event.payload.general)
       applyToolbarFromConfig(event.payload.general)
       applyDefaultEntryFromConfig(event.payload.general)
@@ -3318,8 +3332,8 @@ onMounted(async () => {
     }),
   )
 
-  unlisteners.push(
-    await listen(OVERLAY_STATE_REQUEST_EVENT, () => {
+  registerListener(
+    listen(OVERLAY_STATE_REQUEST_EVENT, () => {
       syncOverlayStateToToolbar()
     }),
   )
@@ -3389,8 +3403,8 @@ onMounted(async () => {
       capturePrepareInFlight = false
     }
   }
-  unlisteners.push(
-    await listen('capture-prepare', () => {
+  registerListener(
+    listen('capture-prepare', () => {
       void submitCaptureInk()
     }),
   )
@@ -3401,8 +3415,8 @@ onMounted(async () => {
   unlisteners.push(() => {
     window.removeEventListener('marketon-capture-prepare', onDomCapturePrepare)
   })
-  unlisteners.push(
-    await listen('capture-ended', () => {
+  registerListener(
+    listen('capture-ended', () => {
       hideUiForCapture.value = false
       zoomExitRestoring.value = false
       clearLocalCaptureFrame()
@@ -3413,8 +3427,8 @@ onMounted(async () => {
     }),
   )
 
-  unlisteners.push(
-    await listen<string>('overlay-mode-changed', (event) => {
+  registerListener(
+    listen<string>('overlay-mode-changed', (event) => {
       const mode = event.payload as OverlaySessionMode
       const previousMode = lastOverlayMode
       lastOverlayMode = mode
@@ -3506,14 +3520,14 @@ onMounted(async () => {
     }),
   )
 
-  unlisteners.push(
-    await listen<ToolbarAction>(TOOLBAR_ACTION_EVENT, (event) => {
+  registerListener(
+    listen<ToolbarAction>(TOOLBAR_ACTION_EVENT, (event) => {
       void handleToolbarAction(event.payload)
     }),
   )
 
-  unlisteners.push(
-    await listen<boolean>('clear-drawing', (event) => {
+  registerListener(
+    listen<boolean>('clear-drawing', (event) => {
       // Finish in-progress stroke/drag so clearAll is not a no-op on an empty history
       // (first stroke still in currentAction) and pointer state is not left stuck.
       if (event.payload === true) {
@@ -3533,8 +3547,8 @@ onMounted(async () => {
     }),
   )
 
-  unlisteners.push(
-    await listen<{ restoreMode?: string }>('zoom-toggle', (event) => {
+  registerListener(
+    listen<{ restoreMode?: string }>('zoom-toggle', (event) => {
       if (zoomActive.value || zoomEntryPending.value) {
         logActionEvent('zoom exit requested', { reason: 'global-shortcut' })
         void exitZoom('shortcut')
@@ -3545,31 +3559,31 @@ onMounted(async () => {
     }),
   )
 
-  unlisteners.push(
-    await listen('toolbar-window-closed', () => {
+  registerListener(
+    listen('toolbar-window-closed', () => {
       toolbarPanelHovered.value = false
       toolbarPanelDragging.value = false
       showToolbarPopup.value = false
     }),
   )
 
-  unlisteners.push(
-    await listen<PinHover>(PIN_HOVER_EVENT, ({ payload: { label, hovered } }) => {
+  registerListener(
+    listen<PinHover>(PIN_HOVER_EVENT, ({ payload: { label, hovered } }) => {
       if (hovered) hoveredPin.value = label
       else if (hoveredPin.value === label) hoveredPin.value = null
     }),
   )
 
-  unlisteners.push(
-    await listen<boolean>(TOOLBAR_PANEL_HOVER_EVENT, (event) => {
+  registerListener(
+    listen<boolean>(TOOLBAR_PANEL_HOVER_EVENT, (event) => {
       if (isMacOS()) return
       if (!event.payload && toolbarPanelDragging.value) return
       toolbarPanelHovered.value = event.payload
     }),
   )
 
-  unlisteners.push(
-    await listen<boolean>(TOOLBAR_DRAGGING_EVENT, (event) => {
+  registerListener(
+    listen<boolean>(TOOLBAR_DRAGGING_EVENT, (event) => {
       toolbarPanelDragging.value = event.payload
       if (event.payload) {
         toolbarPanelHovered.value = true
@@ -3577,8 +3591,8 @@ onMounted(async () => {
     }),
   )
 
-  unlisteners.push(
-    await listen(TOOLBAR_POINTER_UP_EVENT, () => {
+  registerListener(
+    listen(TOOLBAR_POINTER_UP_EVENT, () => {
       // A toolbar click between two V presses is not a double-press.
       resetSelectAllPress()
       if (isDrawing.value || isDragging || isMarqueeSelecting || capturedPointerId !== null) {
@@ -3587,14 +3601,15 @@ onMounted(async () => {
     }),
   )
 
-  unlisteners.push(
-    await listen<number>(TOOLBAR_PANEL_HEIGHT_EVENT, (event) => {
+  registerListener(
+    listen<number>(TOOLBAR_PANEL_HEIGHT_EVENT, (event) => {
       rememberToolbarPanelHeight(event.payload)
     }),
   )
 })
 
 onUnmounted(() => {
+  disposed = true
   resetRmbEraseGesture()
   cancelLassoHitPreview()
   flushPersistSelectionMode()
@@ -3830,16 +3845,16 @@ async function copyWhiteboard(reason = 'unknown') {
     logDiagnostic('copy', 'copyWhiteboard skipped', { reason, cause: 'already-copying' }, 'warn')
     return
   }
-  const dataUrl = exportAsDataURL(whiteboardBoardFill.value)
-  if (!dataUrl) {
-    logDiagnostic('copy', 'copyWhiteboard skipped', { reason, cause: 'empty-canvas' }, 'warn')
-    return
-  }
-
-  logDiagnostic('copy', 'copyWhiteboard invoked', { reason })
   isCopying = true
   try {
-    await invoke('copy_whiteboard', { dataUrl })
+    const png = await exportClipboardPng(whiteboardBoardFill.value)
+    if (!png) {
+      logDiagnostic('copy', 'copyWhiteboard skipped', { reason, cause: 'empty-canvas' }, 'warn')
+      return
+    }
+
+    logDiagnostic('copy', 'copyWhiteboard invoked', { reason })
+    await invoke('copy_whiteboard', png)
     logDiagnostic('copy', 'clipboard tip shown', { type: 'whiteboard', reason })
     showTip(t('overlay.copiedToClipboard'))
   } catch (err) {
@@ -3931,12 +3946,12 @@ function nextPaint(): Promise<void> {
 /** Magnified view + the ink drawn on it, as one image on the clipboard. */
 async function copyZoomView(reason = 'unknown') {
   if (isCopying) return
-  const view = zoomLayerRef.value?.viewCanvas() ?? null
-  const dataUrl = exportAsDataURL(undefined, view)
-  if (!dataUrl) return
   isCopying = true
   try {
-    await invoke('copy_whiteboard', { dataUrl })
+    const view = zoomLayerRef.value?.viewCanvas() ?? null
+    const png = await exportClipboardPng(undefined, view)
+    if (!png) return
+    await invoke('copy_whiteboard', png)
     logDiagnostic('copy', 'clipboard tip shown', { type: 'zoom', reason })
     showTip(t('overlay.copiedToClipboard'))
   } catch (err) {

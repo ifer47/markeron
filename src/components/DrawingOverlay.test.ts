@@ -1373,8 +1373,32 @@ describe('static zoom (issue #92)', () => {
     expect(callsOf('exit_drawing')).toHaveLength(0)
   })
 
+  const pngBytes = new Uint8Array([137, 80, 78, 71]).buffer
+  function encodePng(callback: BlobCallback) {
+    callback({ size: pngBytes.byteLength, type: 'image/png', arrayBuffer: async () => pngBytes } as Blob)
+  }
+
+  it.each(['zoom', 'whiteboard'])('allows retry after %s export throws', async (mode) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+    if (mode === 'zoom') await sendEvent('zoom-toggle', { restoreMode: 'drawing' })
+    else await key({ key: 'w' })
+    const encode = vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(() => {
+      throw new Error('export failed')
+    })
+    await key({ key: 'Control', ctrlKey: true })
+    await key({ key: 'c', ctrlKey: true })
+    expect(encode).toHaveBeenCalled()
+    expect(callsOf('copy_whiteboard')).toHaveLength(0)
+    encode.mockImplementation(encodePng)
+    await key({ key: 'c', ctrlKey: true })
+    expect(callsOf('copy_whiteboard')).toHaveLength(1)
+    expect(callsOf('copy_whiteboard')[0].payload).toEqual(pngBytes)
+  })
+
   it('copies the magnified view, not the desktop under it', async () => {
-    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,AA==')
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(encodePng)
     await mountOverlay()
     await sendEvent('overlay-mode-changed', 'drawing')
     await sendEvent('zoom-toggle', { restoreMode: 'drawing' })

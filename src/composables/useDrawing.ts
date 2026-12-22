@@ -270,12 +270,21 @@ export function useDrawing(
     strokeLineLocked = false
   }
 
+  // High-frequency input only moves the deadline. Keep one wake-up scheduled.
+  let lineLockDeadline = 0
+  function checkLineLockDeadline() {
+    const remaining = lineLockDeadline - performance.now()
+    if (remaining > 0) {
+      lineLockTimer = setTimeout(checkLineLockDeadline, Math.ceil(remaining))
+      return
+    }
+    lineLockTimer = null
+    tryLockStrokeToLine()
+  }
+
   function scheduleLineLockTimer() {
-    clearLineLockTimer()
-    lineLockTimer = setTimeout(() => {
-      lineLockTimer = null
-      tryLockStrokeToLine()
-    }, STROKE_LINE_LOCK_HOLD_MS)
+    lineLockDeadline = performance.now() + STROKE_LINE_LOCK_HOLD_MS
+    lineLockTimer ??= setTimeout(checkLineLockDeadline, STROKE_LINE_LOCK_HOLD_MS)
   }
 
   function tryLockStrokeToLine() {
@@ -4864,31 +4873,41 @@ export function useDrawing(
    * PNG of the committed ink (plus live laser strokes).
    * `backgroundImage` is stretched under the ink, e.g. the frozen view of static zoom.
    */
-  function exportAsDataURL(background?: string | WhiteboardFill, backgroundImage?: HTMLCanvasElement | null) {
+  async function exportClipboardPng(background?: string | WhiteboardFill, backgroundImage?: HTMLCanvasElement | null) {
     const canvas = historyCanvasRef.value
     if (!canvas) return null
 
     const exportCanvas = document.createElement('canvas')
-    exportCanvas.width = canvas.width
-    exportCanvas.height = canvas.height
-    const ctx = exportCanvas.getContext('2d')
-    if (!ctx) return canvas.toDataURL('image/png')
+    try {
+      exportCanvas.width = canvas.width
+      exportCanvas.height = canvas.height
+      const ctx = exportCanvas.getContext('2d')
+      if (!ctx) throw new Error('Clipboard canvas unavailable')
 
-    if (backgroundImage && backgroundImage.width > 0 && backgroundImage.height > 0) {
-      ctx.drawImage(backgroundImage, 0, 0, exportCanvas.width, exportCanvas.height)
-    } else if (background) {
-      paintExportBackground(ctx, background, exportCanvas.width, exportCanvas.height)
+      if (backgroundImage && backgroundImage.width > 0 && backgroundImage.height > 0) {
+        ctx.drawImage(backgroundImage, 0, 0, exportCanvas.width, exportCanvas.height)
+      } else if (background) {
+        paintExportBackground(ctx, background, exportCanvas.width, exportCanvas.height)
+      }
+      ctx.drawImage(canvas, 0, 0)
+
+      if (laserStrokes.length > 0) {
+        const dpr = getEffectiveDpr()
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+        drawLaserStrokes(ctx)
+        ctx.setTransform(1, 0, 0, 1, 0, 0)
+      }
+
+      const png = await new Promise<Blob>((resolve, reject) => {
+        exportCanvas.toBlob((blob) => {
+          if (blob?.size && blob.type === 'image/png') resolve(blob)
+          else reject(new Error('PNG encoding failed'))
+        }, 'image/png')
+      })
+      return png.arrayBuffer()
+    } finally {
+      releaseCanvas(exportCanvas)
     }
-    ctx.drawImage(canvas, 0, 0)
-
-    if (laserStrokes.length > 0) {
-      const dpr = getEffectiveDpr()
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-      drawLaserStrokes(ctx)
-      ctx.setTransform(1, 0, 0, 1, 0, 0)
-    }
-
-    return exportCanvas.toDataURL('image/png')
   }
 
   /** Pack the canvas pixel buffer to base64 without spreading a giant arg list. */
@@ -5272,7 +5291,7 @@ export function useDrawing(
     canRedo,
     canClear,
     clearAll,
-    exportAsDataURL,
+    exportClipboardPng,
     exportCaptureInkLayer,
     prepareExportBackground,
     hardReset,

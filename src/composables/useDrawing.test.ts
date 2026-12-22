@@ -380,6 +380,19 @@ describe('useDrawing', () => {
       vi.useRealTimers()
     })
 
+    it('keeps one hold timer for a burst of 1000 moving samples', () => {
+      const schedule = vi.spyOn(globalThis, 'setTimeout')
+      try {
+        drawing.currentTool.value = 'pen'
+        drawing.startDraw({ x: 0, y: 0 })
+        for (let i = 1; i <= 1000; i++) drawing.draw({ x: i, y: 0 })
+        expect(schedule.mock.calls.filter(([, ms]) => ms === 500)).toHaveLength(1)
+        drawing.endDraw()
+      } finally {
+        schedule.mockRestore()
+      }
+    })
+
     it('resets the line-lock timer when the pointer keeps moving', () => {
       vi.useFakeTimers()
       drawing.currentTool.value = 'pen'
@@ -4391,6 +4404,10 @@ describe('useDrawing', () => {
           return { width: w, height: h, data }
         })
         ;(canvas as unknown as Record<string, unknown>).toDataURL = vi.fn(() => dataUrl)
+        canvas.toBlob = (callback) =>
+          callback(
+            dataUrl ? ({ size: 1, type: 'image/png', arrayBuffer: async () => new ArrayBuffer(1) } as Blob) : null,
+          )
         created.push({ canvas, ctx: ctx as Record<string, ReturnType<typeof vi.fn>> })
         return canvas
       }) as unknown as typeof document.createElement)
@@ -4436,13 +4453,26 @@ describe('useDrawing', () => {
       }
     })
 
-    it('reuses the baked dot grid on later exports instead of rasterising it again', () => {
+    it('releases the clipboard canvas when the encoder returns no PNG', async () => {
+      const { created, restore } = trackExportCanvases('')
+      try {
+        const result = drawing.exportClipboardPng()
+        await expect(result).rejects.toThrow('PNG encoding failed')
+        expect(created[0].canvas.width).toBe(0)
+        expect(created[0].canvas.height).toBe(0)
+      } finally {
+        restore()
+      }
+    })
+
+    it('reuses the baked dot grid on later exports instead of rasterising it again', async () => {
       const { created, restore } = trackExportCanvases('data:image/png;base64,RE9UUw==')
       try {
         drawing.exportCaptureInkLayer(dottedBoard)
         const board = created[1]
         drawing.exportCaptureInkLayer(dottedBoard)
-        drawing.exportAsDataURL(dottedBoard)
+        await drawing.exportClipboardPng(dottedBoard)
+        expect(created[3].canvas.width).toBe(0)
 
         // One export canvas per call, but still a single board.
         expect(created).toHaveLength(4)

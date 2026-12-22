@@ -1,5 +1,15 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, defineAsyncComponent, markRaw, nextTick, shallowRef, type Component } from 'vue'
+import {
+  watch,
+  ref,
+  onMounted,
+  onUnmounted,
+  defineAsyncComponent,
+  markRaw,
+  nextTick,
+  shallowRef,
+  type Component,
+} from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { useUpdater } from './composables/useUpdater'
@@ -39,13 +49,19 @@ const captureGeneration = ref<number>()
 const holdDrawingForCapture = ref(false)
 const captureFrameReady = ref(false)
 const unlisteners: Array<() => void> = []
-let captureSyncTimer: ReturnType<typeof setInterval> | null = null
 let captureEventRevision = 0
 
 if (mode.value === 'settings') {
   document.documentElement.classList.add('settings')
   document.documentElement.dataset.theme = 'dark'
 }
+
+// The watchdog repairs a missed capture-ended event. Idle windows need no timer.
+watch(captureActive, (active, _, onCleanup) => {
+  if (!active) return
+  const timer = setInterval(() => void syncCaptureActiveFromBackend(), 500)
+  onCleanup(() => clearInterval(timer))
+})
 
 function setCaptureActive(active: boolean) {
   if (captureActive.value === active) return
@@ -149,11 +165,6 @@ onMounted(async () => {
     }
     // Recover mid-session after a full reload; do not use the poll for rising edge.
     await syncCaptureActiveFromBackend({ allowStart: true })
-    captureSyncTimer = setInterval(() => {
-      // Only poll to recover a stale active capture UI; when idle, polling cannot start capture.
-      if (!captureActive.value) return
-      void syncCaptureActiveFromBackend()
-    }, 500)
   }
 
   if (mode.value === 'settings') {
@@ -182,10 +193,6 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
-  if (captureSyncTimer) {
-    clearInterval(captureSyncTimer)
-    captureSyncTimer = null
-  }
   unlisteners.forEach((unlisten) => unlisten())
   unlisteners.length = 0
 })

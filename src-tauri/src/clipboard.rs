@@ -2,16 +2,15 @@
 use std::borrow::Cow;
 use std::time::Duration;
 
-use base64::Engine;
 #[cfg(windows)]
 use image::RgbaImage;
 use tauri::{AppHandle, Manager};
 
 /// Put an encoded PNG on the clipboard as an image (plus a temp PNG file on Windows).
 pub fn copy_png_bytes(bytes: &[u8]) -> Result<(), String> {
-    let image = image::load_from_memory(bytes)
+    let image = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
         .map_err(|e| format!("Failed to decode image for clipboard: {}", e))?
-        .to_rgba8();
+        .into_rgba8();
 
     #[cfg(windows)]
     {
@@ -31,15 +30,24 @@ pub fn copy_png_bytes(bytes: &[u8]) -> Result<(), String> {
     }
 }
 
-#[tauri::command]
-pub fn copy_whiteboard(data_url: String) -> Result<(), String> {
-    let (_, encoded) = data_url
-        .split_once(',')
-        .ok_or_else(|| "Invalid data URL".to_string())?;
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(encoded)
-        .map_err(|e| format!("Failed to decode whiteboard image: {}", e))?;
-    copy_png_bytes(&bytes)
+// Decode and publish off the webview thread. The body is the browser's PNG,
+// so there is no JSON string or base64 buffer to allocate.
+#[tauri::command(async)]
+pub fn copy_whiteboard(request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(png) = request.body() else {
+        return Err("Expected a binary PNG".into());
+    };
+    copy_png_bytes(png)
+}
+
+#[cfg(test)]
+mod clipboard_png_tests {
+    #[test]
+    fn invalid_png_fails_before_opening_the_clipboard() {
+        assert!(super::copy_png_bytes(b"invalid png")
+            .unwrap_err()
+            .contains("Failed to decode"));
+    }
 }
 
 /// Hide / exclude the independent toolbar window so it does not appear in the

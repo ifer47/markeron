@@ -29,3 +29,29 @@ it('keeps the selection open without a click when an older inactive reply arrive
     clearMocks()
   }
 })
+
+it('only runs the recovery timer during a capture and stops it after a missed end event', async () => {
+  vi.useFakeTimers()
+  mockWindows('overlay')
+  const readActive = vi.fn(() => false)
+  mockIPC((command) => (command === 'capture_is_active' ? readActive() : null), { shouldMockEvents: true })
+  const root = document.createElement('div')
+  const app = createApp(App)
+  try {
+    app.mount(root)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(readActive).toHaveBeenCalledOnce()
+    expect(vi.getTimerCount()).toBe(0)
+    window.dispatchEvent(new CustomEvent('marketon-capture-started', { detail: 1 }))
+    await nextTick()
+    expect(root.querySelector('[data-capture]')).not.toBeNull()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(root.querySelector('[data-capture]')).toBeNull()
+    expect(readActive).toHaveBeenCalledTimes(2)
+    expect(vi.getTimerCount()).toBe(0)
+  } finally {
+    app.unmount()
+    clearMocks()
+    vi.useRealTimers()
+  }
+})

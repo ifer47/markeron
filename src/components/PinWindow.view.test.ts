@@ -13,6 +13,7 @@ const startDragging = vi.fn()
 const closePin = vi.fn()
 const fallbackImage = vi.fn()
 const showPin = vi.fn()
+const getPinImage = vi.fn()
 const imagePath = 'C:/Temp/MarkerOn/pin-1.png'
 let mockScale = 1
 let mockOuterPhysical = { x: 200, y: 150 }
@@ -41,6 +42,7 @@ beforeEach(() => {
   closePin.mockClear()
   fallbackImage.mockReset().mockResolvedValue('data:image/png;base64,AAAA')
   showPin.mockClear()
+  getPinImage.mockReset()
   const internals = (window as unknown as { __TAURI_INTERNALS__: Record<string, unknown> }).__TAURI_INTERNALS__
   internals.convertFileSrc = (path: string, protocol: string) => protocol + '://localhost/' + encodeURIComponent(path)
   mockScale = 1
@@ -52,14 +54,16 @@ beforeEach(() => {
   mockIPC(
     (command, args) => {
       if (command === 'get_pin_image') {
-        return {
-          label: 'pin-1',
-          path: imagePath,
-          width: mockImage.width,
-          height: mockImage.height,
-          background: '#111111',
-          pad: 12,
-        }
+        return (
+          getPinImage() ?? {
+            label: 'pin-1',
+            path: imagePath,
+            width: mockImage.width,
+            height: mockImage.height,
+            background: '#111111',
+            pad: 12,
+          }
+        )
       }
       if (command === 'get_pin_data_url') return fallbackImage()
       if (command === 'show_pin_window') return showPin()
@@ -108,6 +112,7 @@ afterEach(() => {
   window.location.hash = ''
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth })
   Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalHeight })
+  vi.restoreAllMocks()
   vi.useRealTimers()
   clearMocks()
 })
@@ -121,6 +126,112 @@ it('loads the native PNG without data URL IPC and shows only after load', async 
   image.dispatchEvent(new Event('load'))
   image.dispatchEvent(new Event('load'))
   await waitForLayout()
+  expect(showPin).toHaveBeenCalledOnce()
+})
+
+async function mountMacPin() {
+  app?.unmount()
+  vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
+  vi.useFakeTimers()
+  app = createApp(PinWindow)
+  app.mount(host)
+  await vi.advanceTimersByTimeAsync(0)
+  getPinImage.mockClear()
+  return host.querySelector('.pin-image') as HTMLImageElement
+}
+
+it('keeps the macOS placeholder hidden until decode and gives the image a frame before showing', async () => {
+  const image = await mountMacPin()
+  const surface = image.parentElement!
+  let decoded!: () => void
+  image.decode = () =>
+    new Promise<void>((resolve) => {
+      decoded = resolve
+    })
+  image.dispatchEvent(new Event('load'))
+  await vi.advanceTimersByTimeAsync(16)
+  expect(surface.style.display).toBe('none')
+  expect(showPin).not.toHaveBeenCalled()
+  decoded()
+  await vi.advanceTimersByTimeAsync(16)
+  expect(surface.style.display).not.toBe('none')
+  expect(showPin).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(16)
+  expect(showPin).toHaveBeenCalledOnce()
+})
+
+it('shows a decoded macOS pin without waiting for suspended frames in a hidden webview', async () => {
+  const image = await mountMacPin()
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+  image.decode = async () => {}
+  image.dispatchEvent(new Event('load'))
+  await vi.advanceTimersByTimeAsync(5)
+  expect(image.parentElement!.style.display).not.toBe('none')
+  expect(showPin).toHaveBeenCalledOnce()
+})
+
+it.each(['decode', 'frames'])('releases the capture when macOS stalls during %s', async (stall) => {
+  const image = await mountMacPin()
+  vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(1)
+  image.decode = () => (stall === 'decode' ? new Promise<void>(() => {}) : Promise.reject(new Error('decode')))
+  image.dispatchEvent(new Event('load'))
+  await vi.advanceTimersByTimeAsync(100)
+  expect(image.parentElement!.style.display).not.toBe('none')
+  expect(showPin).toHaveBeenCalledOnce()
+})
+
+it('shows a timeout over the pending image and clears it when the image arrives', async () => {
+  const image = await mountMacPin()
+  await vi.advanceTimersByTimeAsync(4100)
+  expect(showPin).toHaveBeenCalledOnce()
+  expect(host.querySelector('.pin-loading')?.textContent).toBeTruthy()
+  expect(image.parentElement!.style.display).not.toBe('none')
+  image.dispatchEvent(new Event('load'))
+  await nextTick()
+  expect(host.querySelector('.pin-loading')).toBeNull()
+  expect(image.parentElement!.style.display).not.toBe('none')
+  expect(showPin).toHaveBeenCalledOnce()
+})
+
+it('does not show a closed macOS pin when decode times out', async () => {
+  const image = await mountMacPin()
+  image.decode = () => new Promise<void>(() => {})
+  image.dispatchEvent(new Event('load'))
+  app?.unmount()
+  app = null
+  await vi.advanceTimersByTimeAsync(4500)
+  expect(showPin).not.toHaveBeenCalled()
+})
+
+it.each(['retry', 'visible'])('recovers a lost warm image once on %s', async (trigger) => {
+  window.location.hash = '#pin/warm'
+  await mountMacPin()
+  if (trigger === 'retry') window.dispatchEvent(new CustomEvent('markeron-pin-retry'))
+  document.dispatchEvent(new Event('visibilitychange'))
+  await vi.advanceTimersByTimeAsync(1)
+  window.dispatchEvent(new CustomEvent('markeron-pin-retry'))
+  expect(getPinImage).toHaveBeenCalledOnce()
+  const image = host.querySelector('.pin-image') as HTMLImageElement
+  image.dispatchEvent(new Event('load'))
+  await vi.advanceTimersByTimeAsync(4100)
+  expect(showPin).toHaveBeenCalledOnce()
+  expect(image.parentElement!.style.display).not.toBe('none')
+  expect(host.querySelector('.pin-loading')).toBeNull()
+})
+
+it('keeps a timed out warm retry recoverable until the image arrives', async () => {
+  window.location.hash = '#pin/warm'
+  await mountMacPin()
+  getPinImage.mockReturnValueOnce(new Promise(() => {}))
+  window.dispatchEvent(new CustomEvent('markeron-pin-retry'))
+  await vi.advanceTimersByTimeAsync(4100)
+  expect(host.querySelector('.pin-loading')?.textContent).toBeTruthy()
+  expect((host.querySelector('.pin-surface') as HTMLElement).style.display).not.toBe('none')
+  await emit('pin-image', { label: 'pin-1', path: imagePath, width: 600, height: 400, pad: 12, background: '#111111' })
+  await nextTick()
+  host.querySelector('.pin-image')!.dispatchEvent(new Event('load'))
+  await vi.advanceTimersByTimeAsync(100)
+  expect(host.querySelector('.pin-loading')).toBeNull()
   expect(showPin).toHaveBeenCalledOnce()
 })
 

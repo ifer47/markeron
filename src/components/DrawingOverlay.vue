@@ -348,7 +348,7 @@ function cycleColor(direction: number) {
   schedulePersistDrawingStyle()
 }
 
-async function onRmbPointerDown(e: PointerEvent) {
+function onRmbPointerDown(e: PointerEvent) {
   if (rmbEraseGesture.active) return
   if (
     !canStartRmbErase({
@@ -360,18 +360,6 @@ async function onRmbPointerDown(e: PointerEvent) {
     return
   }
   if (isMacOS() && e.ctrlKey && pointerMovedSinceDown) return
-
-  // Same layout gate as LMB: idle/DPI catch-up must finish before erase ink commits.
-  if (!(await ensureOverlayLayoutForPointer(e, 2))) return
-  if (
-    !canStartRmbErase({
-      active: active.value,
-      penetration: penetrationMode.value,
-      textBoxOpen: !!textBoxPos.value,
-    })
-  ) {
-    return
-  }
 
   // Drop in-progress select gestures so RMB erase receives moves; keep selectedActions.
   cancelSelectGestures()
@@ -408,7 +396,7 @@ function finishRmbErasePointerUp(e: PointerEvent): boolean {
   if (wasDrawing) {
     // The release point is the last place the eraser actually touched (same as the
     // left-button path).
-    if (currentTool.value === 'eraser' && eraserMode.value === 'object') {
+    if (e.type === 'pointerup' && currentTool.value === 'eraser' && eraserMode.value === 'object') {
       ingestDrawingPointer(e)
     }
     endDraw()
@@ -986,12 +974,8 @@ let marqueeStartY = 0
 let dragStartX = 0
 let dragStartY = 0
 let capturedPointerId: number | null = null
-/**
- * Bumped on primary press and again when that press ends. `onPointerDown` awaits
- * `raise_toolbar`; a pen lift during that await must not leave the stroke open,
- * because hover moves inside the digitizer range would keep extending it.
- */
-let pointerPressEpoch = 0
+// Only the latest press may resume once the viewport has settled.
+let pendingPress: { pointerId: number; button: number; released: boolean } | null = null
 /** Suppress Control+click context menu after Control+drag (macOS maps ctrl+click to right-click). */
 let pointerDownClient: { x: number; y: number } | null = null
 let pointerMovedSinceDown = false
@@ -1037,7 +1021,11 @@ function scheduleLassoHitPreview() {
 }
 
 function cancelMarqueeSelection() {
-  if (isMarqueeSelecting) isMarqueeSelecting = false
+  if (isMarqueeSelecting) {
+    isMarqueeSelecting = false
+    // A replacement marquee clears selection on press. Cancellation is not an edit.
+    if (!marqueeAdditive) setSelection(selectionBeforeMarquee)
+  }
   cancelLassoHitPreview()
   marqueeLasso = false
   lassoPoints = []
@@ -1158,7 +1146,7 @@ async function seedPointerPosition() {
 }
 
 function onGlobalPointerUp(e: PointerEvent) {
-  if (capturedPointerId === null || e.pointerId !== capturedPointerId) return
+  if (e.pointerId !== capturedPointerId && e.pointerId !== pendingPress?.pointerId) return
   onPointerUp(e)
 }
 
@@ -1450,19 +1438,6 @@ async function scheduleOverlayResize(): Promise<void> {
   if (!overlayLayoutReady.value) {
     await scheduleOverlayResize()
   }
-}
-
-/** Await DPI/layout ready before starting a pointer stroke; false = abort the gesture. */
-async function ensureOverlayLayoutForPointer(e: PointerEvent, buttonBit: number): Promise<boolean> {
-  if (overlayLayoutReady.value) return true
-  await scheduleOverlayResize()
-  if (!active.value || penetrationMode.value) return false
-  if ((e.buttons & buttonBit) === 0) {
-    markPointerInteractionEnded()
-    resetPointerGestureState()
-    return false
-  }
-  return true
 }
 
 let resizeTimer: ReturnType<typeof setTimeout> | null = null
@@ -1788,6 +1763,8 @@ function resetPointerGestureState() {
 }
 
 function finishActivePointerInteraction() {
+  pendingPress = null
+  const wasTemporaryErase = rmbEraseGesture.active
   if (hoverRafId !== null) {
     cancelAnimationFrame(hoverRafId)
     hoverRafId = null
@@ -1808,7 +1785,7 @@ function finishActivePointerInteraction() {
     cancelMarqueeSelection()
   } else if (isDrawing.value) {
     endDraw()
-    restoreToolAfterStroke()
+    restoreToolAfterStroke({ allowAutoRevert: !wasTemporaryErase })
   }
   stopPenRawUpdates()
   hoveredActionInfo.value = null
@@ -1877,20 +1854,34 @@ async function onPointerDown(e: PointerEvent) {
     }
     return
   }
+  if (e.button !== 0 && e.button !== 2) return
+  if (!active.value || penetrationMode.value || showQuickColors.value) return
+  if (e.button === 2 && (rmbEraseGesture.active || textBoxPos.value)) return
+
+  if (e.button === 0) invalidateCopyModifierForPointerInteraction()
+  pendingPress = null
+  let released = false
+  if (!overlayLayoutReady.value) {
+    const press = { pointerId: e.pointerId, button: e.button, released: false }
+    pendingPress = press
+    await scheduleOverlayResize()
+    // The original event's buttons are a snapshot, not the current button state.
+    if (pendingPress !== press) return
+    pendingPress = null
+    if (!active.value || penetrationMode.value || showQuickColors.value || zoomEntryPending.value) {
+      markPointerInteractionEnded()
+      return
+    }
+    released = press.released
+    if (released && (e.button === 2 || currentTool.value === 'select' || canStartElementDrag(e))) return
+  }
   if (e.button === 2) {
-    await onRmbPointerDown(e)
+    onRmbPointerDown(e)
     return
   }
-  if (e.button !== 0) return
-  if (penetrationMode.value || !active.value || showQuickColors.value) return
 
-  const pressEpoch = ++pointerPressEpoch
-  pointerDownClient = { x: e.clientX, y: e.clientY }
+  pointerDownClient = released ? null : { x: e.clientX, y: e.clientY }
   pointerMovedSinceDown = false
-  invalidateCopyModifierForPointerInteraction()
-
-  // Layout wait can outlive the press; abort if primary button is already up.
-  if (!(await ensureOverlayLayoutForPointer(e, 1))) return
 
   lastPointerX = e.clientX
   lastPointerY = e.clientY
@@ -1901,12 +1892,13 @@ async function onPointerDown(e: PointerEvent) {
     return
   }
 
-  // Capture immediately so move/up events are not lost while awaiting IPC (raise_toolbar).
-  const willInteract =
-    currentTool.value === 'select' ||
-    canStartElementDrag(e) ||
-    (currentTool.value !== 'text' && currentTool.value !== 'stamp' && !penetrationMode.value)
-  if (willInteract) {
+  // Never regain capture after a quick tap ended during layout.
+  if (
+    !released &&
+    (currentTool.value === 'select' ||
+      canStartElementDrag(e) ||
+      (currentTool.value !== 'text' && currentTool.value !== 'stamp'))
+  ) {
     capturePointer(e)
   }
 
@@ -2051,14 +2043,7 @@ async function onPointerDown(e: PointerEvent) {
     }
   }
 
-  const liftAlreadyDelivered = pressEpoch !== pointerPressEpoch
-  // Re-capture only while the tip is still down. After a lift during the await,
-  // setPointerCapture can succeed for a pen that is still hovering and the next
-  // in-range moves would extend a stroke that already ended.
-  if (!liftAlreadyDelivered) {
-    capturePointer(e)
-    startPenRawUpdates(e)
-  }
+  if (!released) startPenRawUpdates(e)
   startDraw({
     x: e.clientX,
     y: e.clientY,
@@ -2066,7 +2051,7 @@ async function onPointerDown(e: PointerEvent) {
     pointerType: e.pointerType,
     timeStamp: e.timeStamp,
   })
-  if (liftAlreadyDelivered) {
+  if (released) {
     // The press already ended: keep the contact dot, then close before hover samples arrive.
     finishDrawingStroke(e, false)
   }
@@ -2184,9 +2169,10 @@ function onPointerMove(e: PointerEvent) {
 function onPointerUp(e: PointerEvent) {
   if (finishRmbErasePointerUp(e)) return
   if (capturedPointerId !== null && e.pointerId !== capturedPointerId) return
-  // Invalidate an in-flight press (the down handler may be awaiting raise_toolbar)
-  // before any early return. Pointercancel often reports button -1.
-  if (e.button === 0 || e.type === 'pointercancel') pointerPressEpoch++
+  if (pendingPress?.pointerId === e.pointerId) {
+    if (e.type === 'pointercancel') pendingPress = null
+    else if (e.type === 'pointerup' && e.button === pendingPress.button) pendingPress.released = true
+  }
   // Text-tool / commit-textbox clicks invalidate the copy modifier on pointerdown but
   // never capture — still clear gesture state so Ctrl+C works after the press.
   if (capturedPointerId === null && !isDrawing.value && !isDragging && !isMarqueeSelecting) {
@@ -2281,6 +2267,7 @@ function finishDrawingStroke(e: PointerEvent, includeReleasePoint: boolean) {
 }
 
 function abortActivePointerInteraction() {
+  pendingPress = null
   if (hoverRafId !== null) {
     cancelAnimationFrame(hoverRafId)
     hoverRafId = null
@@ -3121,7 +3108,6 @@ watch(
 )
 
 function onWindowBlur() {
-  pointerPressEpoch++
   resetCopyModifierState()
   finishActivePointerInteraction()
 }
@@ -3595,7 +3581,7 @@ onMounted(async () => {
     listen(TOOLBAR_POINTER_UP_EVENT, () => {
       // A toolbar click between two V presses is not a double-press.
       resetSelectAllPress()
-      if (isDrawing.value || isDragging || isMarqueeSelecting || capturedPointerId !== null) {
+      if (pendingPress || isDrawing.value || isDragging || isMarqueeSelecting || capturedPointerId !== null) {
         finishActivePointerInteraction()
       }
     }),
@@ -3610,6 +3596,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   disposed = true
+  pendingPress = null
   resetRmbEraseGesture()
   cancelLassoHitPreview()
   flushPersistSelectionMode()

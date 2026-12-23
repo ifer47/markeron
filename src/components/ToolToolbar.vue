@@ -332,9 +332,9 @@ function selectTool(tool: Tool) {
   emit('selectTool', tool)
 }
 
-function selectColor(color: string) {
+function selectColor(color: string, event: MouseEvent) {
   // A drag that reordered the swatches must not also select the swatch under the pointer.
-  if (suppressColorClick) {
+  if (suppressColorClick && event.detail > 0) {
     suppressColorClick = false
     return
   }
@@ -430,14 +430,20 @@ function onColorPointerUp(e: PointerEvent) {
   const dragged = draggingColor.value !== null
   stopColorDrag()
   if (!dragged) return
-  // The click event follows pointerup; clear the guard on the next frame.
+  // The next pointerdown clears this guard. Keyboard activation has detail zero.
   suppressColorClick = true
-  requestAnimationFrame(() => {
-    suppressColorClick = false
-  })
   if (e.type !== 'pointerup' || !next) return
   if (next.every((color, index) => color === props.colors?.[index])) return
   emit('reorderColors', next)
+}
+
+function cancelColorDrag(): boolean {
+  if (!colorDrag) return false
+  // Escape can arrive well before pointerup. Ignore the trailing click until
+  // the next actual press, even when the mouse stays down for several frames.
+  suppressColorClick = true
+  stopColorDrag()
+  return true
 }
 
 function onColorPointerCancel(e: PointerEvent) {
@@ -811,10 +817,10 @@ function onPanelPointerLeave() {
 function stopDragOnBlur() {
   stopDrag()
   // A color drag must not leave a ghost behind if the toolbar loses focus.
-  stopColorDrag()
+  cancelColorDrag()
 }
 
-defineExpose({ syncPanelHover, syncStandaloneWindowSize, isColorPickerOpen, closeColorPicker })
+defineExpose({ cancelColorDrag, syncPanelHover, syncStandaloneWindowSize, isColorPickerOpen, closeColorPicker })
 
 watch(
   () => [props.pinned, props.standaloneWindow] as const,
@@ -907,7 +913,7 @@ onUnmounted(() => {
       @pointerleave="onPanelPointerLeave"
     >
       <div
-        class="overlay-panel-surface w-full"
+        class="overlay-panel-surface toolbar-panel w-full"
         :class="standaloneWindow ? 'overlay-panel overlay-panel--standalone' : 'overlay-panel'"
       >
         <div
@@ -995,6 +1001,7 @@ onUnmounted(() => {
               :class="whiteboardMode ? 'overlay-toolbar-action--active' : ''"
               :title="withShortcut(whiteboardMode ? t('toolbar.exitWhiteboard') : t('toolbar.whiteboard'), 'W')"
               :aria-label="withShortcut(whiteboardMode ? t('toolbar.exitWhiteboard') : t('toolbar.whiteboard'), 'W')"
+              :aria-pressed="whiteboardMode"
               @click="emit('toggleWhiteboard')"
             >
               <Layout :size="15" />
@@ -1065,7 +1072,7 @@ onUnmounted(() => {
               :key="tool.id"
               :aria-label="withShortcut(tool.label, tool.key)"
               :aria-pressed="currentTool === tool.id"
-              class="flex flex-col items-center gap-0.75 pt-2 px-0.5 pb-1.5 border-none rounded-[10px] cursor-pointer relative transition-all duration-150"
+              class="flex flex-col items-center gap-0.75 pt-2 px-0.5 pb-1.5 border-none rounded-[10px] cursor-pointer relative transition-colors duration-150"
               :class="currentTool === tool.id ? 'overlay-tool-btn--active' : 'overlay-tool-btn'"
               :title="withShortcut(tool.label, tool.key)"
               @click="selectTool(tool.id)"
@@ -1081,74 +1088,9 @@ onUnmounted(() => {
           </div>
         </div>
 
-        <!-- Simple colors -->
-        <div v-if="!showFullPanel" class="px-3 py-2 ui-divider-h">
-          <div class="relative flex items-center gap-1.5">
-            <ColorTargetSwitcher
-              :key="currentTool"
-              :switchable="showFillColorTarget"
-              :can-reset="!!shapeFillColor || !!selectionHasFillColor"
-              :fill="isEditingFillColor"
-              :color="activeTargetColor"
-              @toggle="onTargetClick"
-              @cancel-toggle="cancelPendingToggle"
-              @reset="resetFillColorToStroke"
-              @custom="toggleTempColorPicker"
-            />
-            <div class="relative flex-1 min-w-0" :class="{ 'color-row--dragging': draggingColor }" data-color-row>
-              <TransitionGroup tag="div" name="color-swatch" class="flex items-center justify-between">
-                <button
-                  v-for="(color, index) in displayColors"
-                  :key="color"
-                  class="size-6 color-swatch-grab shrink-0 p-0 border-none rounded-full bg-transparent relative flex items-center justify-center transition-transform duration-120"
-                  :class="[
-                    isCurrentColor(color) ? 'scale-[1.18]' : draggingColor ? '' : 'hover:scale-[1.18]',
-                    draggingColor === color ? 'color-swatch--origin' : '',
-                    colorPickerState?.slotIndex === index ? 'color-swatch--editing' : '',
-                  ]"
-                  :data-color-slot="color"
-                  :title="colorSwatchTitle(color)"
-                  @pointerdown="onColorPointerDown($event, index)"
-                  @click="selectColor(color)"
-                  @contextmenu.prevent="openSlotEditor(index)"
-                >
-                  <span
-                    class="w-4.5 h-4.5 rounded-full color-swatch-ring transition-[border-color] duration-120"
-                    :class="[{ 'color-swatch-ring--active': isCurrentColor(color) }]"
-                    :style="{ backgroundColor: color }"
-                  />
-                </button>
-                <button
-                  key="eyedropper"
-                  type="button"
-                  data-eyedropper-trigger
-                  class="size-6 shrink-0 p-0 border-none rounded-full bg-transparent cursor-pointer relative flex items-center justify-center overlay-tool-btn"
-                  :title="t('panel.eyedropper')"
-                  :aria-label="t('panel.eyedropper')"
-                  @click="triggerEyedropper"
-                >
-                  <Pipette :size="14" />
-                </button>
-              </TransitionGroup>
-              <span
-                v-if="dragGhost"
-                aria-hidden="true"
-                class="color-swatch-ghost"
-                :style="{
-                  left: `${dragGhost.x}px`,
-                  top: `${dragGhost.y}px`,
-                  width: `${dragGhost.size}px`,
-                  height: `${dragGhost.size}px`,
-                  backgroundColor: dragGhost.color,
-                }"
-              />
-            </div>
-          </div>
-        </div>
-
-        <!-- Detailed colors -->
-        <div v-else class="px-3.5 py-2.5 ui-divider-h">
-          <div class="flex items-center justify-between mb-2">
+        <!-- Keep one palette so expanding the toolbar preserves focus and color feedback. -->
+        <div class="ui-divider-h" :class="showFullPanel ? 'px-3.5 py-2.5' : 'px-3 py-2'">
+          <div v-if="showFullPanel" class="flex items-center justify-between mb-2">
             <span class="text-[11px] font-semibold overlay-text-section tracking-[0.5px] font-sans">{{
               showFillColorTarget
                 ? isEditingFillColor
@@ -1184,9 +1126,10 @@ onUnmounted(() => {
                     colorPickerState?.slotIndex === index ? 'color-swatch--editing' : '',
                   ]"
                   :data-color-slot="color"
+                  :aria-pressed="isCurrentColor(color)"
                   :title="colorSwatchTitle(color)"
                   @pointerdown="onColorPointerDown($event, index)"
-                  @click="selectColor(color)"
+                  @click="selectColor(color, $event)"
                   @contextmenu.prevent="openSlotEditor(index)"
                 >
                   <span
@@ -1196,6 +1139,7 @@ onUnmounted(() => {
                   />
                   <span
                     v-if="isCurrentColor(color) && draggingColor !== color"
+                    aria-hidden="true"
                     class="absolute text-[11px] font-bold pointer-events-none"
                     :class="
                       needsWhiteCheck(color)
@@ -1254,9 +1198,11 @@ onUnmounted(() => {
             <button
               v-for="w in widths"
               :key="w.value"
-              class="group flex-1 flex items-center justify-center h-8 border-none rounded-lg cursor-pointer transition-all duration-120"
+              class="group flex-1 flex items-center justify-center h-8 border-none rounded-lg cursor-pointer transition-colors duration-120"
               :class="lineWidth === w.value ? 'overlay-width-btn--active' : 'overlay-width-btn'"
               :title="w.label"
+              :aria-label="w.label"
+              :aria-pressed="lineWidth === w.value"
               @click="updateWidth(w.value)"
             >
               <span
@@ -1328,13 +1274,15 @@ onUnmounted(() => {
                 v-for="w in outlineWidths"
                 :key="w.value"
                 type="button"
-                class="group flex-1 flex items-center justify-center h-8 border-none rounded-lg cursor-pointer transition-all duration-120"
+                class="group flex-1 flex items-center justify-center h-8 border-none rounded-lg cursor-pointer transition-colors duration-120"
                 :class="
                   textOutline.enabled && textOutline.width === w.value
                     ? 'overlay-width-btn--active'
                     : 'overlay-width-btn'
                 "
                 :title="w.label"
+                :aria-label="w.label"
+                :aria-pressed="textOutline.enabled && textOutline.width === w.value"
                 @click="updateTextOutline({ enabled: true, width: w.value })"
               >
                 <span

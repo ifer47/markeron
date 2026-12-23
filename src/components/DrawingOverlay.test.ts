@@ -922,6 +922,99 @@ describe('free-form lasso selection', () => {
   })
 })
 
+describe('interrupted pointer gestures', () => {
+  async function activate() {
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', 'drawing')
+  }
+
+  function cancelPointer() {
+    window.dispatchEvent(pointerEvent('pointercancel', { button: -1, buttons: 0, clientX: 0, clientY: 0 }))
+  }
+
+  it.each([0, 2])('does not sweep the object eraser to the cancellation coordinates (button %i)', async (button) => {
+    native.config.general.eraserMode = 'object'
+    await activate()
+    await pointerDown({ clientX: 300, clientY: 100 })
+    await pointerMove({ clientX: 300, clientY: 200 })
+    await pointerUp({ clientX: 300, clientY: 200 })
+    if (button === 0) await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'selectTool', tool: 'eraser' })
+    await pointerDown({ button, buttons: button === 2 ? 2 : 1, clientX: 600, clientY: 300 })
+    expect(native.state?.canClear).toBe(true)
+    cancelPointer()
+    await settle()
+    expect(native.state?.canClear).toBe(true)
+  })
+
+  it('restores the one-shot shape tool after losing focus during a temporary erase', async () => {
+    native.config.general.autoRevertToPen = true
+    await activate()
+    await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'selectTool', tool: 'rect' })
+    await pointerDown({ button: 2, buttons: 2 })
+    expect(native.state?.currentTool).toBe('eraser')
+    window.dispatchEvent(new Event('blur'))
+    await settle()
+    await pointerUp({ button: 2, buttons: 0 })
+    expect(native.state?.currentTool).toBe('rect')
+    await drawStroke()
+    expect(native.state?.currentTool).toBe('pen')
+  })
+
+  it.each(['rect', 'lasso'] as const)('restores selection when a %s gesture is interrupted', async (mode) => {
+    native.config.general.selectionMode = mode
+    await activate()
+    await drawStroke()
+    const press = async (key: string) => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key }))
+      await settle()
+    }
+    await press('v')
+    await press('v')
+    expect(host.querySelector('.overlay-toast')?.textContent).toContain('Selected all 1 object')
+    await pointerDown({ clientX: 600, clientY: 300 })
+    await pointerMove({ clientX: 700, clientY: 350 })
+    if (mode === 'rect') cancelPointer()
+    else window.dispatchEvent(new Event('blur'))
+    await settle()
+    await press('Delete')
+    expect(native.state?.canClear).toBe(false)
+  })
+
+  async function pressDuringResize(button: number) {
+    window.dispatchEvent(new Event('resize'))
+    await vi.advanceTimersByTimeAsync(100)
+    previewCanvas().dispatchEvent(pointerEvent('pointerdown', { button, buttons: button === 2 ? 2 : 1 }))
+    await vi.advanceTimersByTimeAsync(5)
+    expect(previewCanvas().setPointerCapture).not.toHaveBeenCalled()
+  }
+
+  it.each([0, 2])('discards a deferred press on blur (button %i)', async (button) => {
+    await activate()
+    await sendEvent(TOOLBAR_ACTION_EVENT, { type: 'selectTool', tool: 'select' })
+    await pressDuringResize(button)
+    window.dispatchEvent(new Event('blur'))
+    await vi.advanceTimersByTimeAsync(500)
+    expect(previewCanvas().setPointerCapture).not.toHaveBeenCalled()
+    expect(native.state?.currentTool).toBe('select')
+    await pointerDown()
+    expect(previewCanvas().setPointerCapture).toHaveBeenCalled()
+    await pointerUp()
+  })
+
+  it.each(['pointercancel', 'pointerup'])(
+    'handles %s before layout settles without recapturing the pen',
+    async (event) => {
+      await activate()
+      await pressDuringResize(0)
+      if (event === 'pointercancel') cancelPointer()
+      else previewCanvas().dispatchEvent(pointerEvent('pointerup'))
+      await vi.advanceTimersByTimeAsync(500)
+      expect(previewCanvas().setPointerCapture).not.toHaveBeenCalled()
+      expect(native.state?.canClear).toBe(event === 'pointerup')
+    },
+  )
+})
+
 describe('object eraser pointer coverage', () => {
   it('erases on release when only the release point reaches the ink', async () => {
     native.config.general.eraserMode = 'object'

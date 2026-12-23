@@ -642,9 +642,13 @@ html.settings .ui-select {
   outline: none;
 }
 
-.overlay-tool-btn:focus,
-.overlay-tool-btn:focus-visible {
-  outline: none;
+.toolbar-panel button:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -2px;
+}
+
+.toolbar-panel button:enabled:active:not(.color-swatch-grab) {
+  box-shadow: inset 0 0 0 1px var(--ui-accent);
 }
 
 .overlay-tool-btn:hover {
@@ -1949,6 +1953,10 @@ html.settings .ui-select {
 }
 
 .overlay-toast {
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  text-align: center;
+  overflow-wrap: anywhere;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1959,7 +1967,7 @@ html.settings .ui-select {
   font-size: 15px;
   font-family: inherit;
   letter-spacing: 0.5px;
-  white-space: nowrap;
+  white-space: normal;
   pointer-events: none;
   box-shadow: var(--ui-toast-shadow);
 }

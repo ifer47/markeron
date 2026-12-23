@@ -192,7 +192,9 @@ function isEditableKeyTarget(target: EventTarget | null): boolean {
 }
 
 function onToolbarKeyDown(e: KeyboardEvent) {
-  if (isEditableKeyTarget(e.target)) return
+  if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || isEditableKeyTarget(e.target)) return
+  // Keep native focus traversal and button activation. Space still toggles the popup.
+  if (e.key === 'Tab' || (e.key === 'Enter' && e.target instanceof HTMLButtonElement && !e.repeat)) return
 
   // macOS WKWebView beeps for keys it consumes but whose default action is not
   // prevented (issue #98). The toolbar has no editable surface outside the guard
@@ -218,15 +220,15 @@ function onToolbarKeyDown(e: KeyboardEvent) {
     return
   }
 
-  if (e.key === 'Escape' && toolToolbarRef.value?.isColorPickerOpen?.()) {
-    e.preventDefault()
-    toolToolbarRef.value.closeColorPicker()
-    return
+  if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return
+  if (e.key === 'Escape') {
+    if (toolToolbarRef.value?.cancelColorDrag()) return
+    if (toolToolbarRef.value?.isColorPickerOpen()) {
+      toolToolbarRef.value.closeColorPicker()
+      return
+    }
   }
-
-  if (e.key !== ' ' || toolbarPinned.value) return
-  e.preventDefault()
-  void onToolbarClose()
+  if ((e.key === ' ' || e.key === 'Escape') && !toolbarPinned.value) void onToolbarClose()
 }
 
 onMounted(async () => {

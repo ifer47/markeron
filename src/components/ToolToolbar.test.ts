@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApp, h, nextTick, ref, type App } from 'vue'
 import { clearMocks, mockIPC, mockWindows } from '@tauri-apps/api/mocks'
 import ToolToolbar from './ToolToolbar.vue'
+import ToolbarWindow from './ToolbarWindow.vue'
 import { useI18n } from '../i18n'
 import { COLOR_PALETTE } from '../constants/colors'
 import { createDefaultTextOutline } from '../constants/textOutline'
@@ -136,6 +137,72 @@ afterEach(() => {
 })
 
 describe('ToolToolbar color order', () => {
+  it('keeps the same selected swatch and check mark in both layouts', async () => {
+    const [red] = await mount()
+    const toggle = host.querySelector<HTMLButtonElement>('[aria-expanded]')!
+    for (const expanded of [false, true, false]) {
+      if (toggle.getAttribute('aria-expanded') !== String(expanded)) toggle.click()
+      await nextTick()
+      expect(host.querySelectorAll('[data-color-slot][aria-pressed="true"]')).toHaveLength(1)
+      expect(host.querySelector('[data-color-slot][aria-pressed="true"]')).toBe(red)
+      expect(red.textContent).toContain('✓')
+    }
+  })
+
+  it('cancels a reorder before closing the popup and leaves keyboard activation usable', async () => {
+    mockWindows('toolbar')
+    const close = vi.fn()
+    mockIPC(
+      (command, payload) => {
+        if (command === 'get_config') return { general: { toolbarVisibility: 'space' }, shortcuts: {} }
+        if (command === 'set_toolbar_popup') close(payload)
+        return null
+      },
+      { shouldMockEvents: true },
+    )
+    app = createApp(ToolbarWindow)
+    app.mount(host)
+    await nextTick()
+    const slots = Array.from(host.querySelectorAll<HTMLElement>('[data-color-slot]'))
+    layout(slots)
+    const press = (key: string, repeat = false) =>
+      slots[0].dispatchEvent(new KeyboardEvent('keydown', { key, repeat, bubbles: true, cancelable: true }))
+    expect(press('Tab')).toBe(true)
+    expect(press('Enter')).toBe(true)
+    slots[0].dispatchEvent(pointer('pointerdown'))
+    window.dispatchEvent(pointer('pointermove', { clientX: 105 }))
+    await nextTick()
+    expect(renderedOrder()).not.toEqual(COLOR_PALETTE)
+    expect(press('Escape')).toBe(false)
+    window.dispatchEvent(pointer('pointerup', { clientX: 105 }))
+    press('Escape', true)
+    await nextTick()
+    expect(renderedOrder()).toEqual(COLOR_PALETTE)
+    expect(host.querySelector('.color-swatch-ghost')).toBeNull()
+    expect(close).not.toHaveBeenCalled()
+    press('Escape')
+    await vi.waitFor(() => expect(close).toHaveBeenCalledWith(expect.objectContaining({ visible: false })))
+  })
+
+  it('ignores the release click after blur but accepts the next keyboard or pointer choice', async () => {
+    const slots = await mount()
+    layout(slots)
+    slots[0].dispatchEvent(pointer('pointerdown'))
+    window.dispatchEvent(pointer('pointermove', { clientX: 105 }))
+    await nextTick()
+    window.dispatchEvent(new Event('blur'))
+    await nextTick()
+    expect(renderedOrder()).toEqual(COLOR_PALETTE)
+    expect(reorders).toEqual([])
+    slots[0].dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+    expect(selected).toEqual([])
+    slots[1].click()
+    slots[2].dispatchEvent(pointer('pointerdown', { clientX: 70 }))
+    window.dispatchEvent(pointer('pointerup', { clientX: 70 }))
+    slots[2].dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+    expect(selected).toEqual([ORANGE, YELLOW])
+  })
+
   it('previews and emits a reordered palette when a swatch is dragged', async () => {
     const swatches = await mount()
     layout(swatches)
@@ -161,7 +228,7 @@ describe('ToolToolbar color order', () => {
     expect(reorders).toEqual([[ORANGE, YELLOW, GREEN, RED, BLUE, PURPLE, WHITE, BLACK]])
 
     // The click that follows pointerup must not also select a color.
-    swatches[0].dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    swatches[0].dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
     expect(selected).toEqual([])
 
     await nextTick()

@@ -357,7 +357,6 @@ export default {
   },
   help: {
     basicUsage: '快捷键速查',
-    basicDesc: '标注层常驻系统托盘：用全局快捷键唤出，Esc 退出，X 或 ` 切换穿透。',
     openOnline: '完整帮助',
     globalShortcuts: '全局',
     inSessionShortcuts: '标注中',

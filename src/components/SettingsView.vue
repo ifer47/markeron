@@ -1025,12 +1025,6 @@ onUnmounted(() => {
         </div>
 
         <div class="flex flex-col gap-2">
-          <div class="settings-card help-card">
-            <div class="px-4 py-2.5 settings-text-body leading-[1.65]">
-              <p class="m-0">{{ t('help.basicDesc') }}</p>
-            </div>
-          </div>
-
           <div v-for="section in helpSections" :key="section.title" class="settings-card help-card">
             <div class="help-card-header">{{ section.title }}</div>
             <div class="help-rows">

@@ -366,8 +366,6 @@ export default {
   },
   help: {
     basicUsage: 'Quick reference',
-    basicDesc:
-      'The overlay lives in the system tray: open it with the global shortcut, Esc exits, X or ` toggles click-through.',
     openOnline: 'Full help',
     globalShortcuts: 'Global',
     inSessionShortcuts: 'In session',

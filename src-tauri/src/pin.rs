@@ -27,7 +27,9 @@ struct PinImage {
 
 struct WarmPin {
     label: String,
+    built: bool,
     ready: bool,
+    started: Instant,
 }
 
 #[derive(Default)]
@@ -89,8 +91,24 @@ impl PinManager {
         }
         *warm = Some(WarmPin {
             label: label.to_string(),
+            built: false,
             ready: false,
+            started: Instant::now(),
         });
+        true
+    }
+
+    // The frontend can signal readiness before the native setup finishes.
+    // Publish the shell only once both sides are ready for a handoff.
+    fn finish_warm_build(&self, label: &str) -> bool {
+        let Ok(mut warm) = self.inner.warm.lock() else {
+            return false;
+        };
+        let Some(slot) = warm.as_mut().filter(|slot| slot.label == label) else {
+            return false;
+        };
+        slot.built = true;
+        self.inner.warm_cv.notify_all();
         true
     }
 
@@ -107,19 +125,26 @@ impl PinManager {
 
     /// Prefer a ready warm window; if one is still booting, wait briefly instead
     /// of falling through to a cold `create_pin` (the expensive Alt+D path).
-    fn take_ready_warm_within(&self, expected: &str, timeout: Duration) -> Option<String> {
+    fn take_ready_warm_within(
+        &self,
+        expected: &str,
+        timeout: Duration,
+        still_active: impl Fn() -> bool,
+    ) -> Option<String> {
         let Ok(mut warm) = self.inner.warm.lock() else {
             return None;
         };
         let deadline = Instant::now() + timeout;
         loop {
             let slot = warm.as_ref()?;
-            if slot.label != expected {
+            // A later Windows capture may reuse this very same empty shell.
+            // Recheck ownership after every wake, while holding the slot lock.
+            if slot.label != expected || !still_active() {
                 return None;
             }
             // Even if encoding consumed the budget, take a window that is
             // already ready without incurring another wait.
-            if slot.ready {
+            if slot.built && slot.ready {
                 return warm.take().map(|slot| slot.label);
             }
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -139,13 +164,25 @@ impl PinManager {
             .map(|w| w.label.clone())
     }
 
-    fn is_warm(&self, label: &str) -> bool {
-        self.inner
-            .warm
-            .lock()
-            .ok()
-            .and_then(|w| w.as_ref().map(|w| w.label == label))
-            .unwrap_or(false)
+    pub(crate) fn has_warm_pin(&self) -> bool {
+        self.inner.warm.lock().is_ok_and(|slot| slot.is_some())
+    }
+
+    fn retire_warm(&self, reuse: bool, now: Instant) -> Option<String> {
+        let mut warm = self.inner.warm.lock().ok()?;
+        let slot = warm.as_ref()?;
+        // Keep just one unused WebView2, including while it is starting.
+        // Discard a shell that never armed its listener so the next capture
+        // does not repeatedly wait for an unusable window.
+        if reuse
+            && ((slot.built && slot.ready)
+                || now.duration_since(slot.started) < Duration::from_secs(5))
+        {
+            return None;
+        }
+        let retired = warm.take().map(|slot| slot.label);
+        self.inner.warm_cv.notify_all();
+        retired
     }
 
     fn clear_warm(&self, label: &str) {
@@ -788,24 +825,31 @@ pub fn create_pin(app: &AppHandle, request: PinRequest) -> Result<String, String
 /// Create a hidden pin webview when a capture starts, so Alt+D only has to load
 /// the image instead of creating a window while the overlay is focused.
 ///
-/// Each capture gets a fresh window label (`pin-1`, `pin-2`, …). A fixed
+/// Each new window gets a fresh label (`pin-1`, `pin-2`, …). A fixed
 /// `pin-warm` label is wrong: after the first Alt+D that window becomes a real
 /// pin, and the next capture would see it still present and skip prewarm —
 /// forcing a cold `create_pin` that leaves the overlay stuck on "processing".
-pub fn prewarm_capture_pin(app: &AppHandle) {
-    if !crate::capture::is_capture_active(app) {
+pub fn prewarm_capture_pin(app: &AppHandle, generation: u64) {
+    let capture = app.state::<crate::capture::CaptureState>();
+    if !capture.can_prewarm(generation) {
         return;
     }
     let manager = app.state::<PinManager>();
     // An unused warm slot is already building / ready for this capture.
-    if manager.warm_label().is_some() {
+    if manager.has_warm_pin() {
         return;
     }
     let label = manager.next_label();
     if !manager.begin_warm(&label) {
         return;
     }
+    // Cancellation can race the slot reservation. Only clear our own label.
+    if !capture.can_prewarm(generation) {
+        manager.clear_warm(&label);
+        return;
+    }
 
+    let started = Instant::now();
     let window = WebviewWindowBuilder::new(
         app,
         &label,
@@ -828,6 +872,17 @@ pub fn prewarm_capture_pin(app: &AppHandle) {
     .zoom_hotkeys_enabled(false)
     .build();
 
+    crate::diagnostics::log_backend_event(
+        &app.state::<crate::config::AppState>(),
+        "capture",
+        "pin prewarm finished",
+        Some(serde_json::json!({
+            "generation": generation,
+            "buildMs": started.elapsed().as_millis(),
+            "success": window.is_ok()
+        })),
+        "info",
+    );
     let window = match window {
         Ok(window) => window,
         Err(err) => {
@@ -841,7 +896,9 @@ pub fn prewarm_capture_pin(app: &AppHandle) {
     configure_pin_drag(&window);
     // A hidden webview creation can still nudge Explorer's taskbar over the
     // fullscreen capture UI; re-assert the overlay immediately.
-    crate::overlay::raise_drawing_overlay_above_chrome(app);
+    if crate::capture::active_generation(app) == Some(generation) {
+        crate::overlay::raise_drawing_overlay_above_chrome(app);
+    }
 
     let manager_for_event = app.state::<PinManager>().inner().clone();
     let label_for_event = label.clone();
@@ -855,28 +912,21 @@ pub fn prewarm_capture_pin(app: &AppHandle) {
         }
     });
 
-    // The capture may have ended while the webview was being created.
-    if !manager.is_warm(&label) {
+    // A cancelled session may have retired the slot before build returned.
+    if !manager.finish_warm_build(&label) {
         let _ = window.destroy();
     }
 }
 
-/// Destroy the hidden warm pin window at the end of a capture (if unused).
-pub fn destroy_unused_warm(app: &AppHandle) {
+/// Claimed windows have already left the slot and belong to their live pins.
+pub fn finish_warm_pin(app: &AppHandle) {
     let manager = app.state::<PinManager>();
-    let Some(label) = manager.warm_label() else {
+    let Some(label) = manager.retire_warm(cfg!(windows), Instant::now()) else {
         return;
     };
-    // A pin that already received its image must not be destroyed with the warm
-    // slot — that is a live pin mid-handoff.
-    if manager.get(&label).is_some() {
-        manager.clear_warm(&label);
-        return;
-    }
     if let Some(window) = app.get_webview_window(&label) {
         let _ = window.destroy();
     }
-    manager.clear_warm(&label);
 }
 
 /// Prepare the PNG while the hidden webview is starting, then claim its label.
@@ -911,8 +961,13 @@ pub fn stage_pin(
         let _ = std::fs::remove_file(&bmp_path);
         return Err("Capture was cancelled".into());
     }
+    let capture = app.state::<crate::capture::CaptureState>();
     let warm = candidate.and_then(|expected| {
-        manager.take_ready_warm_within(&expected, warm_wait.saturating_sub(started.elapsed()))
+        manager.take_ready_warm_within(
+            &expected,
+            warm_wait.saturating_sub(started.elapsed()),
+            || capture.matches_generation(generation),
+        )
     });
     let used_warm = warm.is_some();
     let label = warm.unwrap_or(file_label);
@@ -1075,12 +1130,9 @@ pub fn schedule_ensure_pin_visible(app: AppHandle, label: String, generation: u6
         .name("markeron-pin-show".into())
         .spawn(move || {
             let mut elapsed = 0_u64;
-            // Give WKWebView time to decode and paint before forcing a hidden
+            // Give the webview time to decode and paint before forcing a hidden
             // pin onscreen. Keep the later retries at the same cumulative times.
-            #[cfg(target_os = "macos")]
             let delays = [300_u64, 700, 2000];
-            #[cfg(target_os = "windows")]
-            let delays = [80_u64, 220, 700, 2000];
             for delay_ms in delays {
                 std::thread::sleep(Duration::from_millis(delay_ms));
                 elapsed += delay_ms;
@@ -1518,7 +1570,7 @@ mod tests {
         write_pin_png, PinManager,
     };
     use image::{Rgba, RgbaImage};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     #[test]
     fn watchdog_respects_pins_hidden_for_zoom_until_release() {
@@ -1569,10 +1621,11 @@ mod tests {
         let manager = PinManager::default();
         let first = manager.next_label();
         assert!(manager.begin_warm(&first));
+        assert!(manager.finish_warm_build(&first));
         manager.mark_warm_ready(&first);
         assert_eq!(
             manager
-                .take_ready_warm_within(&first, Duration::ZERO)
+                .take_ready_warm_within(&first, Duration::ZERO, || true)
                 .as_deref(),
             Some(first.as_str())
         );
@@ -1590,9 +1643,10 @@ mod tests {
 
         let manager = PinManager::default();
         assert!(manager.begin_warm("pin-wait"));
+        assert!(manager.finish_warm_build("pin-wait"));
         let waiter = manager.clone();
         let handle = thread::spawn(move || {
-            waiter.take_ready_warm_within("pin-wait", Duration::from_millis(500))
+            waiter.take_ready_warm_within("pin-wait", Duration::from_millis(500), || true)
         });
         thread::sleep(Duration::from_millis(30));
         manager.mark_warm_ready("pin-wait");
@@ -1604,15 +1658,63 @@ mod tests {
     fn stale_encoding_cannot_consume_a_replacement_warm_window() {
         let manager = PinManager::default();
         assert!(manager.begin_warm("pin-new"));
+        assert!(manager.finish_warm_build("pin-new"));
         manager.mark_warm_ready("pin-new");
         assert!(manager
-            .take_ready_warm_within("pin-old", Duration::ZERO)
+            .take_ready_warm_within("pin-old", Duration::ZERO, || true)
             .is_none());
         assert_eq!(
             manager
-                .take_ready_warm_within("pin-new", Duration::ZERO)
+                .take_ready_warm_within("pin-new", Duration::ZERO, || true)
                 .as_deref(),
             Some("pin-new")
+        );
+    }
+
+    #[test]
+    fn reused_shell_requires_native_setup_and_a_current_capture() {
+        let manager = PinManager::default();
+        let label = "pin-reuse";
+        assert!(manager.begin_warm(label));
+        manager.mark_warm_ready(label);
+        assert!(manager.retire_warm(true, Instant::now()).is_none());
+        assert!(manager
+            .take_ready_warm_within(label, Duration::ZERO, || true)
+            .is_none());
+        assert!(manager.finish_warm_build(label));
+        assert!(manager
+            .retire_warm(true, Instant::now() + Duration::from_secs(10))
+            .is_none());
+        assert!(manager
+            .take_ready_warm_within(label, Duration::ZERO, || false)
+            .is_none());
+        assert_eq!(
+            manager
+                .take_ready_warm_within(label, Duration::ZERO, || true)
+                .as_deref(),
+            Some(label)
+        );
+        assert!(!manager.has_warm_pin());
+        assert!(manager.retire_warm(false, Instant::now()).is_none());
+    }
+
+    #[test]
+    fn abandoned_or_non_reusable_shell_cannot_replace_its_successor() {
+        let manager = PinManager::default();
+        assert!(manager.begin_warm("old"));
+        assert_eq!(
+            manager
+                .retire_warm(true, Instant::now() + Duration::from_secs(6))
+                .as_deref(),
+            Some("old")
+        );
+        assert!(manager.begin_warm("new"));
+        assert!(!manager.finish_warm_build("old"));
+        assert!(manager.finish_warm_build("new"));
+        manager.mark_warm_ready("new");
+        assert_eq!(
+            manager.retire_warm(false, Instant::now()).as_deref(),
+            Some("new")
         );
     }
 

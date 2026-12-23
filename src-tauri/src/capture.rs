@@ -293,8 +293,16 @@ impl CaptureState {
         }
     }
 
-    fn matches_generation(&self, generation: u64) -> bool {
+    pub(crate) fn matches_generation(&self, generation: u64) -> bool {
         self.is_active() && self.generation() == generation
+    }
+
+    pub(crate) fn can_prewarm(&self, generation: u64) -> bool {
+        self.matches_generation(generation)
+            && self.with(|session| {
+                session.generation == generation
+                    && !session.image.pin_in_flight.load(Ordering::Acquire)
+            }) == Some(true)
     }
 
     fn clear_ink_overlay(&self) {
@@ -1765,6 +1773,7 @@ pub fn finish_pin_capture(app: &AppHandle, generation: u64) {
 }
 
 fn finish_capture(app: &AppHandle, ending_generation: u64, cancelled: bool) {
+    let started = Instant::now();
     let state = app.state::<CaptureState>();
     let Some(session) = state.take_for_finish(ending_generation) else {
         return;
@@ -1777,7 +1786,7 @@ fn finish_capture(app: &AppHandle, ending_generation: u64, cancelled: bool) {
         state.set_active(false);
         state.clear_ink_overlay();
     }
-    restore_capture_ui(
+    let ended = restore_capture_ui(
         app,
         ending_generation,
         session.resume_overlay.as_ref(),
@@ -1787,6 +1796,18 @@ fn finish_capture(app: &AppHandle, ending_generation: u64, cancelled: bool) {
     );
     if cancelled {
         state.next_generation();
+        crate::diagnostics::log_backend_event(
+            &app.state::<crate::config::AppState>(),
+            "capture",
+            "capture cancelled",
+            Some(serde_json::json!({
+                "generation": ending_generation,
+                "resumeOverlay": session.resume_overlay.is_some(),
+                "endDispatchMs": ended.duration_since(started).as_millis(),
+                "cleanupMs": ended.elapsed().as_millis()
+            })),
+            "info",
+        );
     }
 }
 
@@ -1797,8 +1818,7 @@ fn restore_capture_ui(
     focus_target: Option<FocusTarget>,
     settings_was_focused: bool,
     toolbar_was_visible: bool,
-) {
-    crate::pin::destroy_unused_warm(app);
+) -> Instant {
     if let Some(overlay) = app.get_webview_window(OVERLAY_LABEL) {
         #[cfg(windows)]
         if overlay.is_minimized().unwrap_or(false) {
@@ -1836,8 +1856,8 @@ fn restore_capture_ui(
             }
             crate::overlay::notify_overlay_geometry_changed(app);
         } else {
-            let _ = overlay.set_ignore_cursor_events(true);
             let _ = overlay.hide();
+            let _ = overlay.set_ignore_cursor_events(true);
         }
         let _ = set_overlay_excluded_from_capture(&overlay, false);
     }
@@ -1848,6 +1868,8 @@ fn restore_capture_ui(
         }
     }
     let _ = app.emit_to(OVERLAY_LABEL, "capture-ended", ());
+    let ended = Instant::now();
+    crate::pin::finish_warm_pin(app);
     restore_chrome(app, settings_was_focused, toolbar_was_visible);
     let returns_to_drawing = resume.is_some_and(|s| s.mode == OverlayMode::Drawing);
     let returns_to_click_through =
@@ -1888,6 +1910,7 @@ fn restore_capture_ui(
     state.overlay_hwnd.store(0, Ordering::SeqCst);
     state.set_active(false);
     crate::pin::restore_pins_after_capture(app, ending_generation);
+    ended
 }
 
 /// Hand keyboard focus back to the app that owned it before the overlay rose.
@@ -2116,12 +2139,12 @@ fn reveal_capture_window(app: &AppHandle, generation: u64) -> Result<(), String>
     // visible through the freeze (they remain click-through until restore).
     crate::pin::raise_pins_above_capture(app);
     // Do not make waking the selection window compete with creating a pin webview.
-    if state.claim_prewarm(generation) {
+    if state.claim_prewarm(generation) && !app.state::<crate::pin::PinManager>().has_warm_pin() {
         let app_for_warm = app.clone();
         std::thread::Builder::new()
             .name("markeron-pin-prewarm".into())
             .spawn(move || {
-                crate::pin::prewarm_capture_pin(&app_for_warm);
+                crate::pin::prewarm_capture_pin(&app_for_warm, generation);
             })
             .ok();
     }
@@ -2642,7 +2665,7 @@ pub async fn capture_pin(
         let _ = std::fs::remove_file(&staged.bmp_path);
         app.state::<crate::pin::PinManager>().remove(&staged.label);
         // A cancellation just after the warm slot was claimed can no longer
-        // find that hidden window through destroy_unused_warm.
+        // find that hidden window in the warm slot.
         if staged.used_warm {
             if let Some(window) = app.get_webview_window(&staged.label) {
                 let _ = window.destroy();
@@ -2876,8 +2899,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn zoom_frame_drops_frozen_window_hover_bounds() {
+    fn active_capture_with_window_bounds() -> CaptureState {
         let state = CaptureState::default();
         let generation = state.next_generation();
         state.set(CaptureSession {
@@ -2904,6 +2926,40 @@ mod tests {
             bake_ink: true,
         });
 
+        state.set_active(true);
+        state
+    }
+
+    #[test]
+    fn delayed_prewarm_skips_cancelled_and_replaced_captures() {
+        let state = active_capture_with_window_bounds();
+        let generation = state.generation();
+        assert!(state.can_prewarm(generation));
+        state.set_active(false);
+        assert!(!state.can_prewarm(generation));
+        let next = state.next_generation();
+        state.set_active(true);
+        assert!(!state.can_prewarm(generation));
+        // The next capture has not installed its session yet.
+        assert!(!state.can_prewarm(next));
+    }
+
+    #[test]
+    fn delayed_prewarm_skips_a_pin_already_in_progress_or_a_finished_session() {
+        let state = active_capture_with_window_bounds();
+        let generation = state.generation();
+        let (image, _, _) = state.snapshot().unwrap();
+        let claim = image.claim_pin().unwrap();
+        assert!(!state.can_prewarm(generation));
+        drop(claim);
+        assert!(state.can_prewarm(generation));
+        state.take_for_finish(generation).unwrap();
+        assert!(!state.can_prewarm(generation));
+    }
+
+    #[test]
+    fn zoom_frame_drops_frozen_window_hover_bounds() {
+        let state = active_capture_with_window_bounds();
         state.clear_window_bounds();
         let bounds = state.with(|session| session.window_bounds.clone()).unwrap();
         assert!(bounds.is_empty());

@@ -78,6 +78,25 @@ fn shortcut_dispatcher() -> &'static ActionQueue<AppHandle> {
     })
 }
 
+#[derive(Debug, PartialEq)]
+enum ScreenshotAction {
+    Start,
+    Cancel(u64),
+    Ignore,
+}
+
+fn screenshot_action(pressed: Option<u64>, current: Option<u64>) -> ScreenshotAction {
+    match (pressed, current) {
+        // Two presses can both arrive before the first queued action starts.
+        (None, None) => ScreenshotAction::Start,
+        (None, Some(generation)) => ScreenshotAction::Cancel(generation),
+        (Some(expected), Some(generation)) if expected == generation => {
+            ScreenshotAction::Cancel(generation)
+        }
+        (Some(_), _) => ScreenshotAction::Ignore,
+    }
+}
+
 /// Queue a global-shortcut action to run on the main thread after the plugin
 /// releases its shortcut-map lock.
 pub(crate) fn dispatch_shortcut_action(
@@ -239,18 +258,38 @@ pub fn register_shortcuts(app: &AppHandle) {
             app.global_shortcut()
                 .on_shortcut(shortcut, move |_app, _shortcut, event| {
                     if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
-                        dispatch_shortcut_action(&app_handle, |h| {
-                            let state = h.state::<AppState>();
+                        let pressed = std::time::Instant::now();
+                        let at_press = crate::capture::active_generation(&app_handle);
+                        dispatch_shortcut_action(&app_handle, move |h| {
+                            let queue_ms = pressed.elapsed().as_millis();
+                            let current = crate::capture::active_generation(h);
+                            let action = screenshot_action(at_press, current);
+                            match action {
+                                ScreenshotAction::Start => {
+                                    if let Err(err) = crate::capture::start_capture(h) {
+                                        warn!("Screenshot shortcut failed: {}", err);
+                                    }
+                                }
+                                ScreenshotAction::Cancel(generation) => {
+                                    crate::capture::capture_cancel(h.clone(), generation);
+                                }
+                                ScreenshotAction::Ignore => {}
+                            }
+                            // Capture diagnostics use the background writer. Never put a
+                            // file write or log rotation ahead of the second Alt+S.
                             log_backend_event(
-                                &state,
-                                "action",
+                                &h.state::<AppState>(),
+                                "capture",
                                 "screenshot requested",
-                                Some(serde_json::json!({ "reason": "global-shortcut" })),
+                                Some(serde_json::json!({
+                                    "reason": "global-shortcut",
+                                    "cancelGeneration": at_press.or(current),
+                                    "ignored": action == ScreenshotAction::Ignore,
+                                    "queueMs": queue_ms,
+                                    "totalMs": pressed.elapsed().as_millis()
+                                })),
                                 "info",
                             );
-                            if let Err(err) = crate::capture::start_capture(h) {
-                                warn!("Screenshot shortcut failed: {}", err);
-                            }
                         });
                     }
                 })
@@ -397,6 +436,16 @@ pub fn register_shortcuts(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delayed_cancel_never_reopens_capture_or_closes_a_newer_session() {
+        use ScreenshotAction::*;
+        assert_eq!(screenshot_action(Some(7), None), Ignore);
+        assert_eq!(screenshot_action(Some(7), Some(8)), Ignore);
+        assert_eq!(screenshot_action(Some(7), Some(7)), Cancel(7));
+        assert_eq!(screenshot_action(None, None), Start);
+        assert_eq!(screenshot_action(None, Some(7)), Cancel(7));
+    }
 
     #[test]
     fn parse_valid_shortcuts() {

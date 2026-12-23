@@ -125,13 +125,12 @@ it('loads the native PNG without data URL IPC and shows only after load', async 
   expect(showPin).not.toHaveBeenCalled()
   image.dispatchEvent(new Event('load'))
   image.dispatchEvent(new Event('load'))
-  await waitForLayout()
-  expect(showPin).toHaveBeenCalledOnce()
+  await vi.waitFor(() => expect(showPin).toHaveBeenCalledOnce())
 })
 
-async function mountMacPin() {
+async function mountPinWithTimers(platform = 'MacIntel') {
   app?.unmount()
-  vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
+  vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform)
   vi.useFakeTimers()
   app = createApp(PinWindow)
   app.mount(host)
@@ -140,9 +139,10 @@ async function mountMacPin() {
   return host.querySelector('.pin-image') as HTMLImageElement
 }
 
-it('keeps the macOS placeholder hidden until decode and gives the image a frame before showing', async () => {
-  const image = await mountMacPin()
-  const surface = image.parentElement!
+it.each(['Win32', 'MacIntel'])('hides the %s surface until decode and waits for paint', async (platform) => {
+  const image = await mountPinWithTimers(platform)
+  const surface = root()
+  expect(surface.style.display).toBe('none')
   let decoded!: () => void
   image.decode = () =>
     new Promise<void>((resolve) => {
@@ -160,41 +160,41 @@ it('keeps the macOS placeholder hidden until decode and gives the image a frame 
   expect(showPin).toHaveBeenCalledOnce()
 })
 
-it('shows a decoded macOS pin without waiting for suspended frames in a hidden webview', async () => {
-  const image = await mountMacPin()
+it.each(['Win32', 'MacIntel'])('shows a decoded %s pin when hidden frames are suspended', async (platform) => {
+  const image = await mountPinWithTimers(platform)
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
   image.decode = async () => {}
   image.dispatchEvent(new Event('load'))
   await vi.advanceTimersByTimeAsync(5)
-  expect(image.parentElement!.style.display).not.toBe('none')
+  expect(root().style.display).not.toBe('none')
   expect(showPin).toHaveBeenCalledOnce()
 })
 
 it.each(['decode', 'frames'])('releases the capture when macOS stalls during %s', async (stall) => {
-  const image = await mountMacPin()
+  const image = await mountPinWithTimers()
   vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(1)
   image.decode = () => (stall === 'decode' ? new Promise<void>(() => {}) : Promise.reject(new Error('decode')))
   image.dispatchEvent(new Event('load'))
   await vi.advanceTimersByTimeAsync(100)
-  expect(image.parentElement!.style.display).not.toBe('none')
+  expect(root().style.display).not.toBe('none')
   expect(showPin).toHaveBeenCalledOnce()
 })
 
 it('shows a timeout over the pending image and clears it when the image arrives', async () => {
-  const image = await mountMacPin()
+  const image = await mountPinWithTimers()
   await vi.advanceTimersByTimeAsync(4100)
   expect(showPin).toHaveBeenCalledOnce()
   expect(host.querySelector('.pin-loading')?.textContent).toBeTruthy()
-  expect(image.parentElement!.style.display).not.toBe('none')
+  expect(root().style.display).not.toBe('none')
   image.dispatchEvent(new Event('load'))
   await nextTick()
   expect(host.querySelector('.pin-loading')).toBeNull()
-  expect(image.parentElement!.style.display).not.toBe('none')
+  expect(root().style.display).not.toBe('none')
   expect(showPin).toHaveBeenCalledOnce()
 })
 
 it('does not show a closed macOS pin when decode times out', async () => {
-  const image = await mountMacPin()
+  const image = await mountPinWithTimers()
   image.decode = () => new Promise<void>(() => {})
   image.dispatchEvent(new Event('load'))
   app?.unmount()
@@ -205,7 +205,7 @@ it('does not show a closed macOS pin when decode times out', async () => {
 
 it.each(['retry', 'visible'])('recovers a lost warm image once on %s', async (trigger) => {
   window.location.hash = '#pin/warm'
-  await mountMacPin()
+  await mountPinWithTimers()
   if (trigger === 'retry') window.dispatchEvent(new CustomEvent('markeron-pin-retry'))
   document.dispatchEvent(new Event('visibilitychange'))
   await vi.advanceTimersByTimeAsync(1)
@@ -215,18 +215,18 @@ it.each(['retry', 'visible'])('recovers a lost warm image once on %s', async (tr
   image.dispatchEvent(new Event('load'))
   await vi.advanceTimersByTimeAsync(4100)
   expect(showPin).toHaveBeenCalledOnce()
-  expect(image.parentElement!.style.display).not.toBe('none')
+  expect(root().style.display).not.toBe('none')
   expect(host.querySelector('.pin-loading')).toBeNull()
 })
 
 it('keeps a timed out warm retry recoverable until the image arrives', async () => {
   window.location.hash = '#pin/warm'
-  await mountMacPin()
+  await mountPinWithTimers()
   getPinImage.mockReturnValueOnce(new Promise(() => {}))
   window.dispatchEvent(new CustomEvent('markeron-pin-retry'))
   await vi.advanceTimersByTimeAsync(4100)
   expect(host.querySelector('.pin-loading')?.textContent).toBeTruthy()
-  expect((host.querySelector('.pin-surface') as HTMLElement).style.display).not.toBe('none')
+  expect(root().style.display).not.toBe('none')
   await emit('pin-image', { label: 'pin-1', path: imagePath, width: 600, height: 400, pad: 12, background: '#111111' })
   await nextTick()
   host.querySelector('.pin-image')!.dispatchEvent(new Event('load'))
@@ -242,8 +242,7 @@ it('shows a pin from the fallback when the protocol is unavailable', async () =>
   await waitForLayout()
   expect(image.src).toBe('data:image/png;base64,AAAA')
   image.dispatchEvent(new Event('load'))
-  await waitForLayout()
-  expect(showPin).toHaveBeenCalledOnce()
+  await vi.waitFor(() => expect(showPin).toHaveBeenCalledOnce())
 })
 
 it.each([true, false])('accepts a late fallback without showing the window twice (early error %s)', async (early) => {
@@ -304,13 +303,60 @@ it('only accepts its own warm handoff and ignores duplicate image delivery', asy
   expect(image.getAttribute('src')).toBe('markeron://localhost/' + encodeURIComponent(imagePath))
   expect(fallbackImage).not.toHaveBeenCalled()
   image.dispatchEvent(new Event('load'))
-  await waitForLayout()
-  expect(showPin).toHaveBeenCalledOnce()
+  await vi.waitFor(() => expect(showPin).toHaveBeenCalledOnce())
 })
 
 function root() {
   return host.querySelector('.pin-root') as HTMLElement
 }
+
+async function loadPin() {
+  await waitForLayout()
+  host.querySelector('.pin-image')!.dispatchEvent(new Event('load'))
+  await vi.waitFor(() => expect(showPin).toHaveBeenCalledOnce())
+}
+
+it('keeps all controls hidden and ignores shortcuts until the image arrives', async () => {
+  const image = await mountPinWithTimers('Win32')
+  await vi.advanceTimersByTimeAsync(301)
+  expect(root().style.display).toBe('none')
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l' }))
+  await nextTick()
+  expect(root().querySelector('.pin-state')).toBeNull()
+  image.dispatchEvent(new Event('load'))
+  await vi.advanceTimersByTimeAsync(100)
+  expect(root().style.display).not.toBe('none')
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l' }))
+  await nextTick()
+  expect(root().querySelector('.pin-state')).not.toBeNull()
+})
+
+it.each(['Win32', 'MacIntel'])(
+  'shows a narrow %s pin despite stalled positioning and ignores late replies',
+  async (platform) => {
+    mockImage.width = 4
+    mockImage.height = 100
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 28 })
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 124 })
+    let release!: () => void
+    outerGate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const image = await mountPinWithTimers(platform)
+    image.dispatchEvent(new Event('load'))
+    await vi.advanceTimersByTimeAsync(200)
+    expect(showPin).toHaveBeenCalledOnce()
+    expect(root().style.display).not.toBe('none')
+    release()
+    await vi.advanceTimersByTimeAsync(10)
+    expect(setSize).not.toHaveBeenCalled()
+    expect(setPosition).not.toHaveBeenCalled()
+    wheel({ deltaY: -100 })
+    await vi.advanceTimersByTimeAsync(200)
+    expect(setSize).toHaveBeenCalled()
+    expect(showPin).toHaveBeenCalledOnce()
+  },
+)
 
 async function remountPin(width: number, height: number) {
   app?.unmount()
@@ -323,7 +369,7 @@ async function remountPin(width: number, height: number) {
   setPosition.mockClear()
   app = createApp(PinWindow)
   app.mount(host)
-  await waitForLayout()
+  await loadPin()
 }
 
 function wheel(options: WheelEventInit) {
@@ -331,7 +377,7 @@ function wheel(options: WheelEventInit) {
 }
 
 it('changes pin opacity with Ctrl+wheel and restores it with Ctrl+0', async () => {
-  await waitForLayout()
+  await loadPin()
   expect(root().style.getPropertyValue('--pin-opacity')).toBe('1')
 
   wheel({ ctrlKey: true, deltaY: 100 })
@@ -350,7 +396,7 @@ it('changes pin opacity with Ctrl+wheel and restores it with Ctrl+0', async () =
 })
 
 it('locks position from the keyboard and keeps the lock state visible', async () => {
-  await waitForLayout()
+  await loadPin()
 
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true, cancelable: true }))
   await nextTick()
@@ -363,7 +409,7 @@ it('locks position from the keyboard and keeps the lock state visible', async ()
 })
 
 it('hides the glow by collapsing the margin and restores it with G', async () => {
-  await waitForLayout()
+  await loadPin()
   const surface = () => root().querySelector('.pin-surface') as HTMLElement
 
   expect(surface().classList.contains('pin-surface--no-glow')).toBe(false)
@@ -390,7 +436,7 @@ it('hides the glow by collapsing the margin and restores it with G', async () =>
 })
 
 it('keeps the hidden glow after a webview remount', async () => {
-  await waitForLayout()
+  await loadPin()
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'g', bubbles: true, cancelable: true }))
   await vi.waitFor(() => expect(setSize).toHaveBeenCalledOnce())
   await vi.waitFor(() => {
@@ -410,7 +456,7 @@ it('keeps the hidden glow after a webview remount', async () => {
 })
 
 it('resizes and repositions the window for a wheel zoom', async () => {
-  await waitForLayout()
+  await loadPin()
 
   wheel({ deltaY: -100 })
 
@@ -421,7 +467,7 @@ it('resizes and repositions the window for a wheel zoom', async () => {
 })
 
 it('folds the toolbar to more + close on medium pins and opens the native menu', async () => {
-  await waitForLayout()
+  await loadPin()
   expect(root().querySelector('.pin-actions--full')).not.toBeNull()
 
   // 120px of content (144px window minus 2×12px pad) fits only the compact pair.
@@ -452,7 +498,7 @@ it('folds the toolbar to more + close on medium pins and opens the native menu',
 })
 
 it('collapses to a single more trigger on tiny pins', async () => {
-  await waitForLayout()
+  await loadPin()
   // Minimum 40px image width with the 12px glow margin on both sides.
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 64 })
   window.dispatchEvent(new Event('resize'))
@@ -469,7 +515,7 @@ it('collapses to a single more trigger on tiny pins', async () => {
 })
 
 it('applies native pin menu actions in the pin window', async () => {
-  await waitForLayout()
+  await loadPin()
 
   await emit('pin-menu-action', 'lock')
   await nextTick()
@@ -478,7 +524,7 @@ it('applies native pin menu actions in the pin window', async () => {
 })
 
 it('shrinks the toolbar density on short wide pins instead of clipping it', async () => {
-  await waitForLayout()
+  await loadPin()
   // 600×32px content: full row stays, but buttons drop from 26px to 20px.
   Object.defineProperty(window, 'innerHeight', { configurable: true, value: 56 })
   window.dispatchEvent(new Event('resize'))
@@ -498,7 +544,7 @@ it('shrinks the toolbar density on short wide pins instead of clipping it', asyn
 })
 
 it('keeps a compact micro toolbar on the minimum 40×20 pin', async () => {
-  await waitForLayout()
+  await loadPin()
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 64 })
   Object.defineProperty(window, 'innerHeight', { configurable: true, value: 44 })
   window.dispatchEvent(new Event('resize'))
@@ -550,7 +596,7 @@ it('only grows the margin as far as the toolbar window minimum requires', async 
 })
 
 it('keeps a state indicator on a full toolbar that is too narrow for the chip', async () => {
-  await waitForLayout()
+  await loadPin()
   // 250px content: full regular toolbar, below the 300px chip threshold.
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 274 })
   window.dispatchEvent(new Event('resize'))
@@ -572,7 +618,7 @@ it('keeps a state indicator on a full toolbar that is too narrow for the chip', 
 })
 
 it('keeps the state badge on short wide pins instead of dropping it', async () => {
-  await waitForLayout()
+  await loadPin()
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 624 })
   Object.defineProperty(window, 'innerHeight', { configurable: true, value: 54 })
   window.dispatchEvent(new Event('resize'))
@@ -622,7 +668,7 @@ function lastPositionPhysical() {
 }
 
 it('moves the window itself for a pen drag instead of starting an OS drag', async () => {
-  await waitForLayout()
+  await loadPin()
 
   pointer('pointerdown')
   pointer('pointermove', { clientX: 130, clientY: 100, screenX: 330, screenY: 250 })
@@ -638,7 +684,7 @@ it('moves the window itself for a pen drag instead of starting an OS drag', asyn
 })
 
 it('lands a pen drag on the point where the pen lifted', async () => {
-  await waitForLayout()
+  await loadPin()
 
   pointer('pointerdown')
   pointer('pointermove', { screenX: 320, screenY: 240, clientX: 120, clientY: 90 })
@@ -657,7 +703,7 @@ it('lands a pen drag on the point where the pen lifted', async () => {
 })
 
 it('follows the pen when WebView2 reports no screen position for it', async () => {
-  await waitForLayout()
+  await loadPin()
   Object.defineProperty(window, 'screenX', { configurable: true, value: 200 })
   Object.defineProperty(window, 'screenY', { configurable: true, value: 150 })
   try {
@@ -673,7 +719,7 @@ it('follows the pen when WebView2 reports no screen position for it', async () =
 })
 
 it('does not turn a pen tap into a drag', async () => {
-  await waitForLayout()
+  await loadPin()
 
   pointer('pointerdown')
   pointer('pointermove', { clientX: 102, clientY: 81, screenX: 302, screenY: 231 })
@@ -685,7 +731,7 @@ it('does not turn a pen tap into a drag', async () => {
 })
 
 it('keeps a locked pin in place under a pen', async () => {
-  await waitForLayout()
+  await loadPin()
   window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true, cancelable: true }))
   await nextTick()
 
@@ -698,7 +744,7 @@ it('keeps a locked pin in place under a pen', async () => {
 })
 
 it('still hands a mouse drag to the OS', async () => {
-  await waitForLayout()
+  await loadPin()
 
   pointer('pointerdown', { pointerType: 'mouse' })
   pointer('pointermove', { pointerType: 'mouse', clientX: 130, clientY: 100, screenX: 330, screenY: 250 })
@@ -717,7 +763,7 @@ function click(type: 'click' | 'dblclick') {
 }
 
 it('does not jump when a second finger lands on the pin', async () => {
-  await waitForLayout()
+  await loadPin()
   const first = { pointerType: 'touch', pointerId: 11 }
   const second = { pointerType: 'touch', pointerId: 12 }
 
@@ -734,7 +780,7 @@ it('does not jump when a second finger lands on the pin', async () => {
 })
 
 it('keeps dragging when focus flickers during a pen drag', async () => {
-  await waitForLayout()
+  await loadPin()
   pointer('pointerdown')
   pointer('pointermove', { clientX: 130, clientY: 100, screenX: 330, screenY: 250 })
   await vi.waitFor(() => expect(lastPositionPhysical()).toMatchObject({ x: 230, y: 170 }))
@@ -748,7 +794,7 @@ it('keeps dragging when focus flickers during a pen drag', async () => {
 })
 
 it('hands the pin to a new press from another pointer', async () => {
-  await waitForLayout()
+  await loadPin()
   pointer('pointerdown')
   pointer('pointermove', { clientX: 130, clientY: 100, screenX: 330, screenY: 250 })
   await vi.waitFor(() => expect(lastPositionPhysical()).toMatchObject({ x: 230, y: 170 }))
@@ -770,7 +816,7 @@ it('hands the pin to a new press from another pointer', async () => {
 })
 
 it('drops a position the pen reported just before another press', async () => {
-  await waitForLayout()
+  await loadPin()
   pointer('pointerdown')
   pointer('pointermove', { clientX: 130, clientY: 100, screenX: 330, screenY: 250 })
   await vi.waitFor(() => expect(lastPositionPhysical()).toMatchObject({ x: 230, y: 170 }))
@@ -784,7 +830,7 @@ it('drops a position the pen reported just before another press', async () => {
 })
 
 it('ends a pen drag when a toolbar button is pressed', async () => {
-  await waitForLayout()
+  await loadPin()
   pointer('pointerdown')
   pointer('pointermove', { clientX: 130, clientY: 100, screenX: 330, screenY: 250 })
   await vi.waitFor(() => expect(lastPositionPhysical()).toMatchObject({ x: 230, y: 170 }))
@@ -801,7 +847,7 @@ it('ends a pen drag when a toolbar button is pressed', async () => {
 })
 
 it('ends a pen drag when the wheel zooms the pin', async () => {
-  await waitForLayout()
+  await loadPin()
   pointer('pointerdown')
   pointer('pointermove', { clientX: 130, clientY: 100, screenX: 330, screenY: 250 })
   await vi.waitFor(() => expect(lastPositionPhysical()).toMatchObject({ x: 230, y: 170 }))
@@ -818,7 +864,7 @@ it('ends a pen drag when the wheel zooms the pin', async () => {
 })
 
 it('ends a pen drag when a key acts on the pin, but not for a bare modifier', async () => {
-  await waitForLayout()
+  await loadPin()
   const key = (name: string) =>
     window.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }))
   pointer('pointerdown')
@@ -840,7 +886,7 @@ it('ends a pen drag when a key acts on the pin, but not for a bare modifier', as
 })
 
 it('lets a new press drag the pin after a drag that never saw its release', async () => {
-  await waitForLayout()
+  await loadPin()
   pointer('pointerdown')
   pointer('pointermove', { clientX: 130, clientY: 100, screenX: 330, screenY: 250 })
   await vi.waitFor(() => expect(lastPositionPhysical()).toMatchObject({ x: 230, y: 170 }))
@@ -853,7 +899,7 @@ it('lets a new press drag the pin after a drag that never saw its release', asyn
 })
 
 it('sends window moves one at a time so the last position wins', async () => {
-  await waitForLayout()
+  await loadPin()
   let release: () => void = () => {}
   setPosition.mockImplementationOnce(
     () =>
@@ -880,7 +926,7 @@ it('sends window moves one at a time so the last position wins', async () => {
 })
 
 it('converts pen travel with the window scale factor', async () => {
-  await waitForLayout()
+  await loadPin()
   mockScale = 1.5
 
   pointer('pointerdown')
@@ -891,7 +937,7 @@ it('converts pen travel with the window scale factor', async () => {
 })
 
 it('grabs the pin again under the pen after a monitor scale change', async () => {
-  await waitForLayout()
+  await loadPin()
   pointer('pointerdown')
   pointer('pointermove', { clientX: 130, clientY: 100, screenX: 330, screenY: 250 })
   await vi.waitFor(() => expect(lastPositionPhysical()).toMatchObject({ x: 230, y: 170 }))
@@ -926,7 +972,7 @@ it('grabs the pin again under the pen after a monitor scale change', async () =>
 })
 
 it('leaves the pin in place when the pen hovers back after a lost release', async () => {
-  await waitForLayout()
+  await loadPin()
   pointer('pointerdown')
   pointer('pointermove', { clientX: 130, clientY: 100, screenX: 330, screenY: 250 })
   await vi.waitFor(() => expect(lastPositionPhysical()).toMatchObject({ x: 230, y: 170 }))
@@ -940,7 +986,7 @@ it('leaves the pin in place when the pen hovers back after a lost release', asyn
 })
 
 it('does not close the pin when two quick pen drags read as a double-click', async () => {
-  await waitForLayout()
+  await loadPin()
   const far = { clientX: 130, clientY: 100, screenX: 330, screenY: 250 }
 
   pointer('pointerdown')

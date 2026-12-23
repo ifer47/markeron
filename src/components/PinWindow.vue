@@ -98,12 +98,13 @@ const isMac = isMacOS()
 const modLabel = computed(() => (isMac ? '⌘' : 'Ctrl'))
 
 const imageUrl = ref('')
-const surfaceReady = ref(!isMac)
+const surfaceReady = ref(false)
 const pinBackground = ref('#111111')
 const pinPad = ref(12)
 const imageWidth = ref(1)
 const imageHeight = ref(1)
 const error = ref('')
+const pinVisible = computed(() => surfaceReady.value || !!error.value)
 /** The pin's root element, which holds the pointer during a drag. */
 const pinRoot = ref<HTMLElement | null>(null)
 const feedback = ref('')
@@ -314,12 +315,7 @@ function configurePin(payload: PinPayload) {
   imageWidth.value = Math.max(1, payload.width)
   imageHeight.value = Math.max(1, payload.height)
   syncViewport()
-  const targetPad = Math.max(visualPad, layoutPadFor(contentWidth.value, contentHeight.value))
-  if (Math.abs(targetPad - pinPad.value) > 0.01) {
-    void resizeWindowPad(targetPad).catch((err) => console.error('Failed to fit pin toolbar margin:', err))
-  } else {
-    storePad(pinPad.value)
-  }
+  storePad(pinPad.value)
   pinOpacity.value = 1
   locked.value = false
   zoomPercent.value = 100
@@ -366,9 +362,9 @@ function sealWarmPin() {
   detachWarmHandoffListeners()
 }
 
-// Hidden WKWebViews may suspend animation frames. Bound the entire wait,
+// Hidden webviews may suspend animation frames. Bound the entire wait,
 // including decode(), so the capture overlay can still be released.
-function prepareMacPin(image: HTMLImageElement): Promise<void> {
+function preparePinSurface(image: HTMLImageElement): Promise<void> {
   return new Promise((resolve) => {
     let frame = 0
     const timeout = setTimeout(finish, 64)
@@ -412,14 +408,14 @@ async function showPinWindow(image?: HTMLImageElement) {
   const targetPad = targetPadFor(contentWidth.value, contentHeight.value)
   if (Math.abs(targetPad - pinPad.value) > 0.01) {
     try {
-      await resizeWindowPad(targetPad)
+      await resizeWindowPad(targetPad, 120)
     } catch (err) {
       console.error('Failed to fit pin toolbar margin before show:', err)
     }
   }
   if (disposed) return
   syncZoomReadout()
-  if (isMac && image) await prepareMacPin(image)
+  if (image) await preparePinSurface(image)
   if (disposed) return
   try {
     await invoke('show_pin_window')
@@ -475,8 +471,9 @@ function targetPadFor(contentW: number, contentH: number): number {
  * screen position. Used for glow toggling and for the minimal overflow margin
  * tiny pins need so the toolbar is never clipped by the native window.
  */
-async function resizeWindowPad(targetPad: number): Promise<boolean> {
+async function resizeWindowPad(targetPad: number, timeoutMs?: number): Promise<boolean> {
   padPending += 1
+  let expired = false
   const run = async (): Promise<boolean> => {
     // Re-read pinPad inside the serialized task: an earlier queued resize may
     // already have applied this target (or changed the window size).
@@ -485,14 +482,18 @@ async function resizeWindowPad(targetPad: number): Promise<boolean> {
       storePad(pinPad.value)
       return true
     }
-    if (disposed) return false
+    if (disposed || expired) return false
     const win = getCurrentWindow()
     const outer = await win.outerPosition()
-    if (disposed) return false
+    if (disposed || expired) return false
     const windowScale = await win.scaleFactor()
-    if (disposed) return false
+    if (disposed || expired) return false
     await win.setSize(new LogicalSize(window.innerWidth + 2 * delta, window.innerHeight + 2 * delta))
-    if (disposed) return false
+    if (disposed || expired) return false
+    // The size is committed even if the following position request stalls.
+    pinPad.value = targetPad
+    storePad(targetPad)
+    syncViewport()
     // Keep the image's top-left fixed: the window moves opposite to the margin.
     if (isMac) {
       await win.setPosition(new LogicalPosition(outer.x / windowScale - delta, outer.y / windowScale - delta))
@@ -501,13 +502,23 @@ async function resizeWindowPad(targetPad: number): Promise<boolean> {
         new PhysicalPosition(outer.x - Math.round(delta * windowScale), outer.y - Math.round(delta * windowScale)),
       )
     }
-    if (disposed) return false
-    pinPad.value = targetPad
-    storePad(targetPad)
-    syncViewport()
+    if (disposed || expired) return false
     return true
   }
-  const result = padQueue.then(run, run)
+  // Only initial layout has a deadline. A stalled IPC must not hide the pin
+  // or keep wheel zoom waiting. Ignore late replies before issuing more IPC.
+  const resize = async () => {
+    if (!timeoutMs) return run()
+    let timer: ReturnType<typeof setTimeout>
+    const timeout = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => {
+        expired = true
+        resolve(false)
+      }, timeoutMs)
+    })
+    return Promise.race([run(), timeout]).finally(() => clearTimeout(timer))
+  }
+  const result = padQueue.then(resize, resize)
   padQueue = result.then(
     () => undefined,
     () => undefined,
@@ -810,6 +821,7 @@ async function openMenu() {
 }
 
 function onMenuAction(action: string) {
+  if (!pinVisible.value && action !== 'close') return
   switch (action) {
     case 'copy':
       void copyImage()
@@ -1148,6 +1160,7 @@ async function onResizePointerUp(event: PointerEvent) {
 }
 
 async function onKeyDown(event: KeyboardEvent) {
+  if (!pinVisible.value && event.key !== 'Escape') return
   if (!event.repeat && !MODIFIER_KEYS.has(event.key)) interruptPointerDrag()
   const mod = event.ctrlKey || event.metaKey
   if (event.key === 'Escape') {
@@ -1190,10 +1203,13 @@ async function init() {
   unlistenFocus = await pinWindow.onFocusChanged(({ payload }) => {
     active.value = payload
   })
+  if (disposed) return unlistenFocus()
   unlistenScale = await pinWindow.onScaleChanged(onPinScaleChanged)
+  if (disposed) return unlistenScale()
   unlistenPinMenu = await listen<string>('pin-menu-action', (event) => {
     onMenuAction(event.payload)
   })
+  if (disposed) return unlistenPinMenu()
   active.value = document.hasFocus()
   if (warmMode) {
     // Global listen + label filter: emit_to delivery is reliable with event.listen,
@@ -1201,6 +1217,7 @@ async function init() {
     const stopPinImage = await listen<PinPayload>('pin-image', (event) => {
       configurePin(event.payload)
     })
+    if (disposed) return stopPinImage()
     // An emit failure and the native show watchdog can both request recovery.
     let retryPending = false
     const onPinRetry = () => {
@@ -1236,6 +1253,7 @@ async function init() {
     const payload = await invoke<PinPayload>('get_pin_image')
     configurePin(payload)
   } catch (err) {
+    if (disposed) return
     console.error('Failed to load pin:', err)
     error.value = t('pin.failed')
     void showPinWindow()
@@ -1277,6 +1295,7 @@ onUnmounted(() => {
 
 <template>
   <div
+    v-show="pinVisible"
     ref="pinRoot"
     class="pin-root"
     @pointerenter="setPinHover(true)"
@@ -1298,11 +1317,7 @@ onUnmounted(() => {
     @contextmenu="onRootContextMenu"
     @wheel.prevent="onWheel"
   >
-    <div
-      v-show="surfaceReady || error"
-      class="pin-surface"
-      :class="{ 'pin-surface--active': active, 'pin-surface--no-glow': !glowVisible }"
-    >
+    <div class="pin-surface" :class="{ 'pin-surface--active': active, 'pin-surface--no-glow': !glowVisible }">
       <img
         v-if="imageUrl"
         class="pin-image"

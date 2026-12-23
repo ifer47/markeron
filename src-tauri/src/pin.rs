@@ -107,43 +107,26 @@ impl PinManager {
 
     /// Prefer a ready warm window; if one is still booting, wait briefly instead
     /// of falling through to a cold `create_pin` (the expensive Alt+D path).
-    fn take_ready_warm_within(&self, timeout: Duration) -> Option<String> {
+    fn take_ready_warm_within(&self, expected: &str, timeout: Duration) -> Option<String> {
         let Ok(mut warm) = self.inner.warm.lock() else {
             return None;
         };
         let deadline = Instant::now() + timeout;
         loop {
-            match warm.as_ref() {
-                Some(w) if w.ready => {
-                    let label = w.label.clone();
-                    *warm = None;
-                    return Some(label);
-                }
-                Some(_) => {
-                    let remaining = deadline.saturating_duration_since(Instant::now());
-                    if remaining.is_zero() {
-                        return None;
-                    }
-                    match self.inner.warm_cv.wait_timeout(warm, remaining) {
-                        Ok((guard, wait)) => {
-                            warm = guard;
-                            if wait.timed_out() {
-                                break;
-                            }
-                        }
-                        Err(_) => return None,
-                    }
-                }
-                None => return None,
+            let slot = warm.as_ref()?;
+            if slot.label != expected {
+                return None;
             }
-        }
-        match warm.as_ref() {
-            Some(w) if w.ready => {
-                let label = w.label.clone();
-                *warm = None;
-                Some(label)
+            // Even if encoding consumed the budget, take a window that is
+            // already ready without incurring another wait.
+            if slot.ready {
+                return warm.take().map(|slot| slot.label);
             }
-            _ => None,
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return None;
+            }
+            warm = self.inner.warm_cv.wait_timeout(warm, remaining).ok()?.0;
         }
     }
 
@@ -731,7 +714,7 @@ pub fn create_pin(app: &AppHandle, request: PinRequest) -> Result<String, String
     let (pad_phys, pad_css) = pin_padding(placement.scale);
     let manager = app.state::<PinManager>();
     let label = manager.next_label();
-    let bmp_path = write_pin_bmp_owned(image, &label)?;
+    let bmp_path = write_pin_png(image, &label)?;
     let entry = Arc::new(PinImage {
         bmp_path: bmp_path.clone(),
         width,
@@ -892,7 +875,7 @@ pub fn destroy_unused_warm(app: &AppHandle) {
     manager.clear_warm(&label);
 }
 
-/// Pick a warm/cold label, write the BMP, and register the pin image.
+/// Prepare the PNG while the hidden webview is starting, then claim its label.
 ///
 /// Safe to run on a blocking pool so Alt+D does not stall the async IPC worker
 /// on disk I/O or a short warm-wait.
@@ -905,39 +888,31 @@ pub fn stage_pin(
     warm_wait: Duration,
 ) -> Result<StagedPin, String> {
     let manager = app.state::<PinManager>();
-    // Brief wait only: a ready warm window is a big win, but hanging the pin
-    // path for hundreds of ms when warm is late makes Alt+D feel stuck.
-    let (label, used_warm) = match manager.take_ready_warm_within(warm_wait) {
-        Some(label) => (label, true),
-        None => (manager.next_label(), false),
-    };
-    let width = image.width();
-    let height = image.height();
+    let (width, height) = image.dimensions();
     if width == 0 || height == 0 {
-        if used_warm {
-            if let Some(window) = app.get_webview_window(&label) {
-                let _ = window.destroy();
-            } else {
-                manager.clear_warm(&label);
-            }
-        }
         return Err("Pinned image is empty".into());
     }
 
+    // Encoding and writing can consume the entire warm wait on a large pin.
+    // Reserve a unique file name, but don't take the warm window until the
+    // image is ready. An old capture must never take a later session's slot.
+    let started = Instant::now();
+    let candidate = manager.warm_label();
+    if crate::capture::active_generation(app) != Some(generation) {
+        return Err("Capture was cancelled".into());
+    }
+    let file_label = manager.next_label();
+    let bmp_path = write_pin_png(image, &file_label)?;
+    if crate::capture::active_generation(app) != Some(generation) {
+        let _ = std::fs::remove_file(&bmp_path);
+        return Err("Capture was cancelled".into());
+    }
+    let warm = candidate.and_then(|expected| {
+        manager.take_ready_warm_within(&expected, warm_wait.saturating_sub(started.elapsed()))
+    });
+    let used_warm = warm.is_some();
+    let label = warm.unwrap_or(file_label);
     let (pad_phys, pad_css) = pin_padding(placement.scale);
-    let bmp_path = match write_pin_bmp_owned(image, &label) {
-        Ok(path) => path,
-        Err(err) => {
-            if used_warm {
-                if let Some(window) = app.get_webview_window(&label) {
-                    let _ = window.destroy();
-                } else {
-                    manager.clear_warm(&label);
-                }
-            }
-            return Err(err);
-        }
-    };
     manager.insert(
         label.clone(),
         Arc::new(PinImage {
@@ -1166,23 +1141,14 @@ fn pin_image_path(label: &str) -> Result<std::path::PathBuf, String> {
 ///
 /// Fast PNG — WebView2 paints this reliably; BMP via `markeron:` has regressed
 /// to a broken-image icon across multiple encoder variants on this branch.
-fn write_pin_bmp_owned(image: RgbaImage, label: &str) -> Result<String, String> {
-    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
-    use image::ImageEncoder;
+fn write_pin_png(image: RgbaImage, label: &str) -> Result<String, String> {
     use std::io::Write;
 
     let path = pin_image_path(label)?;
     let file =
         std::fs::File::create(&path).map_err(|e| format!("Failed to create pin image: {e}"))?;
     let mut writer = std::io::BufWriter::new(file);
-    PngEncoder::new_with_quality(&mut writer, CompressionType::Fast, FilterType::NoFilter)
-        .write_image(
-            image.as_raw(),
-            image.width(),
-            image.height(),
-            image::ExtendedColorType::Rgba8,
-        )
-        .map_err(|e| format!("Failed to encode pin image: {e}"))?;
+    crate::capture::write_fast_png(&image, &mut writer)?;
     // The webview reads this temporary file through the OS cache; it needs all
     // bytes flushed from BufWriter, not a synchronous durable disk commit.
     writer
@@ -1367,9 +1333,8 @@ pub fn get_pin_image(app: AppHandle, window: WebviewWindow) -> Result<PinPayload
     })
 }
 
-/// PNG data URL for the pin `<img>`. Bypasses `markeron:` — custom-protocol BMP
-/// loads have repeatedly shown the broken-image icon in pin webviews.
-#[tauri::command]
+/// Compatibility fallback if the local PNG protocol cannot be decoded.
+#[tauri::command(async)]
 pub fn get_pin_data_url(app: AppHandle, window: WebviewWindow) -> Result<String, String> {
     use base64::Engine;
 
@@ -1527,7 +1492,7 @@ pub async fn pin_show_menu(
 mod tests {
     use super::{
         clamp_pin_position, parse_pin_menu_id, pin_menu_item_id, pin_padding, pin_save_file_name,
-        write_pin_bmp_owned, PinManager,
+        write_pin_png, PinManager,
     };
     use image::{Rgba, RgbaImage};
     use std::time::Duration;
@@ -1572,7 +1537,9 @@ mod tests {
         assert!(manager.begin_warm(&first));
         manager.mark_warm_ready(&first);
         assert_eq!(
-            manager.take_ready_warm_within(Duration::ZERO).as_deref(),
+            manager
+                .take_ready_warm_within(&first, Duration::ZERO)
+                .as_deref(),
             Some(first.as_str())
         );
         assert!(manager.warm_label().is_none());
@@ -1590,12 +1557,29 @@ mod tests {
         let manager = PinManager::default();
         assert!(manager.begin_warm("pin-wait"));
         let waiter = manager.clone();
-        let handle =
-            thread::spawn(move || waiter.take_ready_warm_within(Duration::from_millis(500)));
+        let handle = thread::spawn(move || {
+            waiter.take_ready_warm_within("pin-wait", Duration::from_millis(500))
+        });
         thread::sleep(Duration::from_millis(30));
         manager.mark_warm_ready("pin-wait");
         assert_eq!(handle.join().unwrap().as_deref(), Some("pin-wait"));
         assert!(manager.warm_label().is_none());
+    }
+
+    #[test]
+    fn stale_encoding_cannot_consume_a_replacement_warm_window() {
+        let manager = PinManager::default();
+        assert!(manager.begin_warm("pin-new"));
+        manager.mark_warm_ready("pin-new");
+        assert!(manager
+            .take_ready_warm_within("pin-old", Duration::ZERO)
+            .is_none());
+        assert_eq!(
+            manager
+                .take_ready_warm_within("pin-new", Duration::ZERO)
+                .as_deref(),
+            Some("pin-new")
+        );
     }
 
     #[test]
@@ -1674,9 +1658,10 @@ mod tests {
     fn pin_png_round_trips_through_the_image_decoder() {
         let mut image = RgbaImage::from_pixel(3, 2, Rgba([12, 34, 56, 255]));
         image.put_pixel(0, 0, Rgba([200, 100, 50, 255]));
+        image.put_pixel(2, 1, Rgba([3, 200, 17, 65]));
         let expected = image.clone();
 
-        let path = write_pin_bmp_owned(image, "pin-test-roundtrip").unwrap();
+        let path = write_pin_png(image, "pin-test-roundtrip").unwrap();
         assert!(
             path.ends_with(".png"),
             "pin display file must be PNG: {path}"
@@ -1686,8 +1671,7 @@ mod tests {
 
         assert_eq!(&bytes[0..8], b"\x89PNG\r\n\x1a\n");
         assert_eq!(decoded.dimensions(), (3, 2));
-        assert_eq!(decoded.get_pixel(0, 0), expected.get_pixel(0, 0));
-        assert_eq!(decoded.get_pixel(2, 1), expected.get_pixel(2, 1));
+        assert_eq!(decoded, expected);
         let _ = std::fs::remove_file(path);
     }
 

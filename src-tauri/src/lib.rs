@@ -82,10 +82,7 @@ pub(crate) fn is_marketon_temp_bmp(path: &std::path::Path, dir: &std::path::Path
         && req.as_bytes().get(base.len()) == Some(&b'\\')
 }
 
-fn serve_temp_bmp(
-    _ctx: tauri::UriSchemeContext<'_, tauri::Wry>,
-    request: tauri::http::Request<Vec<u8>>,
-) -> tauri::http::Response<Vec<u8>> {
+fn serve_temp_bmp(request: tauri::http::Request<Vec<u8>>) -> tauri::http::Response<Vec<u8>> {
     use tauri::http::{Response, StatusCode};
 
     let raw = percent_encoding::percent_decode_str(request.uri().path().trim_start_matches('/'))
@@ -373,7 +370,16 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
-        .register_uri_scheme_protocol("markeron", serve_temp_bmp)
+        .register_asynchronous_uri_scheme_protocol("markeron", |ctx, request, responder| {
+            if ctx.webview_label().starts_with("pin-") {
+                // Large pins must not hold up the native window event loop on file I/O.
+                tauri::async_runtime::spawn_blocking(move || {
+                    responder.respond(serve_temp_bmp(request))
+                });
+            } else {
+                responder.respond(serve_temp_bmp(request));
+            }
+        })
         .manage(AppState {
             config: Mutex::new(AppConfig::default()),
             overlay_mode: Mutex::new(overlay::OverlayMode::Hidden),
@@ -432,6 +438,7 @@ pub fn run() {
             capture::show_capture_window,
             capture::hide_capture_window,
             capture::capture_copy,
+            capture::capture_recover_output,
             capture::capture_save,
             capture::capture_sample_region,
             capture::capture_pin,
@@ -657,6 +664,34 @@ pub fn run() {
 mod marketon_protocol_tests {
     use super::is_marketon_temp_bmp;
     use std::path::PathBuf;
+
+    #[test]
+    fn pin_protocol_serves_png_bytes_and_never_caches_stale_images() {
+        let dir = std::env::temp_dir().join("MarkerOn");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(format!("pin-test protocol-{}.png", std::process::id()));
+        let encoded = percent_encoding::utf8_percent_encode(
+            path.to_str().unwrap(),
+            percent_encoding::NON_ALPHANUMERIC,
+        );
+        let request = || {
+            tauri::http::Request::builder()
+                .uri(format!("http://markeron.localhost/{encoded}"))
+                .body(Vec::new())
+                .unwrap()
+        };
+        let bytes = crate::capture::encode_preview_png(&image::RgbaImage::new(3, 2)).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        let response = super::serve_temp_bmp(request());
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(response.headers()["Content-Type"], "image/png");
+        assert_eq!(response.headers()["Cache-Control"], "no-store");
+        assert_eq!(response.body(), &bytes);
+        assert_eq!(
+            super::serve_temp_bmp(request()).status(),
+            tauri::http::StatusCode::NOT_FOUND
+        );
+    }
 
     #[test]
     #[cfg(windows)]

@@ -191,8 +191,12 @@ struct InkLayer {
 #[derive(Clone, Default)]
 pub struct CaptureState {
     inner: Arc<Mutex<Option<CaptureSession>>>,
+    output: Arc<Mutex<OutputState>>,
     active: Arc<AtomicBool>,
     generation: Arc<AtomicU64>,
+    // Cache on the UI thread so timeout recovery never needs to dispatch hwnd().
+    #[cfg(windows)]
+    overlay_hwnd: Arc<std::sync::atomic::AtomicIsize>,
     /// Set once the capture UI is shown and focused.
     overlay_ready: Arc<AtomicBool>,
     /// Showing the native window wakes its webview; it does not mean Vue
@@ -654,6 +658,11 @@ fn start_capture_inner(app: &AppHandle, settle_ms: u64) -> Result<(), String> {
     // Bump before suppress so pin hide/restore is keyed to this session and a
     // late restore from the previous generation cannot steal the list.
     let generation = state.next_generation();
+    #[cfg(windows)]
+    state.overlay_hwnd.store(
+        overlay.hwnd().map_or(0, |handle| handle.0 as isize),
+        Ordering::SeqCst,
+    );
     state.set_overlay_ready(false);
     // Mark active before chrome teardown so Alt+D routes to the capture UI
     // instead of pin-from-clipboard during the startup gap.
@@ -1513,6 +1522,20 @@ pub(crate) fn encode_png(image: &RgbaImage) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+pub(crate) fn write_fast_png(image: &RgbaImage, writer: impl std::io::Write) -> Result<(), String> {
+    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+    // Adjacent rows in desktop screenshots often share most of their pixels.
+    // Up turns those runs into zeros without an adaptive filter search.
+    PngEncoder::new_with_quality(writer, CompressionType::Fast, FilterType::Up)
+        .write_image(
+            image.as_raw(),
+            image.width(),
+            image.height(),
+            image::ExtendedColorType::Rgba8,
+        )
+        .map_err(|e| format!("Failed to encode PNG: {e}"))
+}
+
 /// Display-only freeze frame. Fast PNG: WebView2 paints it; 32-bit BMP shows
 /// the broken-image icon in the overlay's top-left corner.
 pub(crate) fn encode_preview_png(image: &RgbaImage) -> Result<Vec<u8>, String> {
@@ -1777,6 +1800,12 @@ fn restore_capture_ui(
 ) {
     crate::pin::destroy_unused_warm(app);
     if let Some(overlay) = app.get_webview_window(OVERLAY_LABEL) {
+        #[cfg(windows)]
+        if overlay.is_minimized().unwrap_or(false) {
+            // Reset the minimized state before reusing the overlay for drawing.
+            let _ = overlay.hide();
+            let _ = overlay.unminimize();
+        }
         if let Some(resume) = resume {
             // The drawing component is still mounted. Never cycle through
             // Hidden/activate_drawing: that can clear ink, undo and tool state.
@@ -1854,7 +1883,10 @@ fn restore_capture_ui(
             restore_external_focus(app, focus_target);
         }
     }
-    app.state::<CaptureState>().set_active(false);
+    let state = app.state::<CaptureState>();
+    #[cfg(windows)]
+    state.overlay_hwnd.store(0, Ordering::SeqCst);
+    state.set_active(false);
     crate::pin::restore_pins_after_capture(app, ending_generation);
 }
 
@@ -2128,8 +2160,173 @@ fn capture_save_file_name(suggested: Option<String>) -> String {
     }
 }
 
+fn output_event(app: &AppHandle, generation: u64, stage: &str, level: &str) {
+    crate::diagnostics::log_backend_event(
+        &app.state::<crate::config::AppState>(),
+        "capture",
+        stage,
+        Some(serde_json::json!({ "generation": generation })),
+        level,
+    );
+}
+
+const OUTPUT_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// Dropping the sender wakes the thread immediately on success or failure.
+/// Do not share this timer with the blocking pool that runs clipboard calls.
+fn arm_deadline(
+    timeout: Duration,
+    expire: impl FnOnce() + Send + 'static,
+) -> Result<std::sync::mpsc::Sender<()>, String> {
+    let (guard, receiver) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("markeron-capture-output".into())
+        .spawn(move || {
+            if receiver.recv_timeout(timeout) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                expire();
+            }
+        })
+        .map_err(|err| format!("Cannot protect capture output: {err}"))?;
+    Ok(guard)
+}
+
+// A generation may contain several attempts after a timeout. Keep the high
+// water mark even when recovery arrives before the original IPC command.
+type OutputKey = (u64, u64);
+
+#[derive(Default, Clone, Copy, PartialEq)]
+enum OutputPhase {
+    #[default]
+    Retired,
+    Preparing,
+    Picker,
+    Writing(Instant),
+    Committing,
+}
+
+#[derive(Default)]
+struct OutputState {
+    key: OutputKey,
+    phase: OutputPhase,
+}
+
+impl OutputState {
+    fn begin(&mut self, key: OutputKey) -> bool {
+        if key <= self.key || (key.0 == self.key.0 && self.phase != OutputPhase::Retired) {
+            return false;
+        }
+        self.key = key;
+        self.phase = OutputPhase::Preparing;
+        true
+    }
+
+    fn recover(&mut self, key: OutputKey) -> bool {
+        if key < self.key {
+            return true;
+        }
+        if self.key.0 == key.0 {
+            match self.phase {
+                OutputPhase::Picker | OutputPhase::Committing => return false,
+                OutputPhase::Writing(until) if Instant::now() < until => return false,
+                _ => {}
+            }
+        }
+        self.key = key;
+        self.phase = OutputPhase::Retired;
+        true
+    }
+}
+
+impl CaptureState {
+    fn output_state(&self) -> std::sync::MutexGuard<'_, OutputState> {
+        self.output.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn transition(&self, key: OutputKey, phase: OutputPhase) -> bool {
+        let mut out = self.output_state();
+        if !self.matches_generation(key.0) || out.key != key || out.phase == OutputPhase::Retired {
+            return false;
+        }
+        out.phase = phase;
+        true
+    }
+
+    fn output_live(&self, key: OutputKey) -> bool {
+        let out = self.output_state();
+        out.key == key && out.phase != OutputPhase::Retired && self.matches_generation(key.0)
+    }
+
+    fn begin_output(&self, key: OutputKey) -> Result<OutputGuard, String> {
+        if !self.matches_generation(key.0) || !self.output_state().begin(key) {
+            return Err("Capture was cancelled or another output is active".into());
+        }
+        Ok(OutputGuard(self.clone(), key))
+    }
+}
+
+struct OutputGuard(CaptureState, OutputKey);
+impl Drop for OutputGuard {
+    fn drop(&mut self) {
+        self.0.transition(self.1, OutputPhase::Retired);
+    }
+}
+
 #[tauri::command]
+pub fn capture_recover_output(
+    state: tauri::State<'_, CaptureState>,
+    generation: u64,
+    request_id: u64,
+) -> bool {
+    state.matches_generation(generation) && state.output_state().recover((generation, request_id))
+}
+
+fn output_watchdog(app: &AppHandle, key: OutputKey) -> Result<std::sync::mpsc::Sender<()>, String> {
+    let generation = key.0;
+    let state = app.state::<CaptureState>().inner().clone();
+    if !state.output_live(key) {
+        return Err("Capture was cancelled".into());
+    }
+    let app = app.clone();
+    // Give the 10s frontend recovery probe time to retire this attempt
+    // without discarding edits. A stalled webview still has a native exit.
+    arm_deadline(OUTPUT_TIMEOUT + Duration::from_secs(5), move || {
+        {
+            let out = state.output_state();
+            if out.key != key || matches!(out.phase, OutputPhase::Retired | OutputPhase::Picker) {
+                return;
+            }
+        }
+        // Cancellation clears active before it restores the UI. Keep emergency
+        // recovery available until restoration actually relinquishes the HWND.
+        #[cfg(windows)]
+        {
+            let hwnd = state.overlay_hwnd.load(Ordering::SeqCst);
+            if state.generation() == generation {
+                crate::win32::minimize_hung_capture(hwnd);
+            }
+        }
+        let release = move |app: &AppHandle| {
+            let state = app.state::<CaptureState>();
+            let mut out = state.output_state();
+            if out.key != key || matches!(out.phase, OutputPhase::Retired | OutputPhase::Picker) {
+                return;
+            }
+            out.phase = OutputPhase::Retired;
+            drop(out);
+            finish_capture(app, generation, true);
+        };
+        let handle = app.clone();
+        if app.run_on_main_thread(move || release(&handle)).is_err() {
+            release(&app);
+        }
+        output_event(&app, generation, "capture output timed out", "error");
+    })
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn capture_copy(
+    request_id: u64,
     app: AppHandle,
     state: tauri::State<'_, CaptureState>,
     generation: u64,
@@ -2141,30 +2338,50 @@ pub async fn capture_copy(
     let Some((image, _, _)) = state.snapshot() else {
         return Err("No active capture".into());
     };
-    let cropped = tauri::async_runtime::spawn_blocking(move || {
-        let guard = image.wait()?;
-        let result = guard
-            .as_ref()
-            .ok_or_else(|| "Screen capture is not ready".to_string())?;
-        let captured = result.as_ref().map_err(|e| e.clone())?;
-        crop_selection_with_annotation(
-            &captured.image,
+    if !state.matches_generation(generation) {
+        return Err("Capture was cancelled".into());
+    }
+    let deadline = Instant::now() + OUTPUT_TIMEOUT;
+    let key = (generation, request_id);
+    let _attempt = state.begin_output(key)?;
+    let watchdog = output_watchdog(&app, key)?;
+    let worker = app.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        output_event(&worker, generation, "capture copy started", "info");
+        // Release the frame mutex before cropping or calling the OS clipboard.
+        let frame = {
+            let guard = image.wait()?;
+            let result = guard.as_ref().ok_or("Screen capture is not ready")?;
+            result.as_ref().map_err(Clone::clone)?.image.clone()
+        };
+        let cropped = crop_selection_with_annotation(
+            &frame,
             selection,
             viewport_width,
             viewport_height,
             annotation,
-        )
+        )?;
+        output_event(&worker, generation, "capture clipboard started", "info");
+        let state = worker.state::<CaptureState>();
+        if !state.output_live(key) || Instant::now() >= deadline {
+            return Err("Capture was cancelled".into());
+        }
+        clipboard::copy_capture(cropped, || {
+            Instant::now() < deadline && state.transition(key, OutputPhase::Committing)
+        })
     })
     .await
-    .map_err(|e| format!("Capture copy task failed: {e}"))??;
-    let png = tauri::async_runtime::spawn_blocking(move || encode_png(&cropped))
-        .await
-        .map_err(|e| format!("Capture encode task failed: {e}"))??;
-    if !state.matches_generation(generation) {
+    .unwrap_or_else(|err| Err(format!("Capture copy task failed: {err}")));
+    if let Err(err) = result {
+        output_event(&app, generation, "capture copy failed", "error");
+        return Err(err);
+    }
+    if !state.output_live(key) {
         return Err("Capture was cancelled".into());
     }
-    clipboard::copy_png_bytes(&png)?;
     finish_capture(&app, generation, false);
+    drop(watchdog);
+    output_event(&app, generation, "capture copy finished", "info");
     Ok(())
 }
 
@@ -2179,18 +2396,23 @@ pub async fn capture_save(
     viewport_height: f64,
     annotation: Option<CaptureAnnotationPayload>,
     file_name: Option<String>,
+    request_id: u64,
 ) -> Result<bool, String> {
     let Some((image, _, _)) = state.snapshot() else {
         return Err("No active capture".into());
     };
+    let deadline = Instant::now() + OUTPUT_TIMEOUT;
+    let key = (generation, request_id);
+    let _attempt = state.begin_output(key)?;
+    let watchdog = output_watchdog(&app, key)?;
     let png = tauri::async_runtime::spawn_blocking(move || {
-        let guard = image.wait()?;
-        let result = guard
-            .as_ref()
-            .ok_or_else(|| "Screen capture is not ready".to_string())?;
-        let captured = result.as_ref().map_err(|e| e.clone())?;
+        let frame = {
+            let guard = image.wait()?;
+            let result = guard.as_ref().ok_or("Screen capture is not ready")?;
+            result.as_ref().map_err(Clone::clone)?.image.clone()
+        };
         let cropped = crop_selection_with_annotation(
-            &captured.image,
+            &frame,
             selection,
             viewport_width,
             viewport_height,
@@ -2200,17 +2422,10 @@ pub async fn capture_save(
     })
     .await
     .map_err(|e| format!("Capture save task failed: {e}"))??;
-    if !state.matches_generation(generation) {
+    if Instant::now() >= deadline || !state.output_live(key) {
         return Err("Capture was cancelled".into());
     }
-
-    // Temporarily release topmost and parent the OS dialog to the capture
-    // overlay so the native save sheet is never hidden behind it.
     let overlay = app.get_webview_window(OVERLAY_LABEL);
-    if let Some(ref win) = overlay {
-        let _ = win.set_always_on_top(false);
-    }
-
     let s = crate::i18n::strings();
     let app_for_dialog = app.clone();
     let suggested = capture_save_file_name(file_name);
@@ -2224,35 +2439,78 @@ pub async fn capture_save(
         if let Some(win) = app_for_dialog.get_webview_window(OVERLAY_LABEL) {
             builder = builder.set_parent(&win);
         }
+        let state = app_for_dialog.state::<CaptureState>();
+        if Instant::now() >= deadline || !state.transition(key, OutputPhase::Picker) {
+            return None;
+        }
+        drop(watchdog);
+        if let Some(win) = app_for_dialog.get_webview_window(OVERLAY_LABEL) {
+            let _ = win.set_always_on_top(false);
+        }
+        if !state.output_live(key) {
+            return None;
+        }
         builder.blocking_save_file()
     })
-    .await
-    .map_err(|e| format!("Save dialog task failed: {e}"))?;
+    .await;
 
-    let Some(path) = picked else {
-        if state.matches_generation(generation) {
-            restore_capture_overlay_after_dialog(&overlay);
-        }
-        return Ok(false);
-    };
-    if !state.matches_generation(generation) {
+    if !state.output_live(key) {
         return Err("Capture was cancelled".into());
     }
-    let path = path.into_path().map_err(|e| {
+    let restore = |err: String| {
+        if state.output_live(key) {
+            restore_capture_overlay_after_dialog(&overlay);
+        }
+        err
+    };
+    let Some(path) = picked.map_err(|e| restore(format!("Save dialog task failed: {e}")))? else {
         restore_capture_overlay_after_dialog(&overlay);
-        format!("Invalid save path: {e}")
-    })?;
-    if let Err(e) = std::fs::write(&path, png) {
-        restore_capture_overlay_after_dialog(&overlay);
-        return Err(format!("Failed to save image: {e}"));
+        return Ok(false);
+    };
+    let path = path
+        .into_path()
+        .map_err(|e| restore(format!("Invalid save path: {e}")))?;
+    let until = Instant::now() + OUTPUT_TIMEOUT;
+    if !state.transition(key, OutputPhase::Writing(until)) {
+        return Err("Capture was cancelled".into());
     }
-    // Restore always-on-top before returning so a resumed drawing session on
-    // macOS never inherits always_on_top(false) from the save dialog handoff.
+    let _write_watchdog = output_watchdog(&app, key).map_err(restore)?;
+    // The picker is gone. Restore topmost before a slow write can time out.
     if let Some(ref win) = overlay {
         let _ = win.set_always_on_top(true);
     }
+    let writer = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = writer.state::<CaptureState>();
+        save_png_atomic(&path, &png, || {
+            Instant::now() < until && state.transition(key, OutputPhase::Committing)
+        })
+    })
+    .await
+    .map_err(|e| restore(format!("Save write task failed: {e}")))?
+    .map_err(restore)?;
+    if !state.output_live(key) {
+        return Err("Capture was cancelled".into());
+    }
     finish_capture(&app, generation, false);
     Ok(true)
+}
+
+fn save_png_atomic(
+    path: &std::path::Path,
+    png: &[u8],
+    commit: impl FnOnce() -> bool,
+) -> Result<(), String> {
+    use std::io::Write;
+    let parent = path.parent().ok_or("Invalid save path")?;
+    let failed = |e| format!("Failed to save image: {e}");
+    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(failed)?;
+    temp.write_all(png).map_err(failed)?;
+    if !commit() {
+        return Err("Capture was cancelled".into());
+    }
+    temp.persist(path).map_err(|e| failed(e.error))?;
+    Ok(())
 }
 
 fn restore_capture_overlay_after_dialog(overlay: &Option<tauri::WebviewWindow>) {
@@ -2345,17 +2603,18 @@ pub async fn capture_pin(
     let image = image.clone();
     // Condvar wait must not block the async IPC worker: the overlay's safety
     // hide and Esc cancel are themselves invokes on the same webview.
-    // Crop + warm wait + BMP encode on a blocking pool so the async IPC worker
+    // Crop + warm wait + PNG encode on a blocking pool so the async IPC worker
     // stays free (and the overlay can keep painting「处理中…」).
     let app_for_stage = app.clone();
     let staged = tauri::async_runtime::spawn_blocking(move || {
-        let guard = image.wait()?;
-        let result = guard
-            .as_ref()
-            .ok_or_else(|| "Screen capture is not ready".to_string())?;
-        let captured = result.as_ref().map_err(|e| e.clone())?;
+        // Don't hold the shared preview lock while encoding or waiting for the window.
+        let frame = {
+            let guard = image.wait()?;
+            let result = guard.as_ref().ok_or("Screen capture is not ready")?;
+            result.as_ref().map_err(Clone::clone)?.image.clone()
+        };
         let cropped = crop_selection_with_annotation(
-            &captured.image,
+            &frame,
             selection,
             viewport_width,
             viewport_height,
@@ -2382,6 +2641,13 @@ pub async fn capture_pin(
     if !state.is_active() || state.generation() != generation {
         let _ = std::fs::remove_file(&staged.bmp_path);
         app.state::<crate::pin::PinManager>().remove(&staged.label);
+        // A cancellation just after the warm slot was claimed can no longer
+        // find that hidden window through destroy_unused_warm.
+        if staged.used_warm {
+            if let Some(window) = app.get_webview_window(&staged.label) {
+                let _ = window.destroy();
+            }
+        }
         return Err("Capture was cancelled".into());
     }
 
@@ -2482,6 +2748,77 @@ mod tests {
 
     fn solid(width: u32, height: u32) -> RgbaImage {
         RgbaImage::from_pixel(width, height, Rgba([12, 34, 56, 255]))
+    }
+
+    #[test]
+    fn recovery_blocks_late_dispatch_and_old_attempts() {
+        let state = CaptureState::default();
+        state.set_active(true);
+        let generation = state.next_generation();
+        let key = (generation, 1);
+        assert!(state.output_state().recover(key));
+        assert!(state.begin_output(key).is_err());
+        let second = (generation, 2);
+        let old = state.begin_output(second).unwrap();
+        assert!(state.output_state().recover(second));
+        let third = (generation, 3);
+        let _current = state.begin_output(third).unwrap();
+        drop(old);
+        assert!(state.output_state().recover(second));
+        assert!(!state.transition(second, OutputPhase::Committing));
+        assert!(state.output_live(third));
+    }
+
+    #[test]
+    fn picker_and_commit_are_exempt_but_stalled_writes_can_be_retired() {
+        let key = (1, 1);
+        let mut out = OutputState::default();
+        assert!(out.begin(key));
+        for phase in [
+            OutputPhase::Picker,
+            OutputPhase::Writing(Instant::now() + OUTPUT_TIMEOUT),
+            OutputPhase::Committing,
+        ] {
+            out.phase = phase;
+            assert!(!out.recover(key));
+            assert!(!out.begin((1, 2)));
+        }
+        out.phase = OutputPhase::Writing(Instant::now());
+        assert!(out.recover(key));
+        assert!(out.begin((1, 2)));
+        assert!(out.begin((2, 1)));
+        assert!(out.recover((1, 2)));
+        assert_eq!(out.key, (2, 1));
+    }
+
+    #[test]
+    fn cancelled_save_preserves_existing_file_and_removes_partial_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("existing.png");
+        std::fs::write(&path, b"original").unwrap();
+        assert!(save_png_atomic(&path, b"partial", || false).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"original");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        save_png_atomic(&path, b"updated", || true).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"updated");
+    }
+
+    #[test]
+    fn stalled_output_expires_without_a_webview_response() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _guard = arm_deadline(Duration::from_millis(5), move || tx.send(()).unwrap()).unwrap();
+        rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    }
+
+    #[test]
+    fn completed_output_disarms_recovery_immediately() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let guard = arm_deadline(Duration::from_secs(10), move || tx.send(()).unwrap()).unwrap();
+        drop(guard);
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(2)),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+        );
     }
 
     #[test]

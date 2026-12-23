@@ -123,6 +123,25 @@ pub const SW_HIDE: i32 = 0;
 /// taskbar stays down.
 pub const SW_SHOWNOACTIVATE: i32 = 4;
 
+/// Last resort from the watchdog thread. Unlike a posted hide, SW_FORCEMINIMIZE
+/// can release the desktop even when the window owner is not pumping messages.
+pub fn minimize_hung_capture(hwnd: isize) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowThreadProcessId, IsHungAppWindow, SW_FORCEMINIMIZE,
+    };
+    if hwnd == 0 {
+        return;
+    }
+    // SAFETY: check ownership in case the captured HWND has been recycled.
+    unsafe {
+        let mut pid = 0;
+        GetWindowThreadProcessId(hwnd as _, &mut pid);
+        if pid == std::process::id() && IsHungAppWindow(hwnd as _) != 0 {
+            ShowWindow(hwnd, SW_FORCEMINIMIZE);
+        }
+    }
+}
+
 /// Hide a window now, from any thread.
 ///
 /// Tauri's `WebviewWindow::hide()` only queues a message for the event loop, so a

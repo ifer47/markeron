@@ -137,6 +137,8 @@ export default {
     zoomDrawingsDiscarded: '已退出放大，放大画面上的标注未保留',
   },
   capture: {
+    timedOut: '操作超时，已保留选区和标注，请重试。',
+    cancelFailed: '退出截图失败，请按 Esc 重试。',
     hint: '拖动选择区域 · 双击贴图 · Esc 取消',
     copy: '复制',
     pin: '贴图',

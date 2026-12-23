@@ -2,7 +2,6 @@
 use std::borrow::Cow;
 use std::time::Duration;
 
-#[cfg(windows)]
 use image::RgbaImage;
 use tauri::{AppHandle, Manager};
 
@@ -18,8 +17,22 @@ pub fn copy_png_bytes(bytes: &[u8]) -> Result<(), String> {
     }
 
     #[cfg(not(windows))]
+    copy_capture(image, || true)
+}
+
+/// Publish raw pixels immediately. Only the optional Windows file needs PNG.
+pub(crate) fn copy_capture(image: RgbaImage, live: impl Fn() -> bool) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let dib = win::alloc_dib_from_rgba(&image)?;
+        win::publish_if_live(dib, win::ClipboardFileSource::Capture(image), live)
+    }
+    #[cfg(not(windows))]
     {
         let mut cb = arboard::Clipboard::new().map_err(|e| format!("{}", e))?;
+        if !live() {
+            return Err("Capture was cancelled".into());
+        }
         cb.set_image(arboard::ImageData {
             width: image.width() as usize,
             height: image.height() as usize,
@@ -305,6 +318,8 @@ mod win {
     use std::os::windows::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Mutex;
+    use windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber;
 
     const CF_DIB: u32 = 8;
     const CF_HDROP: u32 = 15;
@@ -356,8 +371,9 @@ mod win {
 
     /// Pixel source for the temp file that backs CF_HDROP.
     pub(super) enum ClipboardFileSource {
-        /// Already-encoded PNG bytes (region capture, pin, whiteboard).
+        /// Already-encoded PNG bytes (pin, whiteboard).
         Png(Vec<u8>),
+        Capture(RgbaImage),
         /// Raw packed DIB (BITMAPINFOHEADER + 32bpp pixels) from a screen grab.
         Dib(Vec<u8>),
     }
@@ -384,51 +400,137 @@ mod win {
         dib: isize,
         source: ClipboardFileSource,
     ) -> Result<(), String> {
-        // Invalidate older workers before emptying the clipboard.
-        let gen = CLIPBOARD_FILE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
-        publish_clipboard_dib_only(dib)?;
+        publish_if_live(dib, source, || true)
+    }
 
-        std::thread::Builder::new()
-            .name("markeron-clipboard-file".into())
-            .spawn(move || {
-                if !is_current_clipboard_gen(gen) {
-                    return;
-                }
-                let png = match source {
-                    ClipboardFileSource::Png(bytes) => bytes,
-                    ClipboardFileSource::Dib(dib_bytes) => match png_from_dib(&dib_bytes) {
-                        Ok(bytes) => bytes,
-                        Err(err) => {
-                            tracing::debug!("clipboard PNG encode skipped: {err}");
-                            return;
-                        }
-                    },
-                };
-                if !is_current_clipboard_gen(gen) {
-                    return;
-                }
-                let Ok(path) = write_temp_png(&png, gen) else {
-                    return;
-                };
-                if !is_current_clipboard_gen(gen) {
-                    let _ = std::fs::remove_file(&path);
-                    return;
-                }
-                let Ok(hdrop) = alloc_hdrop(&path) else {
-                    let _ = std::fs::remove_file(&path);
-                    return;
-                };
-                if let Err(err) = append_clipboard_hdrop(hdrop, gen) {
-                    tracing::debug!("clipboard HDROP append skipped: {err}");
-                    let _ = std::fs::remove_file(&path);
-                }
-            })
-            .map_err(|e| format!("Failed to start clipboard file worker: {}", e))?;
-
+    pub(super) fn publish_if_live(
+        dib: isize,
+        source: ClipboardFileSource,
+        live: impl Fn() -> bool,
+    ) -> Result<(), String> {
+        let (gen, sequence) = publish_clipboard_dib_only(dib, live)?;
+        // The DIB has already been published. File support is best effort.
+        if sequence != 0 {
+            queue_file(FileJob {
+                gen,
+                sequence,
+                source,
+            });
+        }
         Ok(())
     }
 
-    fn publish_clipboard_dib_only(dib: isize) -> Result<(), String> {
+    struct FileJob {
+        gen: u64,
+        sequence: u32,
+        source: ClipboardFileSource,
+    }
+
+    // Keep one encoder and at most one pending image. Producers can arrive out
+    // of order after CloseClipboard, so reject superseded jobs under the lock.
+    static PENDING: Mutex<Option<FileJob>> = Mutex::new(None);
+
+    fn replace_pending(slot: &mut Option<FileJob>, job: FileJob, current: u64) -> bool {
+        if job.gen != current {
+            return false;
+        }
+        *slot = Some(job);
+        true
+    }
+
+    fn ensure_worker(
+        slot: &mut Option<std::thread::JoinHandle<()>>,
+        spawn: impl FnOnce() -> std::io::Result<std::thread::JoinHandle<()>>,
+    ) -> std::io::Result<std::thread::Thread> {
+        if let Some(worker) = slot.as_ref().filter(|worker| !worker.is_finished()) {
+            return Ok(worker.thread().clone());
+        }
+        let worker = spawn()?;
+        let thread = worker.thread().clone();
+        *slot = Some(worker);
+        Ok(thread)
+    }
+
+    fn queue_file(job: FileJob) {
+        static WORKER: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None);
+        let mut handle = WORKER.lock().unwrap_or_else(|e| e.into_inner());
+        let worker = ensure_worker(&mut handle, || {
+            std::thread::Builder::new()
+                .name("markeron-clipboard-file".into())
+                .spawn(|| loop {
+                    let job = PENDING.lock().unwrap_or_else(|e| e.into_inner()).take();
+                    if let Some(job) = job {
+                        publish_file(job);
+                    } else {
+                        // unpark retains a token if a submit races the empty check.
+                        std::thread::park();
+                    }
+                })
+        });
+        let worker = match worker {
+            Ok(worker) => worker,
+            Err(e) => {
+                tracing::warn!("clipboard file worker unavailable: {e}");
+                return;
+            }
+        };
+        let mut slot = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+        if replace_pending(&mut slot, job, CLIPBOARD_FILE_GEN.load(Ordering::SeqCst)) {
+            worker.unpark();
+        }
+    }
+
+    fn same_clipboard(expected: u32, actual: u32) -> bool {
+        expected != 0 && expected == actual
+    }
+
+    fn publish_file(
+        FileJob {
+            gen,
+            sequence,
+            source,
+        }: FileJob,
+    ) {
+        if !is_current_clipboard_gen(gen)
+            || !same_clipboard(sequence, unsafe { GetClipboardSequenceNumber() })
+        {
+            return;
+        }
+        let encoded = match source {
+            ClipboardFileSource::Png(bytes) => Ok(bytes),
+            ClipboardFileSource::Capture(image) => {
+                let mut bytes = Vec::new();
+                crate::capture::write_fast_png(&image, &mut bytes).map(|_| bytes)
+            }
+            ClipboardFileSource::Dib(bytes) => png_from_dib(&bytes),
+        };
+        let Ok(png) = encoded else {
+            tracing::warn!("clipboard PNG encoding failed");
+            return;
+        };
+        if !is_current_clipboard_gen(gen)
+            || !same_clipboard(sequence, unsafe { GetClipboardSequenceNumber() })
+        {
+            return;
+        }
+        let Ok(dir) = ensure_temp_dir() else {
+            return;
+        };
+        let Ok(path) = write_temp_png(&dir, &png, gen) else {
+            return;
+        };
+        let result =
+            alloc_hdrop(&path).and_then(|hdrop| append_clipboard_hdrop(hdrop, gen, sequence));
+        if let Err(err) = result {
+            tracing::debug!("clipboard HDROP append skipped: {err}");
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+
+    fn publish_clipboard_dib_only(
+        dib: isize,
+        live: impl Fn() -> bool,
+    ) -> Result<(u64, u32), String> {
         unsafe {
             let mut opened = false;
             for _ in 0..8 {
@@ -442,18 +544,25 @@ mod win {
                 GlobalFree(dib);
                 return Err("OpenClipboard failed".into());
             }
-            EmptyClipboard();
+            // Cancellation can race DIB conversion and OpenClipboard retries.
+            if !live() || EmptyClipboard() == 0 {
+                CloseClipboard();
+                GlobalFree(dib);
+                return Err("Capture cancelled or clipboard unavailable".into());
+            }
+            let gen = CLIPBOARD_FILE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
             let dib_ok = SetClipboardData(CF_DIB, dib);
+            let sequence = GetClipboardSequenceNumber();
             CloseClipboard();
             if dib_ok == 0 {
                 GlobalFree(dib);
                 return Err("SetClipboardData(CF_DIB) failed".into());
             }
+            Ok((gen, sequence))
         }
-        Ok(())
     }
 
-    fn append_clipboard_hdrop(hdrop: isize, gen: u64) -> Result<(), String> {
+    fn append_clipboard_hdrop(hdrop: isize, gen: u64, sequence: u32) -> Result<(), String> {
         unsafe {
             // Brief retries: another app may briefly hold the clipboard.
             let mut opened = false;
@@ -475,7 +584,9 @@ mod win {
 
             // Re-check while holding the clipboard to avoid attaching a stale file
             // after a newer copy already replaced CF_DIB.
-            if !is_current_clipboard_gen(gen) {
+            if !is_current_clipboard_gen(gen)
+                || !same_clipboard(sequence, GetClipboardSequenceNumber())
+            {
                 CloseClipboard();
                 GlobalFree(hdrop);
                 return Err("clipboard generation superseded".into());
@@ -519,10 +630,9 @@ mod win {
         }
     }
 
-    fn write_temp_png(png: &[u8], gen: u64) -> Result<PathBuf, String> {
-        let dir = ensure_temp_dir()?;
+    fn write_temp_png(dir: &Path, png: &[u8], gen: u64) -> Result<PathBuf, String> {
         let path = dir.join(format!("MarkerOn_clip_{gen}.png"));
-        prune_stale_clipboard_images(&dir, gen);
+        prune_stale_clipboard_images(dir, gen);
         std::fs::write(&path, png).map_err(|e| format!("Failed to write clipboard PNG: {}", e))?;
         Ok(path)
     }
@@ -584,7 +694,7 @@ mod win {
         crate::capture::encode_png(&image)
     }
 
-    fn alloc_dib_from_rgba(image: &RgbaImage) -> Result<isize, String> {
+    pub(super) fn alloc_dib_from_rgba(image: &RgbaImage) -> Result<isize, String> {
         let width = image.width() as i32;
         let height = image.height() as i32;
         if width <= 0 || height <= 0 {
@@ -592,49 +702,14 @@ mod win {
         }
 
         let header_size = std::mem::size_of::<BITMAPINFOHEADER>();
-        let pixel_bytes = (width as usize) * (height as usize) * 4;
-        let total = header_size + pixel_bytes;
-        let mut dib_bytes = vec![0u8; total];
-
-        let header = BITMAPINFOHEADER {
-            bi_size: header_size as u32,
-            bi_width: width,
-            bi_height: height,
-            bi_planes: 1,
-            bi_bit_count: 32,
-            bi_compression: 0,
-            bi_size_image: pixel_bytes as u32,
-            bi_x_pels_per_meter: 0,
-            bi_y_pels_per_meter: 0,
-            bi_clr_used: 0,
-            bi_clr_important: 0,
-        };
-        // SAFETY: BITMAPINFOHEADER is repr(C) and dib_bytes is large enough.
+        let pixel_bytes = image.as_raw().len();
+        let total = header_size
+            .checked_add(pixel_bytes)
+            .ok_or("DIB too large")?;
+        let image_size = u32::try_from(pixel_bytes).map_err(|_| "DIB too large")?;
+        // SAFETY: GHND zeroes the entire allocation. Keep it locked while filling the DIB.
         unsafe {
-            std::ptr::copy_nonoverlapping(
-                &header as *const _ as *const u8,
-                dib_bytes.as_mut_ptr(),
-                header_size,
-            );
-        }
-
-        let src = image.as_raw();
-        let w = width as usize;
-        let h = height as usize;
-        for y in 0..h {
-            let src_y = h - 1 - y;
-            for x in 0..w {
-                let si = (src_y * w + x) * 4;
-                let di = header_size + (y * w + x) * 4;
-                dib_bytes[di] = src[si + 2];
-                dib_bytes[di + 1] = src[si + 1];
-                dib_bytes[di + 2] = src[si];
-                dib_bytes[di + 3] = 255;
-            }
-        }
-
-        unsafe {
-            let hmem = GlobalAlloc(GMEM_MOVEABLE, total);
+            let hmem = GlobalAlloc(GHND, total);
             if hmem == 0 {
                 return Err("GlobalAlloc failed for DIB".into());
             }
@@ -643,7 +718,42 @@ mod win {
                 GlobalFree(hmem);
                 return Err("GlobalLock failed for DIB".into());
             }
-            std::ptr::copy_nonoverlapping(dib_bytes.as_ptr(), ptr, total);
+            let dib_bytes = std::slice::from_raw_parts_mut(ptr, total);
+            let header = BITMAPINFOHEADER {
+                bi_size: header_size as u32,
+                bi_width: width,
+                bi_height: height,
+                bi_planes: 1,
+                bi_bit_count: 32,
+                bi_compression: 0,
+                bi_size_image: image_size,
+                bi_x_pels_per_meter: 0,
+                bi_y_pels_per_meter: 0,
+                bi_clr_used: 0,
+                bi_clr_important: 0,
+            };
+            // SAFETY: BITMAPINFOHEADER is repr(C) and dib_bytes is large enough.
+            std::ptr::copy_nonoverlapping(
+                &header as *const _ as *const u8,
+                dib_bytes.as_mut_ptr(),
+                header_size,
+            );
+
+            let src = image.as_raw();
+            let w = width as usize;
+            let h = height as usize;
+            for y in 0..h {
+                let src_y = h - 1 - y;
+                for x in 0..w {
+                    let si = (src_y * w + x) * 4;
+                    let di = header_size + (y * w + x) * 4;
+                    dib_bytes[di] = src[si + 2];
+                    dib_bytes[di + 1] = src[si + 1];
+                    dib_bytes[di + 2] = src[si];
+                    dib_bytes[di + 3] = 255;
+                }
+            }
+
             GlobalUnlock(hmem);
             Ok(hmem)
         }
@@ -726,6 +836,43 @@ mod win {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn file_worker_can_restart_after_spawn_failure_or_exit() {
+            let mut slot = None;
+            assert!(
+                ensure_worker(&mut slot, || Err(std::io::Error::other("unavailable"))).is_err()
+            );
+            let first = ensure_worker(&mut slot, || Ok(std::thread::spawn(|| {}))).unwrap();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while !slot.as_ref().unwrap().is_finished() {
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+            let second = ensure_worker(&mut slot, || Ok(std::thread::spawn(|| {}))).unwrap();
+            assert_ne!(first.id(), second.id());
+            slot.unwrap().join().unwrap();
+        }
+
+        #[test]
+        fn capture_dib_is_bottom_up_opaque_bgra() {
+            let image = RgbaImage::from_raw(1, 2, vec![1, 2, 3, 4, 5, 6, 7, 8]).unwrap();
+            let dib = alloc_dib_from_rgba(&image).unwrap();
+            unsafe {
+                let ptr = GlobalLock(dib);
+                assert!(!ptr.is_null());
+                let pixels =
+                    std::slice::from_raw_parts(ptr.add(std::mem::size_of::<BITMAPINFOHEADER>()), 8);
+                assert_eq!(pixels, &[7, 6, 5, 255, 3, 2, 1, 255]);
+                GlobalUnlock(dib);
+                GlobalFree(dib);
+            }
+        }
+
+        #[test]
+        fn cancelled_capture_stops_before_opening_clipboard() {
+            assert!(super::super::copy_capture(RgbaImage::new(1, 1), || false).is_err());
+        }
 
         #[test]
         fn hdrop_payload_contains_wide_path_and_double_null() {
@@ -829,13 +976,38 @@ mod win {
         #[test]
         fn write_temp_png_uses_png_name_and_bytes() {
             let png = b"\x89PNG\r\n\x1a\nfake".to_vec();
-            let path = write_temp_png(&png, 42).expect("png");
+            let dir = std::env::temp_dir()
+                .join(format!("markeron-test-clipboard-{}", std::process::id()));
+            std::fs::create_dir(&dir).unwrap();
+            let path = write_temp_png(&dir, &png, 42).expect("png");
             assert!(path
                 .file_name()
                 .and_then(|n| n.to_str())
                 .is_some_and(|n| n == "MarkerOn_clip_42.png"));
             assert_eq!(std::fs::read(&path).expect("read png"), png);
-            let _ = std::fs::remove_file(path);
+            std::fs::remove_file(path).unwrap();
+            std::fs::remove_dir(dir).unwrap();
+        }
+
+        #[test]
+        fn foreign_clipboard_change_or_unknown_sequence_blocks_file_append() {
+            assert!(same_clipboard(42, 42));
+            assert!(!same_clipboard(42, 43));
+            assert!(!same_clipboard(0, 0));
+        }
+
+        #[test]
+        fn pending_encoder_keeps_only_the_latest_publication() {
+            let job = |gen| FileJob {
+                gen,
+                sequence: 1,
+                source: ClipboardFileSource::Png(vec![]),
+            };
+            let mut slot = None;
+            assert!(replace_pending(&mut slot, job(1), 1));
+            assert!(replace_pending(&mut slot, job(3), 3));
+            assert!(!replace_pending(&mut slot, job(2), 3));
+            assert_eq!(slot.unwrap().gen, 3);
         }
     }
 }

@@ -147,6 +147,9 @@ let unlistenScale: (() => void) | null = null
 let unlistenPinImage: (() => void) | null = null
 let unlistenPinMenu: (() => void) | null = null
 let pinShown = false
+let imageLoaded = false
+let imageRequested = false
+let fallbackRequested = false
 /** After the first warm handoff, ignore further pin-image events so a later
  * Alt+D cannot replace this pin's bitmap / size. */
 let warmSealed = false
@@ -285,8 +288,9 @@ function isPayloadForThisWindow(payload: PinPayload) {
 
 function configurePin(payload: PinPayload) {
   // A sealed warm window is already a live pin — never accept another handoff.
-  if (warmSealed) return
-  if (!isPayloadForThisWindow(payload)) return
+  // Event delivery and the retry pull can race. A pin window owns one bitmap.
+  if (disposed || warmSealed || imageRequested || !isPayloadForThisWindow(payload)) return
+  imageRequested = true
   pinShown = false
   error.value = ''
   pinBackground.value = payload.background || '#111111'
@@ -316,26 +320,40 @@ function configurePin(payload: PinPayload) {
   locked.value = false
   zoomPercent.value = 100
   startShowWatchdog()
-  void loadPinImage(payload)
+  // Serve the PNG bytes directly, just like the frozen capture preview. Avoid
+  // a large Base64 IPC response and a retained data URL on every live pin.
+  if (payload.path) {
+    try {
+      imageUrl.value = convertFileSrc(payload.path, 'markeron')
+      return
+    } catch {
+      // Some hosts do not expose the asset protocol.
+    }
+  }
+  void loadFallbackImage()
 }
 
-/** Prefer IPC data URL so pin webviews never depend on markeron BMP decode. */
-async function loadPinImage(payload: PinPayload) {
-  if (warmSealed) return
+async function loadFallbackImage() {
+  if (disposed || imageLoaded || fallbackRequested) return
+  fallbackRequested = true
   try {
     const dataUrl = await invoke<string>('get_pin_data_url')
-    if (warmSealed) return
-    imageUrl.value = dataUrl
-    return
+    if (disposed || imageLoaded) return
+    if (dataUrl) {
+      imageUrl.value = dataUrl
+      return
+    }
   } catch (err) {
-    console.error('get_pin_data_url failed, falling back to markeron:', err)
+    console.error('Failed to load fallback pin image:', err)
   }
-  if (!payload.path) {
-    error.value = t('pin.failed')
-    void showPinWindow()
-    return
-  }
-  imageUrl.value = convertFileSrc(payload.path, 'markeron')
+  failPinImage()
+}
+
+function failPinImage() {
+  if (disposed || imageLoaded) return
+  imageUrl.value = ''
+  error.value = t('pin.failed')
+  void showPinWindow()
 }
 
 function sealWarmPin() {
@@ -376,31 +394,17 @@ async function showPinWindow() {
   }
 }
 
-function onImageError() {
-  // Retry once via IPC data URL when the first src was a markeron/file URL.
-  if (!warmSealed && !imageUrl.value.startsWith('data:')) {
-    void invoke<string>('get_pin_data_url')
-      .then((dataUrl) => {
-        if (warmSealed) return
-        if (!dataUrl) {
-          error.value = t('pin.failed')
-          void showPinWindow()
-          return
-        }
-        imageUrl.value = ''
-        error.value = ''
-        queueMicrotask(() => {
-          if (!warmSealed) imageUrl.value = dataUrl
-        })
-      })
-      .catch(() => {
-        error.value = t('pin.failed')
-        void showPinWindow()
-      })
-    return
-  }
-  error.value = t('pin.failed')
+function onImageLoad() {
+  if (disposed) return
+  imageLoaded = true
+  error.value = ''
   void showPinWindow()
+}
+
+function onImageError() {
+  if (disposed || imageLoaded) return
+  if (imageUrl.value.startsWith('data:')) failPinImage()
+  else void loadFallbackImage()
 }
 
 function showFeedback(text: string) {
@@ -1255,7 +1259,7 @@ onUnmounted(() => {
         draggable="false"
         decoding="sync"
         fetchpriority="high"
-        @load="showPinWindow"
+        @load="onImageLoad"
         @error="onImageError"
       />
       <div v-else class="pin-loading">{{ error || t('pin.loading') }}</div>

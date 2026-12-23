@@ -20,6 +20,7 @@ let pinShortcut = 'Alt+D'
 let mockGeneralConfig: Record<string, unknown> | undefined
 const pinCalls = vi.fn()
 const cancelCalls = vi.fn()
+const recoverOutput = vi.fn()
 const copyCalls = vi.fn()
 const saveCalls = vi.fn()
 const sampleRegionCalls = vi.fn()
@@ -67,6 +68,7 @@ beforeEach(() => {
   mockGeneralConfig = undefined
   pinCalls.mockClear()
   cancelCalls.mockClear()
+  recoverOutput.mockReset().mockResolvedValue(true)
   copyCalls.mockClear()
   saveCalls.mockClear()
   saveCalls.mockResolvedValue(true)
@@ -81,6 +83,7 @@ beforeEach(() => {
     (command, args) => {
       ipcCommands.push(command)
       if (command === 'capture_pin') return pinCalls(args)
+      if (command === 'capture_recover_output') return recoverOutput(args)
       if (command === 'capture_cancel') return cancelCalls(args)
       if (command === 'capture_copy') return copyCalls(args)
       if (command === 'capture_save') return saveCalls(args)
@@ -129,6 +132,7 @@ afterEach(() => {
   if (originalReleasePointerCapture) HTMLElement.prototype.releasePointerCapture = originalReleasePointerCapture
   if (originalRequestAnimationFrame) globalThis.requestAnimationFrame = originalRequestAnimationFrame
   clearMocks()
+  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
@@ -275,6 +279,187 @@ it('consumes cancel before the underlying drawing session can handle Escape', as
   } finally {
     window.removeEventListener('keydown', drawingKeyDown)
   }
+})
+
+describe('capture output recovery', () => {
+  async function prepare(expectFreeze = false) {
+    app = createApp(CaptureOverlay, { expectFreeze })
+    app.mount(host)
+    await flush()
+    releaseDefaultRect({ x: 10, y: 20, width: 120, height: 80 })
+    await flush()
+    vi.useFakeTimers()
+  }
+
+  function key(key: string) {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key, cancelable: true }))
+  }
+
+  it('initializes the capture independently of save phase events', async () => {
+    const ipc = (
+      window as unknown as {
+        __TAURI_INTERNALS__: { invoke: (command: string, args?: { event?: string }) => Promise<unknown> }
+      }
+    ).__TAURI_INTERNALS__
+    const invoke = ipc.invoke
+    ipc.invoke = (command, args) =>
+      command === 'plugin:event|listen' && args?.event === 'capture-save-phase'
+        ? new Promise(() => {})
+        : invoke(command, args)
+    await prepare()
+    key('Enter')
+    await vi.advanceTimersByTimeAsync(10)
+    expect(ipcCommands).toContain('show_capture_window')
+    expect(copyCalls).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the original deadline when a frame takes 9.5 seconds to arrive', async () => {
+    await prepare(true)
+    copyCalls.mockReturnValueOnce(new Promise(() => {}))
+    key('Enter')
+    await vi.advanceTimersByTimeAsync(9500)
+    window.dispatchEvent(new CustomEvent('marketon-capture-buffer-ready', { detail: { generation: 1 } }))
+    await vi.advanceTimersByTimeAsync(600)
+    expect(copyCalls).toHaveBeenCalledOnce()
+    expect(recoverOutput).toHaveBeenCalledWith({ generation: 1, requestId: copyCalls.mock.calls[0][0].requestId })
+    expect(cancelCalls).not.toHaveBeenCalled()
+  })
+
+  it('blocks duplicate output while cancellation is pending and restores it on rejection', async () => {
+    await prepare()
+    let reject!: (reason: Error) => void
+    cancelCalls.mockReturnValueOnce(
+      new Promise((_, fail) => {
+        reject = fail
+      }),
+    )
+    key('Escape')
+    key('Enter')
+    await vi.advanceTimersByTimeAsync(20)
+    expect(copyCalls).not.toHaveBeenCalled()
+    reject(new Error('IPC unavailable'))
+    await vi.advanceTimersByTimeAsync(1)
+    expect(host.querySelector('.capture-error')).not.toBeNull()
+    key('Enter')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(copyCalls).toHaveBeenCalledOnce()
+  })
+
+  async function save() {
+    await prepare()
+    saveCalls.mockReturnValueOnce(new Promise(() => {}))
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, cancelable: true }))
+    await vi.advanceTimersByTimeAsync(10)
+    expect(saveCalls).toHaveBeenCalledOnce()
+    return saveCalls.mock.calls[0][0].requestId
+  }
+
+  it('recovers a lost save IPC without clearing the selection', async () => {
+    const requestId = await save()
+    await vi.advanceTimersByTimeAsync(10001)
+    expect(recoverOutput).toHaveBeenCalledWith({ generation: 1, requestId })
+    expect(cancelCalls).not.toHaveBeenCalled()
+    expect(host.querySelector('.capture-status')).toBeNull()
+    key('Enter')
+    await vi.advanceTimersByTimeAsync(10)
+    expect(copyCalls).toHaveBeenCalledOnce()
+  })
+
+  it('keeps a slow picker open without any frontend phase notification', async () => {
+    const requestId = await save()
+    recoverOutput.mockResolvedValue(false)
+    await vi.advanceTimersByTimeAsync(60000)
+    expect(recoverOutput).toHaveBeenCalledWith({ generation: 1, requestId })
+    expect(cancelCalls).not.toHaveBeenCalled()
+    expect(host.querySelector('.capture-status')).not.toBeNull()
+    recoverOutput.mockResolvedValue(true)
+    await vi.advanceTimersByTimeAsync(10001)
+    expect(host.querySelector('.capture-status')).toBeNull()
+  })
+
+  it('retries an unanswered recovery probe without submitting a second save', async () => {
+    await save()
+    recoverOutput.mockReturnValueOnce(new Promise(() => {}))
+    await vi.advanceTimersByTimeAsync(10100)
+    key('Enter')
+    expect(copyCalls).not.toHaveBeenCalled()
+    expect(saveCalls).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(recoverOutput).toHaveBeenCalledTimes(2)
+    expect(host.querySelector('.capture-status')).toBeNull()
+  })
+
+  it('allows retry after a timed-out copy and ignores the old response', async () => {
+    await prepare()
+    let resolve!: () => void
+    copyCalls.mockReturnValueOnce(
+      new Promise<void>((done) => {
+        resolve = done
+      }),
+    )
+    key('Enter')
+    await vi.advanceTimersByTimeAsync(10001)
+    expect(cancelCalls).not.toHaveBeenCalled()
+    expect(host.querySelector('.capture-error')).not.toBeNull()
+    copyCalls.mockReturnValueOnce(new Promise(() => {}))
+    key('Enter')
+    await vi.advanceTimersByTimeAsync(5)
+    resolve()
+    await vi.advanceTimersByTimeAsync(5)
+    expect(copyCalls).toHaveBeenCalledTimes(2)
+    expect(copyCalls.mock.calls[1][0].selection).toEqual(copyCalls.mock.calls[0][0].selection)
+    expect(host.querySelector('.capture-status')).not.toBeNull()
+  })
+
+  it('drops queued output if the frame never arrives', async () => {
+    await prepare(true)
+    key('Enter')
+    await vi.advanceTimersByTimeAsync(10001)
+    expect(cancelCalls).not.toHaveBeenCalled()
+    window.dispatchEvent(new CustomEvent('marketon-capture-buffer-ready', { detail: { generation: 1 } }))
+    await vi.advanceTimersByTimeAsync(10)
+    expect(copyCalls).not.toHaveBeenCalled()
+    key('Enter')
+    await vi.advanceTimersByTimeAsync(10)
+    expect(copyCalls).toHaveBeenCalledOnce()
+  })
+
+  it('ignores stale ready events and disarms the deadline on successful copy', async () => {
+    await prepare(true)
+    key('Enter')
+    const ready = (generation: number) =>
+      window.dispatchEvent(new CustomEvent('marketon-capture-buffer-ready', { detail: { generation } }))
+    ready(0)
+    await vi.advanceTimersByTimeAsync(10)
+    expect(copyCalls).not.toHaveBeenCalled()
+    ready(1)
+    await vi.advanceTimersByTimeAsync(11000)
+    expect(copyCalls).toHaveBeenCalledOnce()
+    expect(cancelCalls).not.toHaveBeenCalled()
+  })
+
+  it('does not let a late copy completion disarm a newer deadline', async () => {
+    await prepare()
+    let resolve!: () => void
+    copyCalls.mockReturnValueOnce(
+      new Promise<void>((done) => {
+        resolve = done
+      }),
+    )
+    key('Enter')
+    await vi.advanceTimersByTimeAsync(10)
+    key('Escape')
+    window.dispatchEvent(new CustomEvent('marketon-capture-started', { detail: { generation: 2 } }))
+    await vi.advanceTimersByTimeAsync(500)
+    copyCalls.mockReturnValueOnce(new Promise(() => {}))
+    key('Enter')
+    await vi.advanceTimersByTimeAsync(10)
+    resolve()
+    await vi.advanceTimersByTimeAsync(10001)
+    expect(copyCalls).toHaveBeenCalledTimes(2)
+    expect(cancelCalls).toHaveBeenCalledOnce()
+    expect(recoverOutput).toHaveBeenCalledWith(expect.objectContaining({ generation: 2 }))
+  })
 })
 
 it('copies in the current capture without forwarding Ctrl+C to the underlying drawing', async () => {
@@ -791,6 +976,28 @@ describe('inline capture annotation toolbar and save action', () => {
     )
     await flush()
     expect(pinCalls).not.toHaveBeenCalled()
+  })
+
+  it('keeps a stamp exportable and undoable after copy times out', async () => {
+    await mountLockedSelection()
+    host.querySelector<HTMLButtonElement>('[data-capture-tool="stamp"]')!.click()
+    await flush()
+    await pointer('pointerdown', 300, 300)
+    await pointer('pointerup', 300, 300)
+    await flush()
+    vi.useFakeTimers()
+    copyCalls.mockReturnValueOnce(new Promise(() => {}))
+    const copy = () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }))
+    copy()
+    await vi.advanceTimersByTimeAsync(10001)
+    expect(host.querySelector('.capture-error')).not.toBeNull()
+    expect(copyCalls.mock.calls[0][0].annotation).toBeDefined()
+    copy()
+    await vi.advanceTimersByTimeAsync(10)
+    expect(copyCalls.mock.calls[1][0].annotation).toEqual(copyCalls.mock.calls[0][0].annotation)
+    host.querySelector<HTMLButtonElement>('[data-capture-action="undo"]')!.click()
+    await vi.advanceTimersByTimeAsync(10)
+    expect(host.querySelector<HTMLButtonElement>('[data-capture-action="clear"]')!.disabled).toBe(true)
   })
 
   it('draws a stamp, supports undo/clear, protects annotations on right-click, and exports ink on copy & save', async () => {

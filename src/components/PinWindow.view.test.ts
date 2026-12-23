@@ -11,6 +11,9 @@ const setSize = vi.fn()
 const setPosition = vi.fn()
 const startDragging = vi.fn()
 const closePin = vi.fn()
+const fallbackImage = vi.fn()
+const showPin = vi.fn()
+const imagePath = 'C:/Temp/MarkerOn/pin-1.png'
 let mockScale = 1
 let mockOuterPhysical = { x: 200, y: 150 }
 /** When set, the window position is only answered once this settles. */
@@ -36,6 +39,10 @@ beforeEach(() => {
   setPosition.mockClear()
   startDragging.mockClear()
   closePin.mockClear()
+  fallbackImage.mockReset().mockResolvedValue('data:image/png;base64,AAAA')
+  showPin.mockClear()
+  const internals = (window as unknown as { __TAURI_INTERNALS__: Record<string, unknown> }).__TAURI_INTERNALS__
+  internals.convertFileSrc = (path: string, protocol: string) => protocol + '://localhost/' + encodeURIComponent(path)
   mockScale = 1
   mockOuterPhysical = { x: 200, y: 150 }
   outerGate = null
@@ -47,15 +54,15 @@ beforeEach(() => {
       if (command === 'get_pin_image') {
         return {
           label: 'pin-1',
-          path: '',
+          path: imagePath,
           width: mockImage.width,
           height: mockImage.height,
           background: '#111111',
           pad: 12,
         }
       }
-      if (command === 'get_pin_data_url') return 'data:image/png;base64,AAAA'
-      if (command === 'show_pin_window') return null
+      if (command === 'get_pin_data_url') return fallbackImage()
+      if (command === 'show_pin_window') return showPin()
       if (command === 'pin_copy' || command === 'pin_save') return null
       if (command === 'pin_close') return closePin()
       if (command === 'pin_show_menu') {
@@ -101,7 +108,93 @@ afterEach(() => {
   window.location.hash = ''
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth })
   Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalHeight })
+  vi.useRealTimers()
   clearMocks()
+})
+
+it('loads the native PNG without data URL IPC and shows only after load', async () => {
+  await waitForLayout()
+  const image = host.querySelector('.pin-image') as HTMLImageElement
+  expect(image.getAttribute('src')).toBe('markeron://localhost/' + encodeURIComponent(imagePath))
+  expect(fallbackImage).not.toHaveBeenCalled()
+  expect(showPin).not.toHaveBeenCalled()
+  image.dispatchEvent(new Event('load'))
+  image.dispatchEvent(new Event('load'))
+  await waitForLayout()
+  expect(showPin).toHaveBeenCalledOnce()
+})
+
+it('shows a pin from the fallback when the protocol is unavailable', async () => {
+  await waitForLayout()
+  const image = host.querySelector('.pin-image') as HTMLImageElement
+  image.dispatchEvent(new Event('error'))
+  await waitForLayout()
+  expect(image.src).toBe('data:image/png;base64,AAAA')
+  image.dispatchEvent(new Event('load'))
+  await waitForLayout()
+  expect(showPin).toHaveBeenCalledOnce()
+})
+
+it.each([true, false])('accepts a late fallback without showing the window twice (early error %s)', async (early) => {
+  app?.unmount()
+  vi.useFakeTimers()
+  app = createApp(PinWindow)
+  app.mount(host)
+  await vi.advanceTimersByTimeAsync(10)
+  let resolve!: (url: string) => void
+  fallbackImage.mockReturnValueOnce(
+    new Promise<string>((done) => {
+      resolve = done
+    }),
+  )
+  const image = host.querySelector('.pin-image') as HTMLImageElement
+  if (early) image.dispatchEvent(new Event('error'))
+  await vi.advanceTimersByTimeAsync(4500)
+  expect(showPin).toHaveBeenCalledOnce()
+  if (!early) image.dispatchEvent(new Event('error'))
+  expect(fallbackImage).toHaveBeenCalledOnce()
+  resolve('data:image/png;base64,BBBB')
+  await vi.advanceTimersByTimeAsync(10)
+  expect(image.src).toBe('data:image/png;base64,BBBB')
+  image.dispatchEvent(new Event('load'))
+  await vi.advanceTimersByTimeAsync(10)
+  expect(showPin).toHaveBeenCalledOnce()
+})
+
+it('retries a failed protocol load once and releases the overlay on final failure', async () => {
+  await waitForLayout()
+  const image = host.querySelector('.pin-image') as HTMLImageElement
+  image.dispatchEvent(new Event('error'))
+  image.dispatchEvent(new Event('error'))
+  await waitForLayout()
+  expect(image.src).toBe('data:image/png;base64,AAAA')
+  expect(fallbackImage).toHaveBeenCalledOnce()
+  expect(showPin).not.toHaveBeenCalled()
+  image.dispatchEvent(new Event('error'))
+  await waitForLayout()
+  expect(fallbackImage).toHaveBeenCalledOnce()
+  expect(showPin).toHaveBeenCalledOnce()
+  expect(host.querySelector('.pin-image')).toBeNull()
+})
+
+it('only accepts its own warm handoff and ignores duplicate image delivery', async () => {
+  app?.unmount()
+  window.location.hash = '#pin/warm'
+  app = createApp(PinWindow)
+  app.mount(host)
+  await waitForLayout()
+  const payload = { label: 'pin-1', path: imagePath, width: 600, height: 400, pad: 12, background: '#111111' }
+  await emit('pin-image', { ...payload, label: 'pin-2' })
+  expect(host.querySelector('.pin-image')).toBeNull()
+  await emit('pin-image', payload)
+  await emit('pin-image', { ...payload, path: 'wrong.png' })
+  await waitForLayout()
+  const image = host.querySelector('.pin-image') as HTMLImageElement
+  expect(image.getAttribute('src')).toBe('markeron://localhost/' + encodeURIComponent(imagePath))
+  expect(fallbackImage).not.toHaveBeenCalled()
+  image.dispatchEvent(new Event('load'))
+  await waitForLayout()
+  expect(showPin).toHaveBeenCalledOnce()
 })
 
 function root() {

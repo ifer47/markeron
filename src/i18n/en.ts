@@ -140,6 +140,8 @@ export default {
     zoomDrawingsDiscarded: 'Left zoom; drawings on the zoomed view were not kept',
   },
   capture: {
+    timedOut: 'Operation timed out. Your selection and annotations are still available. Try again.',
+    cancelFailed: 'Could not exit capture. Press Esc to try again.',
     hint: 'Drag to select a region · Double-click to pin · Esc to cancel',
     copy: 'Copy',
     pin: 'Pin',

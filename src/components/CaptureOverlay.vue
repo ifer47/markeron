@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { convertFileSrc, invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { Copy, Download, GripVertical, Pin, Pipette, Plus, Redo2, RotateCcw, Trash2, Undo2, X } from '@lucide/vue'
+import { logDiagnostic } from '../utils/diagnosticEvents'
 import { useI18n } from '../i18n'
 import ColorPickerPanel from './ColorPickerPanel.vue'
 import TextBox from './TextBox.vue'
@@ -1770,7 +1771,8 @@ function freezeReadyForOutput() {
   return !props.expectFreeze || bufferReady.value || !!previewUrl.value
 }
 
-let pendingOutput: 'copy' | 'pin' | 'save' | null = null
+let resumeOutput: (() => void) | null = null
+let cancelling = false
 /** Separate from `busy` so queuing Alt+D can show「处理中」without blocking the real invoke. */
 let actionInFlight = false
 
@@ -1786,30 +1788,71 @@ function exportCaptureAnnotation() {
   }
 }
 
+// Cover the interval before Rust receives the request too (including a lost
+// frame-ready notification). The native watchdog handles stalled copy workers.
+let outputTimer: ReturnType<typeof setTimeout> | null = null
+// A remounted editor may resume the same native capture generation.
+let outputRevision = Date.now()
+
+function clearOutputTimer() {
+  if (outputTimer !== null) clearTimeout(outputTimer)
+  outputTimer = null
+}
+
+function invalidateOutput() {
+  outputRevision++
+  clearOutputTimer()
+  resumeOutput?.()
+  resumeOutput = null
+  actionInFlight = false
+}
+
 async function runAction(action: 'copy' | 'pin' | 'save') {
-  if (!ready.value || busy.value || actionInFlight || !hasSelection.value || !selection.value) return
-  if (textBoxPos.value) {
-    commitActiveTextBox(false)
-    await nextTick()
-  }
-  if (!freezeReadyForOutput()) {
-    // Show processing immediately while the freeze/ink buffer catches up.
-    pendingOutput = action
-    busy.value = true
-    error.value = ''
-    return
-  }
-  actionInFlight = true
-  pendingOutput = null
+  if (cancelling || !ready.value || busy.value || actionInFlight || !hasSelection.value || !selection.value) return
+  const revision = ++outputRevision
+  const current = () => revision === outputRevision
   busy.value = true
   error.value = ''
-  updateViewport()
-  // Let Vue paint「处理中…」before the heavy capture IPC runs.
-  await nextTick()
-  await waitForPendingMosaicSamples()
-  // Allow pending attachMosaicPatch().then() microtasks to flushRender() onto historyCanvas.
-  await nextTick()
+  const detail = { action, generation: captureUiGeneration, waitingForFrame: !freezeReadyForOutput() }
+  logDiagnostic('capture', 'capture output requested', detail)
+  let submitted = false
+  let settled = false
+  const recover = async () => {
+    if (!current() || settled) return
+    if (submitted) {
+      // Only the native side knows whether a picker or file commit is in progress.
+      outputTimer = setTimeout(recover, 2000)
+      const safe = await invoke<boolean>('capture_recover_output', {
+        generation: detail.generation,
+        requestId: revision,
+      }).catch(() => false)
+      if (!safe || !current() || settled) return
+    }
+    invalidateOutput()
+    busy.value = false
+    error.value = t('capture.timedOut')
+    logDiagnostic('capture', 'capture UI timed out', detail, 'error')
+  }
+  outputTimer = setTimeout(recover, 10000)
   try {
+    if (textBoxPos.value) {
+      commitActiveTextBox(false)
+      await nextTick()
+      if (!current()) return
+    }
+    if (!freezeReadyForOutput()) {
+      // Resume this request with its original deadline, even for a late frame.
+      await new Promise<void>((resolve) => {
+        resumeOutput = resolve
+      })
+      if (!current()) return
+    }
+    actionInFlight = true
+    updateViewport()
+    await nextTick()
+    await waitForPendingMosaicSamples()
+    await nextTick()
+    if (!current()) return
     const annotation = exportCaptureAnnotation()
     const payload = {
       generation: captureUiGeneration,
@@ -1819,15 +1862,19 @@ async function runAction(action: 'copy' | 'pin' | 'save') {
       ...(annotation ? { annotation } : {}),
     }
     if (action === 'copy') {
-      await invoke('capture_copy', payload)
-      busy.value = false
+      submitted = true
+      await invoke('capture_copy', { ...payload, requestId: revision })
+      if (current()) busy.value = false
     } else if (action === 'save') {
+      submitted = true
       await invoke<boolean>('capture_save', {
         ...payload,
+        requestId: revision,
         fileName: captureFileName(),
       })
-      busy.value = false
+      if (current()) busy.value = false
     } else {
+      clearOutputTimer()
       // The pin webview normally releases this overlay after its image loads.
       // A backend watchdog also releases it; this timer is a last-resort UI
       // unlock if IPC is still responsive. Esc remains available while busy.
@@ -1842,6 +1889,8 @@ async function runAction(action: 'copy' | 'pin' | 'save') {
       await invoke('capture_pin', payload)
     }
   } catch (err) {
+    if (!current()) return
+    logDiagnostic('capture', 'capture output failed', detail, 'error')
     console.error('Screenshot action failed:', err)
     if (pinReleaseTimer) {
       clearTimeout(pinReleaseTimer)
@@ -1850,38 +1899,48 @@ async function runAction(action: 'copy' | 'pin' | 'save') {
     error.value = t('capture.failed')
     busy.value = false
   } finally {
-    actionInFlight = false
+    if (current()) {
+      actionInFlight = false
+      settled = true
+      clearOutputTimer()
+    }
   }
 }
 
 function flushPendingOutput() {
-  if (!pendingOutput || !freezeReadyForOutput() || actionInFlight) return
-  const action = pendingOutput
-  pendingOutput = null
-  busy.value = false
-  void runAction(action)
+  if (!freezeReadyForOutput()) return
+  resumeOutput?.()
+  resumeOutput = null
 }
 
 async function cancelCapture() {
   const generation = captureUiGeneration >= 0 ? captureUiGeneration : props.generation
   if (generation === undefined) return
+  cancelling = true
   // Pin/copy can block the overlay IPC while "processing"; always allow Esc to
   // dismiss, even if the in-flight command has not returned yet.
-  pendingOutput = null
-  actionInFlight = false
+  invalidateOutput()
   if (pinReleaseTimer) {
     clearTimeout(pinReleaseTimer)
     pinReleaseTimer = null
   }
-  busy.value = false
-  await invoke('capture_cancel', { generation }).catch(() => {})
+  const revision = outputRevision
+  busy.value = true
+  try {
+    await invoke('capture_cancel', { generation })
+  } catch {
+    if (revision !== outputRevision) return
+    cancelling = false
+    busy.value = false
+    error.value = t('capture.cancelFailed')
+  }
 }
 
 function onKeyDown(event: KeyboardEvent) {
   // Let IME handle composition keys (e.g. Escape dismissing a candidate popup) inside TextBox.
   if (textBoxPos.value && (event.isComposing || event.keyCode === 229)) return
   // Always handle Escape even before `ready` settles so capture can always be dismissed.
-  if (event.key === 'Escape' && !ready.value) {
+  if (event.key === 'Escape' && (!ready.value || busy.value)) {
     event.preventDefault()
     event.stopImmediatePropagation()
     void cancelCapture()
@@ -2215,11 +2274,11 @@ async function startCaptureUi(generation: number) {
   // same generation. Rebuilding the selection flashes the rect already on screen.
   if (generation === captureUiGeneration) return
   captureUiGeneration = generation
+  cancelling = false
   const epoch = ++captureUiEpoch
   const staleKey = viewportKey()
   ready.value = false
-  pendingOutput = null
-  actionInFlight = false
+  invalidateOutput()
   resetCaptureAnnotationState()
   // The window may have been resized while hidden for this monitor.
   updateViewport()
@@ -2393,11 +2452,13 @@ async function init() {
     else if (payload?.path) showPreview(payload.path, payload.generation)
   })
   if (!keepListener(stopPreview)) return
-  const stopBufferReady = await listen('capture-buffer-ready', () => {
-    markBufferReady()
+  const stopBufferReady = await listen<number>('capture-buffer-ready', ({ payload }) => {
+    if (payload === captureUiGeneration) markBufferReady()
   })
   if (!keepListener(stopBufferReady)) return
-  const onDomBufferReady = () => markBufferReady()
+  const onDomBufferReady = (event: Event) => {
+    if ((event as CustomEvent<{ generation: number }>).detail?.generation === captureUiGeneration) markBufferReady()
+  }
   window.addEventListener('marketon-capture-buffer-ready', onDomBufferReady)
   cleanups.push(() => {
     window.removeEventListener('marketon-capture-buffer-ready', onDomBufferReady)
@@ -2428,6 +2489,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   disposed = true
+  invalidateOutput()
   ready.value = false
   captureUiEpoch += 1
   window.removeEventListener('resize', updateViewport)

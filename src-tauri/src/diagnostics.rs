@@ -515,7 +515,49 @@ pub fn hydrate_from_disk(state: &AppState) {
     );
 }
 
+const CAPTURE_BACKLOG: usize = 64;
+
+fn enqueue_capture(queue: &mut VecDeque<DiagnosticEvent>, event: DiagnosticEvent) {
+    let critical = |e: &DiagnosticEvent| matches!(e.level.as_str(), "error" | "warn");
+    if queue.len() >= CAPTURE_BACKLOG {
+        if !critical(&event) {
+            return;
+        }
+        // Retain the newest failure even during a burst of errors.
+        let index = queue.iter().position(|e| !critical(e)).unwrap_or(0);
+        queue.remove(index);
+    }
+    queue.push_back(event);
+}
+
 pub fn append_event(state: &AppState, event: DiagnosticEvent) {
+    if event.category == "capture" {
+        // Never hold the queue lock across disk I/O.
+        static QUEUE: Mutex<VecDeque<DiagnosticEvent>> = Mutex::new(VecDeque::new());
+        static WRITER: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None);
+        if let Ok(mut buffer) = state.diagnostic_events.try_lock() {
+            buffer.push(event.clone());
+        }
+        enqueue_capture(&mut lock_or_recover(&QUEUE), event);
+        let mut writer = lock_or_recover(&WRITER);
+        if writer.as_ref().is_none_or(|h| h.is_finished()) {
+            *writer = std::thread::Builder::new()
+                .name("markeron-capture-log".into())
+                .spawn(|| loop {
+                    let pending = lock_or_recover(&QUEUE).pop_front();
+                    if let Some(event) = pending {
+                        persist_event_line(&event);
+                    } else {
+                        std::thread::park();
+                    }
+                })
+                .ok();
+        }
+        if let Some(handle) = writer.as_ref() {
+            handle.thread().unpark();
+        }
+        return;
+    }
     let mut buffer = lock_or_recover(&state.diagnostic_events);
     persist_event_line(&event);
     buffer.push(event);
@@ -1207,6 +1249,27 @@ pub async fn open_github_issue_report(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capture_backlog_preserves_failures_under_load() {
+        let mut queue = VecDeque::new();
+        let event = |ts, level: &str| DiagnosticEvent {
+            ts,
+            level: level.into(),
+            category: "capture".into(),
+            message: "test".into(),
+            detail: None,
+        };
+        enqueue_capture(&mut queue, event(0, "error"));
+        for _ in 0..CAPTURE_BACKLOG {
+            enqueue_capture(&mut queue, event(1, "info"));
+        }
+        enqueue_capture(&mut queue, event(2, "warn"));
+        enqueue_capture(&mut queue, event(3, "info"));
+        assert_eq!(queue.len(), CAPTURE_BACKLOG);
+        assert_eq!(queue.front().unwrap().ts, 0);
+        assert_eq!(queue.back().unwrap().ts, 2);
+    }
 
     #[test]
     fn percent_encode_handles_spaces() {

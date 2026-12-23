@@ -98,6 +98,7 @@ const isMac = isMacOS()
 const modLabel = computed(() => (isMac ? '⌘' : 'Ctrl'))
 
 const imageUrl = ref('')
+const surfaceReady = ref(!isMac)
 const pinBackground = ref('#111111')
 const pinPad = ref(12)
 const imageWidth = ref(1)
@@ -270,6 +271,9 @@ function startShowWatchdog() {
   showTimer = setTimeout(() => {
     showTimer = null
     error.value = error.value || t('pin.failed')
+    // The native watchdog shows an empty warm shell. Keep listening so a
+    // delayed handoff can still replace the error with the actual image.
+    if (warmMode && !imageRequested) return
     void showPinWindow()
   }, 4000)
 }
@@ -362,7 +366,37 @@ function sealWarmPin() {
   detachWarmHandoffListeners()
 }
 
-async function showPinWindow() {
+// Hidden WKWebViews may suspend animation frames. Bound the entire wait,
+// including decode(), so the capture overlay can still be released.
+function prepareMacPin(image: HTMLImageElement): Promise<void> {
+  return new Promise((resolve) => {
+    let frame = 0
+    const timeout = setTimeout(finish, 64)
+    function finish() {
+      clearTimeout(timeout)
+      cancelAnimationFrame(frame)
+      surfaceReady.value = true
+      resolve()
+    }
+    function paint() {
+      if (disposed || surfaceReady.value) return
+      surfaceReady.value = true
+      // A hidden webview may not receive a single frame until show().
+      if (document.hidden) {
+        setTimeout(finish, 0)
+        return
+      }
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(finish)
+      })
+    }
+    // A failed decode hint after a successful load must not discard the image.
+    if (image.decode) void image.decode().then(paint, paint)
+    else paint()
+  })
+}
+
+async function showPinWindow(image?: HTMLImageElement) {
   if (pinShown) return
   pinShown = true
   // Seal only after we are about to show (successful @load or final failure),
@@ -385,6 +419,8 @@ async function showPinWindow() {
   }
   if (disposed) return
   syncZoomReadout()
+  if (isMac && image) await prepareMacPin(image)
+  if (disposed) return
   try {
     await invoke('show_pin_window')
   } catch (err) {
@@ -394,11 +430,12 @@ async function showPinWindow() {
   }
 }
 
-function onImageLoad() {
-  if (disposed) return
+function onImageLoad(event: Event) {
+  if (disposed || imageLoaded) return
   imageLoaded = true
   error.value = ''
-  void showPinWindow()
+  if (pinShown) surfaceReady.value = true
+  else void showPinWindow(event.currentTarget as HTMLImageElement)
 }
 
 function onImageError() {
@@ -1164,18 +1201,29 @@ async function init() {
     const stopPinImage = await listen<PinPayload>('pin-image', (event) => {
       configurePin(event.payload)
     })
-    // Backend dispatches this when emit_to('pin-image') fails; pull via IPC
-    // instead of leaving a blank warm window for schedule_ensure_pin_visible.
+    // An emit failure and the native show watchdog can both request recovery.
+    let retryPending = false
     const onPinRetry = () => {
-      if (warmSealed) return
+      if (disposed || warmSealed || imageRequested || retryPending) return
+      retryPending = true
+      if (!showTimer) startShowWatchdog()
       void invoke<PinPayload>('get_pin_image')
         .then((payload) => configurePin(payload))
         .catch((err) => {
           console.error('Warm pin retry failed:', err)
         })
+        .finally(() => {
+          retryPending = false
+        })
     }
+    // Also recover when the native window is shown but neither event arrived.
+    const onVisible = () => {
+      if (!document.hidden) onPinRetry()
+    }
+    document.addEventListener('visibilitychange', onVisible)
     window.addEventListener('markeron-pin-retry', onPinRetry)
     unlistenPinImage = () => {
+      document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('markeron-pin-retry', onPinRetry)
       stopPinImage()
     }
@@ -1250,7 +1298,11 @@ onUnmounted(() => {
     @contextmenu="onRootContextMenu"
     @wheel.prevent="onWheel"
   >
-    <div class="pin-surface" :class="{ 'pin-surface--active': active, 'pin-surface--no-glow': !glowVisible }">
+    <div
+      v-show="surfaceReady || error"
+      class="pin-surface"
+      :class="{ 'pin-surface--active': active, 'pin-surface--no-glow': !glowVisible }"
+    >
       <img
         v-if="imageUrl"
         class="pin-image"
@@ -1262,7 +1314,9 @@ onUnmounted(() => {
         @load="onImageLoad"
         @error="onImageError"
       />
-      <div v-else class="pin-loading">{{ error || t('pin.loading') }}</div>
+      <div v-if="error || !imageUrl" class="pin-loading" :class="{ 'pin-loading--error': error }">
+        {{ error || t('pin.loading') }}
+      </div>
     </div>
 
     <div v-if="showState && showStateChip" class="pin-state" @pointerdown.stop @dblclick.stop>
@@ -1467,6 +1521,11 @@ onUnmounted(() => {
   place-items: center;
   color: rgba(255, 255, 255, 0.45);
   font-size: 12px;
+}
+
+.pin-loading--error {
+  background: #1e1e20;
+  color: #fff;
 }
 
 .pin-actions {

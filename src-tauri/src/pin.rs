@@ -292,6 +292,10 @@ fn show_pin_now(window: &WebviewWindow) -> Result<(), String> {
 }
 
 fn show_capture_pin(app: &AppHandle, window: &WebviewWindow) -> Result<(), String> {
+    // A late image-ready callback must respect the zoom snapshot too.
+    if is_zoom_hidden(window.label()) {
+        return Ok(());
+    }
     let drawing = crate::overlay::current_mode(&app.state::<crate::config::AppState>())
         == crate::overlay::OverlayMode::Drawing;
     // Only take focus back when the drawing surface already owned it. A clipboard
@@ -522,7 +526,7 @@ pub fn raise_pins_above_capture(app: &AppHandle) {
         return;
     };
     for label in labels {
-        if warm.as_ref() == Some(&label) {
+        if warm.as_ref() == Some(&label) || is_zoom_hidden(&label) {
             continue;
         }
         let Some(window) = app.get_webview_window(&label) else {
@@ -987,7 +991,7 @@ pub fn present_staged_pin(app: &AppHandle, staged: StagedPin) -> Result<String, 
                 tracing::warn!(
                     "Warm pin handoff emit failed ({err}); keeping window for backend show"
                 );
-                let _ = window.eval("window.dispatchEvent(new CustomEvent('marketon-pin-retry'))");
+                request_pin_retry(&window);
             }
             return Ok(label);
         }
@@ -1071,7 +1075,13 @@ pub fn schedule_ensure_pin_visible(app: AppHandle, label: String, generation: u6
         .name("markeron-pin-show".into())
         .spawn(move || {
             let mut elapsed = 0_u64;
-            for delay_ms in [80_u64, 220, 700, 2000] {
+            // Give WKWebView time to decode and paint before forcing a hidden
+            // pin onscreen. Keep the later retries at the same cumulative times.
+            #[cfg(target_os = "macos")]
+            let delays = [300_u64, 700, 2000];
+            #[cfg(target_os = "windows")]
+            let delays = [80_u64, 220, 700, 2000];
+            for delay_ms in delays {
                 std::thread::sleep(Duration::from_millis(delay_ms));
                 elapsed += delay_ms;
                 // Force the show on the main thread. From this thread every Tauri
@@ -1097,6 +1107,18 @@ pub fn schedule_ensure_pin_visible(app: AppHandle, label: String, generation: u6
         .ok();
 }
 
+// Only an unconfigured warm shell listens for this fallback. A successful
+// emit_to does not guarantee that the webview received the image.
+fn request_pin_retry(window: &WebviewWindow) {
+    if let Err(err) = window.eval("window.dispatchEvent(new CustomEvent('markeron-pin-retry'))") {
+        tracing::warn!("Pin retry dispatch failed: {err}");
+    }
+}
+
+fn needs_pin_recovery(label: &str, visible: bool) -> bool {
+    !visible && !is_zoom_hidden(label)
+}
+
 /// One watchdog step for [`schedule_ensure_pin_visible`]; runs on the main thread.
 ///
 /// Returns whether the watchdog is done (pin gone, visible, or shown now). `false`
@@ -1105,7 +1127,7 @@ fn force_pin_show(app: &AppHandle, label: &str, generation: u64, elapsed: u64) -
     let Some(window) = app.get_webview_window(label) else {
         return true;
     };
-    if pin_window_visible(&window) {
+    if !needs_pin_recovery(label, pin_window_visible(&window)) {
         return true;
     }
     tracing::warn!("pin {label} still hidden after {elapsed}ms; forcing show (gen={generation})");
@@ -1117,6 +1139,7 @@ fn force_pin_show(app: &AppHandle, label: &str, generation: u64, elapsed: u64) -
         defer_pin_show_if_capture_active(app, label);
         return false;
     }
+    request_pin_retry(&window);
     let _ = show_pin_then_release_capture(app, &window, generation);
     true
 }
@@ -1496,6 +1519,17 @@ mod tests {
     };
     use image::{Rgba, RgbaImage};
     use std::time::Duration;
+
+    #[test]
+    fn watchdog_respects_pins_hidden_for_zoom_until_release() {
+        let label = "pin-zoom-watchdog";
+        assert!(!super::needs_pin_recovery(label, true));
+        super::zoom_hidden_pins().push(label.to_owned());
+        let during_zoom = super::needs_pin_recovery(label, false);
+        super::zoom_hidden_pins().retain(|hidden| hidden != label);
+        assert!(!during_zoom);
+        assert!(super::needs_pin_recovery(label, false));
+    }
 
     #[test]
     fn pin_menu_ids_round_trip_label_and_action() {

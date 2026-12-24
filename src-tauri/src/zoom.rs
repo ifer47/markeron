@@ -73,8 +73,15 @@ pub fn toggle(app: &AppHandle) {
     }
     let state = app.state::<AppState>();
     let previous = overlay::current_mode(&state);
-    // Emit before activating: events reach the webview in order, so the overlay knows
-    // this fresh session belongs to zoom and skips the default whiteboard entry.
+    // Carry a fresh zoom with the drawing transition so a cold webview can
+    // recover both from the same snapshot, without replaying a toggle.
+    match previous {
+        OverlayMode::Hidden | OverlayMode::Preserved => {
+            return overlay::activate_drawing_for_zoom(app, &state);
+        }
+        OverlayMode::Penetration => return overlay::resume_drawing(app, &state, true),
+        OverlayMode::Drawing => {}
+    }
     let payload = ZoomTogglePayload {
         restore_mode: previous.as_str(),
     };
@@ -87,14 +94,6 @@ pub fn toggle(app: &AppHandle) {
             Some(serde_json::json!({ "error": e.to_string() })),
             "error",
         );
-        return;
-    }
-    match previous {
-        OverlayMode::Hidden | OverlayMode::Preserved => {
-            overlay::activate_drawing_for_zoom(app, &state)
-        }
-        OverlayMode::Penetration => overlay::exit_penetration_mode(app, &state),
-        OverlayMode::Drawing => {}
     }
 }
 

@@ -382,7 +382,7 @@ pub fn run() {
         })
         .manage(AppState {
             config: Mutex::new(AppConfig::default()),
-            overlay_mode: Mutex::new(overlay::OverlayMode::Hidden),
+            overlay_session: Mutex::default(),
             suppress_penetration_until: Mutex::new(None),
             whiteboard_mode: Mutex::new(false),
             diagnostic_events: Mutex::new(diagnostics::DiagnosticBuffer::default()),
@@ -392,6 +392,8 @@ pub fn run() {
         .on_menu_event(|app, event| pin::handle_pin_menu_event(app, event.id().as_ref()))
         .invoke_handler(tauri::generate_handler![
             commands::get_config,
+            commands::overlay_listener_ready,
+            commands::confirm_drawing_entry,
             commands::get_overlay_pointer_position,
             commands::get_overlay_monitor_logical_bounds,
             commands::is_pointer_over_toolbar_panel,

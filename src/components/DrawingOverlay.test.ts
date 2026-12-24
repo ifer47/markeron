@@ -15,9 +15,13 @@ import {
   TOOLBAR_ACTION_EVENT,
   TOOLBAR_POINTER_UP_EVENT,
   type OverlayStateSync,
+  type ModeSnapshot,
 } from '../composables/overlayBridge'
 
 const native = {
+  initialMode: null as ModeSnapshot | Promise<ModeSnapshot> | null,
+  revision: 0,
+  confirmationFailures: 0,
   state: null as OverlayStateSync | null,
   /** When set, `raise_toolbar` stays pending so a pointerup can land during the await. */
   raiseToolbarBarrier: null as Promise<unknown> | null,
@@ -55,6 +59,9 @@ async function settle() {
 }
 
 async function sendEvent(name: string, payload?: unknown) {
+  if (name === 'overlay-mode-changed' && typeof payload === 'string') {
+    payload = { mode: payload, revision: ++native.revision, zoomFrom: null }
+  }
   await emit(name, payload)
   await settle()
 }
@@ -148,6 +155,9 @@ async function drawStroke() {
 }
 
 beforeEach(async () => {
+  native.initialMode = null
+  native.revision = 0
+  native.confirmationFailures = 0
   vi.useFakeTimers()
   native.state = null
   native.raiseToolbarBarrier = null
@@ -174,6 +184,12 @@ beforeEach(async () => {
     (command, payload) => {
       native.calls.push({ command, payload })
       if (command === 'get_config') return native.config
+      if (command === 'overlay_listener_ready')
+        return native.initialMode ?? { mode: 'hidden', revision: 0, zoomFrom: null }
+      if (command === 'confirm_drawing_entry' && native.confirmationFailures > 0) {
+        native.confirmationFailures--
+        throw new Error('Temporary IPC failure')
+      }
       if (command === 'zoom_capture') return native.zoomCapture ? native.zoomCapture() : zoomFrame(4, 4)
       if (command === 'submit_capture_frame' && native.submitCaptureFrame) return native.submitCaptureFrame()
       if (command === 'get_capture_generation') return 7
@@ -233,6 +249,49 @@ beforeEach(async () => {
   })
   host = document.createElement('div')
   document.body.append(host)
+})
+
+it('can draw when activation preceded overlay listener registration', async () => {
+  native.initialMode = { mode: 'drawing', revision: ++native.revision, zoomFrom: null }
+  await mountOverlay()
+  await drawStroke()
+  expect(native.state?.canUndo).toBe(true)
+  expect(native.calls.filter(({ command }) => command === 'confirm_drawing_entry')).toHaveLength(1)
+})
+
+it('ignores a late startup snapshot after the user has exited drawing', async () => {
+  const snapshot = Promise.withResolvers<ModeSnapshot>()
+  native.revision = 1
+  native.initialMode = snapshot.promise
+  await mountOverlay()
+  await sendEvent('overlay-mode-changed', 'preserved')
+  snapshot.resolve({ mode: 'drawing', revision: 1, zoomFrom: null })
+  await settle()
+  expect(host.firstElementChild?.classList.contains('pointer-events-none')).toBe(true)
+  expect(native.calls.some(({ command }) => command === 'confirm_drawing_entry')).toBe(false)
+})
+
+it('retries a failed confirmation without resetting existing ink on a resend', async () => {
+  native.confirmationFailures = 1
+  await mountOverlay()
+  await sendEvent('overlay-mode-changed', 'drawing')
+  await drawStroke()
+  await settle()
+  const confirmations = native.calls.filter(({ command }) => command === 'confirm_drawing_entry')
+  expect(confirmations.map(({ payload }) => payload)).toEqual([{ revision: 1 }, { revision: 1 }])
+  await sendEvent('overlay-mode-changed', { mode: 'drawing', revision: 1, zoomFrom: null })
+  expect(native.state?.canUndo).toBe(true)
+  expect(native.calls.filter(({ command }) => command === 'confirm_drawing_entry')).toHaveLength(3)
+})
+
+it('does not confirm a session exited before its canvas was ready', async () => {
+  await mountOverlay()
+  await emit('overlay-mode-changed', { mode: 'drawing', revision: ++native.revision, zoomFrom: null })
+  expect(native.calls.some(({ command }) => command === 'confirm_drawing_entry')).toBe(false)
+  await sendEvent('overlay-mode-changed', 'hidden')
+  await sendEvent('overlay-mode-changed', 'drawing')
+  const confirmations = native.calls.filter(({ command }) => command === 'confirm_drawing_entry')
+  expect(confirmations.map(({ payload }) => payload)).toEqual([{ revision: 3 }])
 })
 
 it('suspends drawing shortcuts during capture and resumes undo on the same canvas', async () => {
@@ -1180,6 +1239,18 @@ describe('static zoom (issue #92)', () => {
     )
   })
 
+  it('restores a cold zoom once even with whiteboard as the default entry', async () => {
+    native.config.general.defaultEntryMode = 'whiteboard'
+    native.initialMode = { mode: 'drawing', revision: ++native.revision, zoomFrom: 'hidden' }
+    await mountOverlay()
+    await sendEvent('overlay-mode-changed', native.initialMode)
+    expect(native.state?.whiteboardMode).toBe(false)
+    expect(zoomLayer()).not.toBeNull()
+    expect(callsOf('zoom_capture')).toHaveLength(1)
+    await key({ key: 'Escape' })
+    expect(callsOf('zoom_finish')[0].payload).toEqual({ restoreMode: 'hidden' })
+  })
+
   function zoomLayer(): HTMLCanvasElement | null {
     return host.querySelector('canvas.zoom-layer')
   }
@@ -1299,13 +1370,12 @@ describe('static zoom (issue #92)', () => {
 
   it('does not hand the session back twice when it ends during the exit animation', async () => {
     await mountOverlay()
-    await sendEvent('zoom-toggle', { restoreMode: 'hidden' })
-    await sendEvent('overlay-mode-changed', 'drawing')
+    await sendEvent('overlay-mode-changed', { mode: 'drawing', revision: ++native.revision, zoomFrom: 'hidden' })
     expect(zoomLayer()).not.toBeNull()
 
     // Esc starts the zoom-out; the global toggle ends the session before it finishes.
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
-    await emit('overlay-mode-changed', 'hidden')
+    await emit('overlay-mode-changed', { mode: 'hidden', revision: ++native.revision, zoomFrom: null })
     await vi.advanceTimersByTimeAsync(400)
     await nextTick()
 
@@ -1423,8 +1493,7 @@ describe('static zoom (issue #92)', () => {
     native.config.general.toolbarVisibility = 'always'
     await mountOverlay()
     // A shortcut-opened zoom starts before the drawing session is active.
-    await sendEvent('zoom-toggle', { restoreMode: 'hidden' })
-    await sendEvent('overlay-mode-changed', 'drawing')
+    await sendEvent('overlay-mode-changed', { mode: 'drawing', revision: ++native.revision, zoomFrom: 'hidden' })
     expect(callsOf('set_toolbar_visible').map((call) => (call.payload as { visible: boolean }).visible)).toEqual([
       false,
     ])
@@ -1438,9 +1507,7 @@ describe('static zoom (issue #92)', () => {
   it('hands a session opened by the zoom shortcut back to the mode it came from', async () => {
     native.config.general.defaultEntryMode = 'whiteboard'
     await mountOverlay()
-    // Rust emits zoom-toggle first, then activates the drawing session.
-    await sendEvent('zoom-toggle', { restoreMode: 'hidden' })
-    await sendEvent('overlay-mode-changed', 'drawing')
+    await sendEvent('overlay-mode-changed', { mode: 'drawing', revision: ++native.revision, zoomFrom: 'hidden' })
     expect(zoomLayer()).not.toBeNull()
     // The zoom shortcut magnifies the screen even when whiteboard is the default entry.
     expect(native.state?.whiteboardMode).toBe(false)
@@ -1714,8 +1781,7 @@ describe('static zoom (issue #92)', () => {
     }
     vi.spyOn(console, 'error').mockImplementation(() => {})
     await mountOverlay()
-    await sendEvent('zoom-toggle', { restoreMode: 'preserved' })
-    await sendEvent('overlay-mode-changed', 'drawing')
+    await sendEvent('overlay-mode-changed', { mode: 'drawing', revision: ++native.revision, zoomFrom: 'preserved' })
 
     expect(zoomLayer()).toBeNull()
     expect(callsOf('zoom_finish').map((call) => call.payload)).toEqual([{ restoreMode: 'preserved' }])
@@ -1742,8 +1808,7 @@ describe('static zoom (issue #92)', () => {
       })
 
     await mountOverlay()
-    await sendEvent('zoom-toggle', { restoreMode: 'hidden' })
-    await sendEvent('overlay-mode-changed', 'drawing')
+    await sendEvent('overlay-mode-changed', { mode: 'drawing', revision: ++native.revision, zoomFrom: 'hidden' })
 
     const canvas = inputCanvas() as HTMLElement
     const cursor = canvas.nextElementSibling as HTMLElement
@@ -1798,8 +1863,7 @@ describe('static zoom (issue #92)', () => {
 
   it('does not flash the pen cursor while exiting zoom back to hidden', async () => {
     await mountOverlay()
-    await sendEvent('zoom-toggle', { restoreMode: 'hidden' })
-    await sendEvent('overlay-mode-changed', 'drawing')
+    await sendEvent('overlay-mode-changed', { mode: 'drawing', revision: ++native.revision, zoomFrom: 'hidden' })
     expect(zoomLayer()).not.toBeNull()
 
     await key({ key: 'Escape' })
@@ -1821,8 +1885,7 @@ describe('static zoom (issue #92)', () => {
     native.zoomCapture = () => new ArrayBuffer(3)
     vi.spyOn(console, 'error').mockImplementation(() => {})
     await mountOverlay()
-    await sendEvent('zoom-toggle', { restoreMode: 'hidden' })
-    await sendEvent('overlay-mode-changed', 'drawing')
+    await sendEvent('overlay-mode-changed', { mode: 'drawing', revision: ++native.revision, zoomFrom: 'hidden' })
 
     const canvas = inputCanvas() as HTMLElement
     const cursor = canvas.nextElementSibling as HTMLElement

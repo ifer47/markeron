@@ -16,6 +16,7 @@ import {
   emitToolbarAction,
   type ColorTarget,
   type OverlayStateSync,
+  type ModeSnapshot,
 } from '../composables/overlayBridge'
 import { isToolbarPinned, resolveToolbarVisibility, type ToolbarVisibility } from '../utils/toolbarSettings'
 import {
@@ -295,8 +296,8 @@ onMounted(async () => {
   )
 
   unlisteners.push(
-    await listen<string>('overlay-mode-changed', (event) => {
-      const mode = event.payload
+    await listen<ModeSnapshot>('overlay-mode-changed', (event) => {
+      const { mode } = event.payload
       const fromHidden = lastOverlayMode === 'hidden'
       lastOverlayMode = mode
       // Kept-behind ink is a desktop layer, not an annotation session: no toolbar either.

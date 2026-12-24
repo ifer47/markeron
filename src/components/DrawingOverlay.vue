@@ -37,6 +37,8 @@ import {
   TOOLBAR_PANEL_HEIGHT_EVENT,
   emitOverlayState,
   type ColorTarget,
+  type OverlaySessionMode,
+  type ModeSnapshot,
   type ToolbarAction,
 } from '../composables/overlayBridge'
 import type { AppConfig } from '../types/app'
@@ -176,8 +178,44 @@ const active = ref(false)
 const penetrationMode = ref(false)
 /** Annotation ended but the ink is still painted over a click-through overlay. */
 const preservedMode = ref(false)
-type OverlaySessionMode = 'hidden' | 'drawing' | 'penetration' | 'preserved'
+// A native timeout can race setup or a failed IPC. From here on the page
+// owns the canvas and must never be reloaded by automatic recovery.
+document.documentElement.setAttribute('data-markeron-overlay', '')
 let lastOverlayMode: OverlaySessionMode = 'hidden'
+let modeRevision = 0
+
+async function syncModeIpc<T>(command: string, revision?: number): Promise<T | undefined> {
+  for (const delay of [0, 150, 500]) {
+    if (delay) await new Promise<void>((resolve) => setTimeout(resolve, delay))
+    if (disposed || (revision !== undefined && revision !== modeRevision)) return
+    try {
+      return await invoke<T>(command, revision === undefined ? {} : { revision })
+    } catch (error) {
+      if (delay === 500) console.error('Overlay mode IPC failed:', command, error)
+    }
+  }
+}
+
+async function listenForOverlayMode(apply: (mode: OverlaySessionMode, revision: number) => void) {
+  function update({ mode, revision, zoomFrom }: ModeSnapshot) {
+    // A delayed startup snapshot or watchdog resend must never reset an
+    // active gesture, reopen a session, or toggle zoom a second time.
+    if (disposed || revision < modeRevision) return
+    if (revision === modeRevision) {
+      if (mode === 'drawing' && overlayLayoutReady.value) void syncModeIpc('confirm_drawing_entry', revision)
+      return
+    }
+    modeRevision = revision
+    if (mode === 'drawing' && zoomFrom) void startZoom(zoomFrom)
+    apply(mode, revision)
+  }
+  const unlisten = await listen<ModeSnapshot>('overlay-mode-changed', ({ payload }) => update(payload))
+  void syncModeIpc<ModeSnapshot>('overlay_listener_ready').then((snapshot) => {
+    if (snapshot) update(snapshot)
+  })
+  return unlisten
+}
+
 const toolbarVisibility = ref<ToolbarVisibility>('space')
 const toolbarPinned = computed(() => isToolbarPinned(toolbarVisibility.value))
 const showToolbarPopup = ref(false)
@@ -3414,8 +3452,7 @@ onMounted(async () => {
   )
 
   registerListener(
-    listen<string>('overlay-mode-changed', (event) => {
-      const mode = event.payload as OverlaySessionMode
+    listenForOverlayMode((mode, revision) => {
       const previousMode = lastOverlayMode
       lastOverlayMode = mode
       zoomExitRestoring.value = false
@@ -3490,7 +3527,10 @@ onMounted(async () => {
         }
         void (async () => {
           await scheduleOverlayResize()
+          if (disposed || revision !== modeRevision) return
+          void syncModeIpc('confirm_drawing_entry', revision)
           await seedPointerPosition()
+          if (disposed || revision !== modeRevision) return
           customCursorPositionReady.value = true
           await refreshCustomCursorPosition()
           // Keep the open space-popup where it is when toggling click-through.

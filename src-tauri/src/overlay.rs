@@ -76,12 +76,65 @@ impl OverlayMode {
     }
 }
 
-pub fn current_mode(state: &AppState) -> OverlayMode {
-    *lock_or_recover(&state.overlay_mode)
+#[derive(Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModeSnapshot {
+    mode: &'static str,
+    revision: u64,
+    zoom_from: Option<&'static str>,
 }
 
-pub fn set_mode(state: &AppState, mode: OverlayMode) {
-    *lock_or_recover(&state.overlay_mode) = mode;
+pub struct OverlaySession {
+    mode: OverlayMode,
+    revision: u64,
+    zoom_from: Option<OverlayMode>,
+    pub listener_ready: bool,
+    confirmed: bool,
+}
+
+impl Default for OverlaySession {
+    fn default() -> Self {
+        Self {
+            mode: OverlayMode::Hidden,
+            revision: 0,
+            zoom_from: None,
+            listener_ready: false,
+            confirmed: false,
+        }
+    }
+}
+
+impl OverlaySession {
+    fn transition(&mut self, mode: OverlayMode, zoom: bool) {
+        self.zoom_from = zoom.then_some(self.mode);
+        self.mode = mode;
+        self.revision += 1;
+        self.confirmed = false;
+    }
+
+    pub fn snapshot(&self) -> ModeSnapshot {
+        ModeSnapshot {
+            mode: self.mode.as_str(),
+            revision: self.revision,
+            zoom_from: self.zoom_from.map(OverlayMode::as_str),
+        }
+    }
+
+    pub fn confirm(&mut self, revision: u64) {
+        if self.revision == revision && self.mode == OverlayMode::Drawing {
+            self.listener_ready = true;
+            self.confirmed = true;
+            self.zoom_from = None;
+        }
+    }
+}
+
+pub fn current_mode(state: &AppState) -> OverlayMode {
+    lock_or_recover(&state.overlay_session).mode
+}
+
+fn set_mode(state: &AppState, mode: OverlayMode) {
+    lock_or_recover(&state.overlay_session).transition(mode, false);
 }
 
 fn begin_activation_guard(state: &AppState) {
@@ -106,8 +159,94 @@ fn is_toolbar_focused(app: &AppHandle) -> bool {
         .unwrap_or(false)
 }
 
-fn emit_mode(app: &AppHandle, mode: OverlayMode) {
-    let payload = mode.as_str();
+#[cfg(windows)]
+#[derive(Debug, PartialEq)]
+enum EntryRecovery {
+    Stop,
+    Defer,
+    Sync,
+    ReloadColdPage,
+    Release,
+}
+
+#[cfg(windows)]
+impl OverlaySession {
+    fn recovery(&self, revision: u64, capturing: bool, retried: bool) -> EntryRecovery {
+        use EntryRecovery::*;
+        if self.revision != revision || self.mode != OverlayMode::Drawing || self.confirmed {
+            Stop
+        } else if capturing {
+            Defer
+        } else if self.listener_ready {
+            // A lost confirmation does not imply a dead page. Never hide or
+            // reload a mounted canvas: it may already contain unsaved ink.
+            Sync
+        } else if retried {
+            Release
+        } else {
+            ReloadColdPage
+        }
+    }
+}
+
+#[cfg(windows)]
+fn watch_entry(app: &AppHandle, revision: u64, retried: bool) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(if retried { 6 } else { 2 }));
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            use EntryRecovery::*;
+            let state = handle.state::<AppState>();
+            let capturing = crate::capture::is_capture_active(&handle);
+            let (action, snapshot) = {
+                let session = lock_or_recover(&state.overlay_session);
+                (session.recovery(revision, capturing, retried), session.snapshot())
+            };
+            match action {
+                Stop => return,
+                Defer => return watch_entry(&handle, revision, retried),
+                Sync => {
+                    warn!("Resending unconfirmed drawing entry {revision}");
+                    if let Err(e) = handle.emit_to("overlay", "overlay-mode-changed", snapshot) {
+                        warn!("Overlay sync failed: {e}");
+                    }
+                    if retried {
+                        return;
+                    }
+                }
+                ReloadColdPage => {
+                    // Check in the document itself: setup can start between the
+                    // native timeout and script execution, even with IPC down.
+                    warn!("Checking cold overlay for drawing entry {revision}");
+                    if let Some(window) = handle.get_webview_window("overlay") {
+                        if let Err(e) = window.eval(
+                            "if (!document.documentElement.hasAttribute('data-markeron-overlay')) location.reload()",
+                        ) {
+                            warn!("Cold overlay recovery failed: {e}");
+                        }
+                    }
+                }
+                Release => {
+                    warn!("No overlay listener after recovery; releasing input");
+                    return hide_overlay(&handle, &state);
+                }
+            }
+            watch_entry(&handle, revision, true);
+        });
+    });
+}
+
+fn emit_mode(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let (mode, payload) = {
+        let session = lock_or_recover(&state.overlay_session);
+        (session.mode, session.snapshot())
+    };
+    #[cfg(windows)]
+    if mode == OverlayMode::Drawing {
+        watch_entry(app, payload.revision, false);
+    }
     if let Err(e) = app.emit("overlay-mode-changed", payload) {
         warn!("Failed to emit overlay-mode-changed: {}", e);
     }
@@ -937,7 +1076,7 @@ pub(crate) fn preserve_drawing(app: &AppHandle, state: &AppState) {
         set_ignore_cursor_events(&window, true);
     }
     hide_toolbar_window(app);
-    emit_mode(app, OverlayMode::Preserved);
+    emit_mode(app);
     sync_preserved_escape(app);
 }
 
@@ -955,7 +1094,7 @@ pub(crate) fn hide_overlay(app: &AppHandle, state: &AppState) {
         window.hide().ok();
     }
     hide_toolbar_window(app);
-    emit_mode(app, OverlayMode::Hidden);
+    emit_mode(app);
     sync_preserved_escape(app);
 }
 
@@ -992,7 +1131,7 @@ pub fn sync_hidden_after_capture(app: &AppHandle, state: &AppState) {
 }
 
 pub fn activate_drawing(app: &AppHandle, state: &AppState) {
-    activate_drawing_inner(app, state, true);
+    activate_drawing_inner(app, state, false);
 }
 
 /// Activate the drawing overlay for a zoom session opened outside drawing mode.
@@ -1000,15 +1139,15 @@ pub fn activate_drawing(app: &AppHandle, state: &AppState) {
 /// Skips showing the pinned toolbar so it never flashes onto the screen before
 /// `zoom_capture` hides it for the frozen frame.
 pub(crate) fn activate_drawing_for_zoom(app: &AppHandle, state: &AppState) {
-    activate_drawing_inner(app, state, false);
+    activate_drawing_inner(app, state, true);
 }
 
-fn activate_drawing_inner(app: &AppHandle, state: &AppState, show_toolbar: bool) {
+fn activate_drawing_inner(app: &AppHandle, state: &AppState, zoom: bool) {
     if crate::capture::is_capture_active(app) {
         return;
     }
     begin_activation_guard(state);
-    set_mode(state, OverlayMode::Drawing);
+    lock_or_recover(&state.overlay_session).transition(OverlayMode::Drawing, zoom);
 
     let preserve = lock_or_recover(&state.config).general.preserve_drawings;
 
@@ -1047,7 +1186,7 @@ fn activate_drawing_inner(app: &AppHandle, state: &AppState, show_toolbar: bool)
         notify_overlay_geometry_changed(app);
     }
 
-    if show_toolbar {
+    if !zoom {
         ensure_toolbar_window(app, state);
     }
 
@@ -1056,12 +1195,12 @@ fn activate_drawing_inner(app: &AppHandle, state: &AppState, show_toolbar: bool)
     if let Some(window) = app.get_webview_window("overlay") {
         focus_overlay(&window).ok();
     }
-    if show_toolbar {
+    if !zoom {
         raise_toolbar_above_overlay(app);
     }
 
     monitor::remember_and_clip_drawing_monitor(app);
-    emit_mode(app, OverlayMode::Drawing);
+    emit_mode(app);
     sync_preserved_escape(app);
     info!("Drawing mode activated");
     #[cfg(target_os = "macos")]
@@ -1196,16 +1335,20 @@ pub fn enter_penetration_mode(app: &AppHandle, state: &AppState) {
     // Keep the current toolbar placement. Re-running ensure_toolbar_window would
     // hide a space-popup (always-on=false) or re-clamp a pinned panel.
     raise_toolbar_above_overlay(app);
-    emit_mode(app, OverlayMode::Penetration);
+    emit_mode(app);
     sync_preserved_escape(app);
 }
 
 pub fn exit_penetration_mode(app: &AppHandle, state: &AppState) {
+    resume_drawing(app, state, false);
+}
+
+pub(crate) fn resume_drawing(app: &AppHandle, state: &AppState, zoom: bool) {
     if crate::capture::is_capture_active(app) || current_mode(state) != OverlayMode::Penetration {
         return;
     }
 
-    set_mode(state, OverlayMode::Drawing);
+    lock_or_recover(&state.overlay_session).transition(OverlayMode::Drawing, zoom);
     begin_activation_guard(state);
 
     if let Some(window) = app.get_webview_window("overlay") {
@@ -1218,7 +1361,7 @@ pub fn exit_penetration_mode(app: &AppHandle, state: &AppState) {
     raise_drawing_overlay_above_chrome(app);
     raise_toolbar_above_overlay(app);
     monitor::apply_drawing_cursor_clip();
-    emit_mode(app, OverlayMode::Drawing);
+    emit_mode(app);
     sync_preserved_escape(app);
 }
 
@@ -1328,6 +1471,48 @@ pub fn on_overlay_focus_lost(app: &AppHandle, state: &AppState) {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    #[test]
+    fn recovery_defers_during_capture_and_never_reloads_a_ready_canvas() {
+        use super::{EntryRecovery::*, OverlayMode::*, OverlaySession};
+        let mut session = OverlaySession::default();
+        session.transition(Drawing, false);
+        assert_eq!(session.recovery(1, true, false), Defer);
+        assert_eq!(session.recovery(1, false, false), ReloadColdPage);
+        assert_eq!(session.recovery(1, true, true), Defer);
+        assert_eq!(session.recovery(1, false, true), Release);
+        session.listener_ready = true;
+        assert_eq!(session.recovery(1, false, false), Sync);
+        assert_eq!(session.recovery(1, false, true), Sync);
+        session.confirm(1);
+        assert_eq!(session.recovery(1, false, false), Stop);
+        session.transition(Preserved, false);
+        session.transition(Drawing, false);
+        session.confirm(1);
+        assert_eq!(session.recovery(1, false, false), Stop);
+        assert_eq!(session.recovery(3, false, false), Sync);
+        session.transition(Hidden, false);
+        assert_eq!(session.recovery(3, false, true), Stop);
+    }
+
+    #[test]
+    fn zoom_intent_belongs_only_to_its_drawing_entry() {
+        use super::{OverlayMode::*, OverlaySession};
+        for mode in [Hidden, Preserved, Penetration] {
+            let mut session = OverlaySession::default();
+            session.transition(mode, false);
+            session.transition(Drawing, true);
+            assert_eq!(session.snapshot().zoom_from, Some(mode.as_str()));
+            session.confirm(1);
+            assert_eq!(session.snapshot().zoom_from, Some(mode.as_str()));
+            session.confirm(2);
+            assert_eq!(session.snapshot().zoom_from, None);
+            session.transition(mode, false);
+            session.transition(Drawing, false);
+            assert_eq!(session.snapshot().zoom_from, None);
+        }
+    }
+
     #[test]
     fn global_escape_is_limited_to_click_through_modes() {
         use super::{click_through_escape_mode, OverlayMode::*};

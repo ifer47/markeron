@@ -978,7 +978,7 @@ pub struct ShortcutSaveResult {
 
 pub struct AppState {
     pub config: Mutex<AppConfig>,
-    pub overlay_mode: Mutex<crate::overlay::OverlayMode>,
+    pub overlay_session: Mutex<crate::overlay::OverlaySession>,
     /// Briefly suppress auto-penetration after activation (toolbar window steals focus).
     pub suppress_penetration_until: Mutex<Option<std::time::Instant>>,
     /// Frontend whiteboard mode — penetration is screen-overlay only.

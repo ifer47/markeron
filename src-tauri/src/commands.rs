@@ -75,6 +75,19 @@ pub fn get_config(state: tauri::State<'_, AppState>) -> AppConfig {
 }
 
 #[tauri::command]
+pub fn overlay_listener_ready(state: tauri::State<'_, AppState>) -> crate::overlay::ModeSnapshot {
+    let mut session = lock_or_recover(&state.overlay_session);
+    session.listener_ready = true;
+    info!("Overlay mode listener ready");
+    session.snapshot()
+}
+
+#[tauri::command]
+pub fn confirm_drawing_entry(state: tauri::State<'_, AppState>, revision: u64) {
+    lock_or_recover(&state.overlay_session).confirm(revision);
+}
+
+#[tauri::command]
 pub fn get_overlay_pointer_position(
     app: AppHandle,
 ) -> Option<crate::monitor::OverlayPointerPosition> {

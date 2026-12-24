@@ -1,5 +1,13 @@
 import type { SelectionMode, TextOutlineStyle, Tool } from './drawingTypes'
 
+export type OverlaySessionMode = 'hidden' | 'drawing' | 'penetration' | 'preserved'
+
+export interface ModeSnapshot {
+  mode: OverlaySessionMode
+  revision: number
+  zoomFrom: OverlaySessionMode | null
+}
+
 export const OVERLAY_STATE_EVENT = 'overlay-state-sync'
 export const TOOLBAR_ACTION_EVENT = 'toolbar-action'
 export const OVERLAY_STATE_REQUEST_EVENT = 'overlay-state-request'

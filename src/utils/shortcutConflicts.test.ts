@@ -97,9 +97,38 @@ describe('evaluateShortcut', () => {
     expect(evaluate('Ctrl+Shift+D', 'toggleDrawing')).toEqual([])
   })
 
-  it('blocks bare keys but allows F1–F12 on their own', () => {
-    expect(isBlockingConflict(evaluate('Z', 'zoom'))).toBe(true)
-    expect(evaluate('F5', 'zoom')).toEqual([])
+  it.each(['Z', '1', 'Numpad1', 'Space', 'Enter', 'Shift', 'F0', 'F25', 'Ctrl+F25', 'Ctrl+NumpadEqual'])(
+    'blocks %s on Windows',
+    (key) => expect(isBlockingConflict(evaluate(key, 'zoom'))).toBe(true),
+  )
+
+  it.each(['F1', 'F12', 'F13', 'F20', 'F21', 'F24', 'PrintScreen', 'Pause'])(
+    'allows standalone %s on Windows',
+    (key) => {
+      expect(evaluate(key, 'zoom')).toEqual([])
+    },
+  )
+
+  it('only accepts extended keys with macOS mappings', () => {
+    for (const key of ['F13', 'F20', 'PrintScreen']) {
+      expect(evaluate(key, 'zoom', macDefaults, 'mac')).toEqual([])
+    }
+    const equal = evaluate('Command+NumpadEqual', 'zoom', macDefaults, 'mac')
+    expect(equal).toEqual([{ kind: 'session', keys: 'Command+NumpadEqual', nameKey: 'help.zoomInOut' }])
+    expect(isBlockingConflict(equal)).toBe(false)
+    for (const key of ['F21', 'Command+F24', 'Pause', 'Ctrl+Pause']) {
+      expect(isBlockingConflict(evaluate(key, 'zoom', macDefaults, 'mac'))).toBe(true)
+    }
+  })
+
+  it('still blocks duplicate special keys and distinguishes keypad digits', () => {
+    const bindings = { ...defaults, screenshot: 'PrintScreen', clearDrawing: 'Ctrl+1' }
+    expect(evaluate('PrintScreen', 'zoom', bindings)).toContainEqual({
+      kind: 'duplicate',
+      action: 'screenshot',
+      keys: 'PrintScreen',
+    })
+    expect(evaluate('Ctrl+Numpad1', 'zoom', bindings)).toEqual([])
   })
 
   it('flags built-in session chords', () => {
@@ -113,6 +142,46 @@ describe('evaluateShortcut', () => {
       keys: 'Ctrl+0',
       nameKey: 'help.pinReset',
     })
+  })
+
+  it.each(['Ctrl+Numpad0', 'Command+Numpad0'])('warns before overriding pin reset with %s', (keys) => {
+    const conflicts = evaluate(keys, 'zoom', defaults, keys.startsWith('Ctrl') ? 'windows' : 'mac')
+    expect(conflicts).toContainEqual({ kind: 'session', keys, nameKey: 'help.pinReset' })
+    expect(isBlockingConflict(conflicts)).toBe(false)
+  })
+
+  it.each(['Shift+=', 'Shift+-', 'Ctrl+NumpadAdd', 'Alt+NumpadSubtract'])(
+    'warns before overriding zoom with %s',
+    (keys) => {
+      const conflicts = evaluate(keys, 'zoom')
+      expect(conflicts).toContainEqual({ kind: 'session', keys, nameKey: 'help.zoomInOut' })
+      expect(isBlockingConflict(conflicts)).toBe(false)
+    },
+  )
+
+  it('checks the actual zoom symbol on other layouts', () => {
+    expect(evaluateShortcut('Alt+]', 'zoom', defaults, 'windows', '+')).toContainEqual(
+      expect.objectContaining({ nameKey: 'help.zoomInOut' }),
+    )
+    expect(evaluateShortcut('Alt+=', 'zoom', defaults, 'windows', '´')).toEqual([])
+  })
+
+  it.each([
+    ['Command+I', 'c', 'help.copy'],
+    ['Command+.', 'v', 'help.paste'],
+    ['Command+Y', 'z', 'help.undo'],
+    ['Command+Q', 'a', 'settings.shortcutNameTextEdit'],
+  ])('uses the macOS layout for %s warnings and its physical key for duplicates', (keys, letter, nameKey) => {
+    const logical = 'Command+' + letter.toUpperCase()
+    const warnings = evaluateShortcut(keys, 'zoom', { ...macDefaults, screenshot: logical }, 'mac', letter)
+    expect(warnings).toEqual([
+      { kind: 'layout', keys: logical },
+      { kind: 'session', keys: logical, nameKey },
+      { kind: 'system', keys },
+    ])
+    expect(isBlockingConflict(warnings)).toBe(false)
+    const duplicate = evaluateShortcut(keys, 'zoom', { ...macDefaults, screenshot: keys }, 'mac', letter)
+    expect(isBlockingConflict(duplicate)).toBe(true)
   })
 
   it('warns for chords other apps rely on', () => {

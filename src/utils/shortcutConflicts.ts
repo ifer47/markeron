@@ -15,7 +15,7 @@ export type ShortcutAction = keyof AppConfig['shortcuts']
 
 export type ShortcutPlatform = 'mac' | 'windows'
 
-export type ShortcutConflictKind = 'duplicate' | 'session' | 'system' | 'invalid'
+export type ShortcutConflictKind = 'duplicate' | 'session' | 'system' | 'invalid' | 'layout'
 
 export interface ShortcutConflict {
   kind: ShortcutConflictKind
@@ -100,11 +100,17 @@ export function normalizeAccelerator(
   return [...modifiers, key].join('+')
 }
 
-/** Mirrors the recorder rule: a modifier is required unless the key is F1–F12. */
-function hasRequiredModifier(canonical: string): boolean {
-  const [, ...rest] = canonical.split('+')
-  if (rest.length === 0) return /^F([1-9]|1[0-2])$/.test(canonical)
-  return true
+/** Match the platform mappings in global-hotkey, including for modified function keys. */
+function isAllowedShortcut(canonical: string, platform: ShortcutPlatform): boolean {
+  const key = canonical.slice(canonical.lastIndexOf('+') + 1)
+  if (/^F\d+$/.test(key)) {
+    return /^F([1-9]|1\d|2[0-4])$/.test(key) && (platform === 'windows' || Number(key.slice(1)) <= 20)
+  }
+  if (key === 'PRINTSCREEN') return true
+  if (key === 'PAUSE') return platform === 'windows'
+  // global-hotkey 0.8 maps NumpadEqual to VK_E on Windows.
+  if (key === 'NUMPADEQUAL' && platform === 'windows') return false
+  return canonical.includes('+')
 }
 
 interface ReservedBinding {
@@ -125,7 +131,7 @@ function sessionReservedBindings(platform: ShortcutPlatform): ReservedBinding[] 
     { nameKey: 'help.paste', keys: chord('V') },
     // Text boxes use the native editing chords, not our canvas handlers.
     { nameKey: 'settings.shortcutNameTextEdit', keys: [...chord('X'), ...chord('A')] },
-    { nameKey: 'help.pinReset', keys: chord('0') },
+    { nameKey: 'help.pinReset', keys: [...chord('0'), ...chord('Numpad0')] },
   ]
 }
 
@@ -194,17 +200,18 @@ function canonicalSet(chords: string[], platform: ShortcutPlatform): Set<string>
 /**
  * Every reason `candidate` should not be bound to `action`.
  *
- * Hard blockers (`duplicate`, `invalid`) must prevent saving; `session` and
- * `system` are warnings the user can override.
+ * Hard blockers (`duplicate`, `invalid`) prevent saving. All other warnings
+ * can be overridden. Pass the original event key when recording a shortcut.
  */
 export function evaluateShortcut(
   candidate: string,
   action: ShortcutAction,
   bindings: Readonly<Record<ShortcutAction, string>>,
   platform: ShortcutPlatform = isMacOS() ? 'mac' : 'windows',
+  eventKey?: string,
 ): ShortcutConflict[] {
   const canonical = normalizeAccelerator(candidate, platform)
-  if (!canonical || !hasRequiredModifier(canonical)) {
+  if (!canonical || !isAllowedShortcut(canonical, platform)) {
     return [{ kind: 'invalid', keys: candidate }]
   }
 
@@ -217,13 +224,30 @@ export function evaluateShortcut(
     }
   }
 
+  // Duplicates depend on the registered position. App editing commands use
+  // the letter produced by the active layout (e.g. Dvorak C on US KeyI).
+  let logical = canonical
+  const key = canonical.slice(canonical.lastIndexOf('+') + 1)
+  if (platform === 'mac' && eventKey && /^[a-z]$/i.test(eventKey) && eventKey.toUpperCase() !== key) {
+    const keys = candidate.slice(0, candidate.lastIndexOf('+') + 1) + eventKey.toUpperCase()
+    logical = normalizeAccelerator(keys, platform) ?? canonical
+    conflicts.push({ kind: 'layout', keys })
+  }
+
   for (const reserved of sessionReservedBindings(platform)) {
-    const match = reserved.keys.find((keys) => normalizeAccelerator(keys, platform) === canonical)
+    const match = reserved.keys.find((keys) => normalizeAccelerator(keys, platform) === logical)
     if (match) conflicts.push({ kind: 'session', keys: match, nameKey: reserved.nameKey })
   }
 
+  // Both pin zoom and screen zoom handle the produced symbols. '+' itself
+  // cannot be expressed as an accelerator, so also handle stored key names.
+  const zoomKey = eventKey
+    ? ['+', '=', '-', '_'].includes(eventKey)
+    : ['=', '-', 'NUMPADADD', 'NUMPADSUBTRACT', 'NUMPADEQUAL'].includes(key)
+  if (zoomKey) conflicts.push({ kind: 'session', keys: candidate, nameKey: 'help.zoomInOut' })
+
   const system = canonicalSet(SYSTEM_RESERVED[platform], platform)
-  if (system.has(canonical)) conflicts.push({ kind: 'system', keys: candidate })
+  if (system.has(logical)) conflicts.push({ kind: 'system', keys: candidate })
 
   return conflicts
 }

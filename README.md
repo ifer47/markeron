@@ -112,6 +112,8 @@ On **macOS**, use <kbd>Command</kbd> (⌘) in place of <kbd>Ctrl</kbd>, and <kbd
 | Pin clipboard image | <kbd>Alt</kbd> + <kbd>D</kbd> | Pins the current clipboard image above other apps |
 | Screen zoom | <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd> | Press again to exit |
 
+In Settings → Shortcuts, you can use F1–F24, PrintScreen, or Pause alone on Windows and F1–F20 or PrintScreen alone on macOS. Other keys need a modifier. The recorder distinguishes keypad digits from the number row. Press Esc to cancel or Delete / Backspace to clear a shortcut. The system or another app may already have reserved a key.
+
 ### Screen Zoom
 
 | Action | Shortcut | Notes |

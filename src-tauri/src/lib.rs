@@ -120,6 +120,18 @@ fn serve_temp_bmp(request: tauri::http::Request<Vec<u8>>) -> tauri::http::Respon
     }
 }
 
+// muda silently drops Pause and displays keypad digits like number-row digits.
+// Windows uses a tab to align a display-only shortcut in the same menu column.
+#[cfg(windows)]
+fn tray_shortcut_text(label: &str, accel: &str) -> Option<String> {
+    let key = shortcuts::parse_shortcut(accel)?.key;
+    if key == tauri_plugin_global_shortcut::Code::Pause || key.to_string().starts_with("Numpad") {
+        Some(format!("{label}\t{accel}"))
+    } else {
+        None
+    }
+}
+
 /// Tray item that shows its global shortcut on the right. The accelerator is
 /// display-only here: tray menus pop up via TrackPopupMenu / NSStatusItem, so
 /// no window accelerator table is installed and the global-shortcut plugin
@@ -132,6 +144,10 @@ fn tray_item_with_shortcut(
     accel: &str,
 ) -> tauri::Result<MenuItem<tauri::Wry>> {
     if !accel.is_empty() {
+        #[cfg(windows)]
+        if let Some(text) = tray_shortcut_text(label, accel) {
+            return MenuItemBuilder::with_id(id, text).build(app);
+        }
         match MenuItemBuilder::with_id(id, label)
             .accelerator(accel)
             .build(app)
@@ -660,6 +676,20 @@ pub fn run() {
             }
             _ => {}
         });
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn tray_preserves_pause_and_keypad_names_without_adding_a_menu_accelerator() {
+    for keys in ["Pause", "Alt+Pause", "Ctrl+Numpad1", "Ctrl+NumpadAdd"] {
+        assert_eq!(
+            tray_shortcut_text("Zoom", keys),
+            Some(format!("Zoom\t{keys}"))
+        );
+    }
+    for keys in ["", "Alt+S", "Ctrl+1", "PrintScreen", "F24", "NotAKey"] {
+        assert_eq!(tray_shortcut_text("Zoom", keys), None);
+    }
 }
 
 #[cfg(test)]

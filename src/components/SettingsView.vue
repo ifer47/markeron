@@ -10,6 +10,7 @@ import {
   type ShortcutAction,
   type ShortcutConflict,
 } from '../utils/shortcutConflicts'
+import { recordShortcut } from '../utils/shortcutRecorder'
 import { resolveDragMode, type DragMode } from '../utils/dragMode'
 import { applyTheme, watchSystemTheme, type ThemePreference } from '../composables/useAppTheme'
 import { resolveDefaultEntryMode, type DefaultEntryMode } from '../utils/entryMode'
@@ -75,7 +76,7 @@ function closeWindow() {
     .catch(() => {})
 }
 
-const modLabel = computed(() => (isMacOS() ? 'Command' : 'Ctrl'))
+const singleKeys = computed(() => t(isMac ? 'settings.singleKeysMac' : 'settings.singleKeysWindows'))
 const helpMod = computed(() => (isMacOS() ? '⌘' : 'Ctrl'))
 const helpOpt = computed(() => (isMacOS() ? '⌥' : 'Alt'))
 const helpShift = computed(() => (isMacOS() ? '⇧' : 'Shift'))
@@ -304,17 +305,6 @@ type RowIssue = ShortcutConflict | { kind: 'unavailable'; keys: string }
 const pendingShortcut = ref<PendingShortcut | null>(null)
 const rowIssues = ref<Partial<Record<ShortcutAction, RowIssue[]>>>({})
 
-const keyMap: Record<string, string> = {
-  ArrowUp: 'Up',
-  ArrowDown: 'Down',
-  ArrowLeft: 'Left',
-  ArrowRight: 'Right',
-  ' ': 'Space',
-  AudioVolumeUp: 'VolumeUp',
-  AudioVolumeDown: 'VolumeDown',
-  AudioVolumeMute: 'VolumeMute',
-}
-
 function startCapture(action: ShortcutAction) {
   capturing.value = action
   capturedKeys.value = ''
@@ -339,10 +329,12 @@ function issueText(issue: RowIssue): string {
       return t('settings.shortcutConflictSession', {
         action: issue.nameKey ? t(issue.nameKey) : '',
       })
+    case 'layout':
+      return t('settings.shortcutLayout', { keys: issue.keys ?? '' })
     case 'system':
       return t('settings.shortcutConflictSystem')
     case 'invalid':
-      return t('settings.shortcutConflictInvalid')
+      return t('settings.shortcutConflictInvalid', { keys: singleKeys.value })
     case 'unavailable':
       return t('settings.shortcutUnavailable')
   }
@@ -380,7 +372,7 @@ function applyShortcut(action: ShortcutAction, keys: string) {
   void saveShortcuts()
 }
 
-/** "Use anyway": the combo is only a session/system warning, not a hard block. */
+/** "Use anyway" is only available for warnings. */
 function confirmPendingShortcut() {
   const pending = pendingShortcut.value
   if (!pending || isBlockingConflict(pending.conflicts)) return
@@ -412,54 +404,31 @@ const shortcutRows = computed<ShortcutRow[]>(() =>
   }),
 )
 
-function onKeyDown(e: KeyboardEvent) {
+function onShortcutKey(e: KeyboardEvent) {
   if (!capturing.value) return
+  const recording = recordShortcut(e, isMac ? 'mac' : 'windows')
+  if (!recording) return
   e.preventDefault()
   e.stopPropagation()
 
-  const hasMod = e.ctrlKey || e.altKey || e.shiftKey || e.metaKey
-
-  if (e.key === 'Escape' && !hasMod) {
-    cancelCapture()
+  if (recording.kind === 'preview') {
+    capturedKeys.value = recording.keys
     return
   }
 
-  // Backspace / Delete with no modifiers clears (unbinds) the shortcut.
-  if ((e.key === 'Backspace' || e.key === 'Delete') && !hasMod) {
-    const action = capturing.value
-    capturing.value = null
-    capturedKeys.value = ''
+  const action = capturing.value
+  cancelCapture()
+  if (recording.kind === 'cancel') return
+  if (recording.kind === 'clear') {
     applyShortcut(action, '')
     return
   }
 
-  const parts: string[] = []
-  if (e.ctrlKey) parts.push('Ctrl')
-  if (e.altKey) parts.push('Alt')
-  if (e.shiftKey) parts.push('Shift')
-  if (e.metaKey) parts.push(isMacOS() ? 'Command' : 'Super')
-
-  const k = e.key
-  if (['Control', 'Alt', 'Shift', 'Meta'].includes(k)) {
-    capturedKeys.value = parts.join('+') + '+...'
-    return
-  }
-
-  const isF = /^F(\d{1,2})$/.test(k)
-  if (!hasMod && !isF) return
-
-  let name = k.length === 1 ? k.toUpperCase() : k
-  if (keyMap[name]) name = keyMap[name]
-  parts.push(name)
-
-  const result = parts.join('+')
-  const action = capturing.value
-  capturing.value = null
-  capturedKeys.value = ''
+  const result = recording.keys
 
   // Never apply a conflicting combo silently: the OS-global binding would win
   // over the drawing session's own key handler and break that feature.
-  const conflicts = evaluateShortcut(result, action, shortcuts)
+  const conflicts = evaluateShortcut(result, action, shortcuts, isMac ? 'mac' : 'windows', e.key)
   if (conflicts.length) {
     pendingShortcut.value = { action, keys: result, conflicts }
     return
@@ -610,7 +579,8 @@ onMounted(async () => {
   autoStartEnabled.value = resolveAutoStart(cfg.general)
   await reconcileAutoStartWithOs(cfg)
   syncLocaleFromConfig(cfg.general?.locale)
-  window.addEventListener('keydown', onKeyDown, true)
+  window.addEventListener('keydown', onShortcutKey, true)
+  window.addEventListener('keyup', onShortcutKey, true)
 
   unlistenSwitchTab = await listen<string>('switch-tab', (e) => {
     activeTab.value = e.payload
@@ -676,7 +646,8 @@ async function reconcileAutoStartWithOs(cfg: AppConfig) {
 
 onUnmounted(() => {
   disposed = true
-  window.removeEventListener('keydown', onKeyDown, true)
+  window.removeEventListener('keydown', onShortcutKey, true)
+  window.removeEventListener('keyup', onShortcutKey, true)
   unlistenSwitchTab?.()
   unlistenConfigChanged?.()
   unlistenResized?.()
@@ -871,7 +842,7 @@ onUnmounted(() => {
               class="absolute left-full top-1/2 -translate-y-1/2 ml-2 mt-4 w-62 p-2.5 ui-tooltip rounded-lg opacity-0 scale-95 invisible group-hover:opacity-100 group-hover:scale-100 group-hover:visible transition-all duration-200 z-50 pointer-events-none origin-left"
             >
               <p class="settings-text-tooltip leading-[1.6] m-0 text-left font-sans">
-                {{ t('settings.comboRequirement', { mod: modLabel }) }}
+                {{ t('settings.comboRequirement', { keys: singleKeys }) }}
               </p>
             </div>
           </div>

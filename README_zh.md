@@ -112,6 +112,8 @@ winget install --id 9N6623X973JV --source msstore
 | 贴图（剪贴板图片） | <kbd>Alt</kbd> + <kbd>D</kbd> | 将剪贴板中的图片置顶贴到桌面 |
 | 屏幕放大 | <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd> | 再按一次退出 |
 
+在「设置 → 快捷键」中，Windows 可单独绑定 F1–F24、PrintScreen 或 Pause，macOS 可单独绑定 F1–F20 或 PrintScreen。其他按键需搭配修饰键。录入时可区分小键盘数字与主键盘数字，按 Esc 取消，按 Delete 或 Backspace 清除绑定。系统或其他应用已占用的快捷键可能无法注册。
+
 ### 屏幕放大
 
 | 功能 | 快捷键 | 说明 |

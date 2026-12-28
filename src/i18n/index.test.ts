@@ -138,12 +138,17 @@ describe('useI18n', () => {
       expect(t('settings.autoStartFailedDisable')).toContain('登录项')
     })
 
-    it('replaces {mod} placeholder in comboRequirement', () => {
+    it.each(['en', 'zh-CN'])('describes the available single keys on each platform in %s', (language) => {
       const { locale, t } = useI18n()
-      locale.locale = 'zh-CN'
-      const result = t('settings.comboRequirement', { mod: 'Ctrl' })
-      expect(result).toContain('Ctrl')
-      expect(result).not.toContain('{mod}')
+      locale.locale = language
+      expect(t('settings.shortcutLayout', { keys: 'Command+C' })).toContain('Command+C')
+      expect(t('settings.shortcutConflictSession', { action: t('help.zoomInOut') })).toContain(t('help.zoomInOut'))
+      for (const message of ['settings.comboRequirement', 'settings.shortcutConflictInvalid']) {
+        expect(t(message, { keys: t('settings.singleKeysWindows') })).toMatch(/F1–F24.*PrintScreen.*Pause/)
+        const mac = t(message, { keys: t('settings.singleKeysMac') })
+        expect(mac).toMatch(/F1–F20.*PrintScreen/)
+        expect(mac).not.toContain('Pause')
+      }
     })
 
     it('replaces every occurrence of the same placeholder', () => {

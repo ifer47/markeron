@@ -478,6 +478,25 @@ mod tests {
     }
 
     #[test]
+    fn parse_settings_recorder_keys() {
+        for key in [
+            "F13",
+            "F20",
+            "F24",
+            "PrintScreen",
+            "Pause",
+            "Ctrl+Shift+1",
+            "Ctrl+Shift+=",
+            "Alt+Shift+/",
+            "Ctrl+NumpadAdd",
+            "Ctrl+Numpad1",
+        ] {
+            assert!(parse_shortcut(key).is_some(), "{key}");
+        }
+        assert_ne!(parse_shortcut("Ctrl+Numpad1"), parse_shortcut("Ctrl+1"));
+    }
+
+    #[test]
     fn parse_bare_escape() {
         // The preserved-ink layer binds Esc globally; both spellings must resolve.
         assert_eq!(parse_shortcut("Esc"), parse_shortcut("Escape"));

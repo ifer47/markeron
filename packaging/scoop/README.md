@@ -35,6 +35,6 @@ Draft metadata:
 - App name: `markeron`
 - Description: `Lightweight screen annotation tool with click-through mode`
 - Homepage: `https://markeron.cn/`
-- License: `MIT`
+- License: `GPL-3.0-only`
 - Architecture: `64bit`
 - Bin/shortcut target: `MarkerOn.exe`

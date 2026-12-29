@@ -308,7 +308,7 @@
       'bottom.portableTitle': 'Windows portable',
       'bottom.portableDesc': 'Extract and run — config stays in data\\ next to the exe',
       'bottom.sourceTitle': 'Source Code',
-      'bottom.sourceDesc': 'MIT licensed on GitHub',
+      'bottom.sourceDesc': 'GPLv3 licensed on GitHub',
       'bottom.faq1Title': 'What is MarkerOn for?',
       'bottom.faq1Desc':
         'Live screen annotation for demos, teaching, and meetings — keyboard-first tools and click-through mode built in.',
@@ -317,7 +317,7 @@
       'bottom.faq3Title': 'Account or cloud upload?',
       'bottom.faq3Desc': 'No. Local-first, open source, and account-free.',
       'footer.license':
-        '<a href="https://github.com/ifer47/markeron" translate="no">MarkerOn</a> is open source under the MIT License.',
+        '<a href="https://github.com/ifer47/markeron" translate="no">MarkerOn</a> is open source under GPLv3 only.',
       'footer.sponsor': 'Support development',
       'footer.feedback': 'Feedback and issues',
       'footer.newSite': 'New website',
@@ -590,7 +590,7 @@
       'bottom.portableTitle': 'Windows 绿色版',
       'bottom.portableDesc': '解压即用，配置保存在程序旁 data\\ 目录',
       'bottom.sourceTitle': '源代码',
-      'bottom.sourceDesc': 'GitHub 开源，MIT 协议',
+      'bottom.sourceDesc': 'GitHub 开源，GPLv3 协议',
       'bottom.faq1Title': 'MarkerOn 适合什么场景？',
       'bottom.faq1Desc': '演示、教学、会议与录屏时的屏幕标注，内置快捷键工具与穿透模式。',
       'bottom.faq2Title': '穿透模式怎么用？',
@@ -598,7 +598,7 @@
       'bottom.faq3Title': '需要账号或上传截图吗？',
       'bottom.faq3Desc': '不需要。本地优先、开源、无需账号。',
       'footer.license':
-        '<a href="https://github.com/ifer47/markeron" translate="no">MarkerOn</a> 基于 MIT 协议开源。',
+        '<a href="https://github.com/ifer47/markeron" translate="no">MarkerOn</a> 基于 GPLv3 协议开源。',
       'footer.sponsor': '赞助开发',
       'footer.feedback': '反馈与 Issue',
       'footer.newSite': '新版网站',

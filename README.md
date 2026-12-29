@@ -8,7 +8,7 @@
     <a href="https://github.com/ifer47/markeron/actions/workflows/ci.yml"><img src="https://github.com/ifer47/markeron/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
     <a href="https://github.com/ifer47/markeron/releases/latest"><img src="https://img.shields.io/github/v/tag/ifer47/markeron?label=latest&color=blue" alt="Release" /></a>
     <a href="https://github.com/ifer47/markeron/releases"><img src="https://img.shields.io/endpoint?url=https://markeron.cn/downloads.json" alt="Downloads" /></a>
-    <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License" /></a>
+    <a href="./LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--only-blue" alt="License" /></a>
     <a href="https://github.com/ifer47/markeron/stargazers"><img src="https://img.shields.io/endpoint?url=https://markeron.cn/stars.json&style=social&logo=github" alt="Stars" /></a>
   </p>
   <p><strong>Lightweight screen annotation tool</strong> (~3 MB) — press a hotkey (<strong>keyboard-first</strong>) to instantly draw, highlight, and annotate anywhere on your desktop. Built for demos, teaching, meetings, and screen recording. <strong>Free &amp; open source.</strong></p>
@@ -246,3 +246,11 @@ Thanks to everyone who supports MarkerOn! Tiers only change the label color and 
 ## Development
 
 See [CONTRIBUTING.md](./CONTRIBUTING.md) for prerequisites, setup, and the full workflow. **Stack:** Tauri v2 · Vue 3 · Vite · TypeScript · Canvas API
+
+## License and branding
+
+Copyright © 2026 MarkerOn contributors. MarkerOn as a whole is distributed under the [GNU General Public License, version 3 only](./LICENSE) (`GPL-3.0-only`), without warranty. Commercial use and sale are allowed. If you distribute binaries, provide access to their corresponding source as required by GPLv3 section 6.
+
+[Version 2.62.0](https://github.com/ifer47/markeron/tree/v2.62.0) was the last MIT release. Previously MIT-licensed code remains available under the [original MIT terms](./LICENSE-MIT). Retain that notice when redistributing it. Third-party components retain their own licenses.
+
+See the [brand guidelines](./TRADEMARK.md) for naming forks and identifying unofficial builds.

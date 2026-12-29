@@ -6,6 +6,10 @@ import { useI18n } from '../../i18n'
 import { consumeUpdatedVersion, useUpdater } from '../../composables/useUpdater'
 import { resolvePortableMode } from '../../utils/portable'
 import { FEEDBACK_FORM_URL, GITHUB_ISSUES_URL, GITHUB_REPO_URL } from '../../constants/links'
+import SettingsModalClose from './SettingsModalClose.vue'
+import gpl from '../../../LICENSE?raw'
+import legacyMit from '../../../LICENSE-MIT?raw'
+import { license } from '../../../package.json'
 import sponsorPayUrl from '../../assets/sponsor-pay.png'
 
 /** Matches package.json / SECURITY.md */
@@ -17,6 +21,34 @@ const portableMode = ref<boolean | null>(null)
 /** Set once when this launch is the build an in-app update just installed. */
 const updatedTo = ref<string | null>(null)
 const payModalOpen = ref(false)
+const licenseDialog = ref<HTMLDialogElement | null>(null)
+const licenseBody = ref<HTMLElement | null>(null)
+const selectedLicense = ref(license)
+const licensePicker = ref<HTMLButtonElement | null>(null)
+const pickerOpen = ref(false)
+const licenseOptions = computed(() => [
+  { id: license, label: license },
+  { id: 'MIT', label: t('about.legacyLicense') },
+])
+
+// Keep the original wording while allowing each paragraph to reflow.
+const documentParts = computed(() => {
+  const source = selectedLicense.value === license ? gpl : legacyMit
+  const [heading, ...paragraphs] = source
+    .trim()
+    .replace(/(Copyright [^\n]+)\n/, '$1\n\n')
+    .split(/(?:\r?\n){2,}/)
+  const [title, version] = heading.split(/\r?\n/).map((line) => line.trim())
+  return {
+    title,
+    version,
+    paragraphs: paragraphs.map((paragraph) => ({
+      text: paragraph.trim(),
+      heading: /^ {10,}\S|^  \d+\. /.test(paragraph),
+    })),
+  }
+})
+
 const contactCopied = ref(false)
 let contactCopiedTimer: ReturnType<typeof setTimeout> | null = null
 const { status, newVersion, progress, checkForUpdate, downloadAndInstall } = useUpdater()
@@ -52,6 +84,28 @@ onMounted(async () => {
     }
   }
 })
+
+function openLicense() {
+  licenseDialog.value?.showModal()
+  selectLicense(license)
+}
+
+function selectLicense(id: string) {
+  if (pickerOpen.value) closePicker()
+  selectedLicense.value = id
+  if (licenseBody.value) licenseBody.value.scrollTop = 0
+}
+
+function onPickerEscape(event: KeyboardEvent) {
+  if (!pickerOpen.value) return
+  event.preventDefault()
+  closePicker()
+}
+
+function closePicker() {
+  pickerOpen.value = false
+  licensePicker.value?.focus()
+}
 
 async function checkForUpdateFromUi() {
   updatedTo.value = null
@@ -193,10 +247,15 @@ async function copyContactEmail() {
     <div class="w-full max-w-85 min-h-0 flex flex-col">
       <div class="settings-card w-full min-h-0 flex flex-col overflow-hidden">
         <div class="about-card-scroll min-h-0 overflow-y-auto">
-          <div class="flex items-center justify-between px-4 py-3 ui-divider-b settings-row-hover transition-colors">
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            class="w-full flex items-center justify-between px-4 py-3 ui-divider-b settings-row-hover-strong transition-colors cursor-pointer bg-transparent border-x-0 border-t-0"
+            @click="openLicense"
+          >
             <span class="settings-text-row-key">{{ t('about.license') }}</span>
-            <span class="settings-text-value">MIT License</span>
-          </div>
+            <span class="settings-text-accent-link">{{ license }}</span>
+          </button>
           <button
             class="w-full flex items-center justify-between px-4 py-3 ui-divider-b settings-row-hover-strong transition-colors cursor-pointer bg-transparent border-x-0 border-t-0"
             @click="openUrl(GITHUB_REPO_URL)"
@@ -249,6 +308,66 @@ async function copyContactEmail() {
     <p class="shrink-0 mt-auto pt-6 pb-1 settings-text-footer tracking-wide">&copy; 2026 ifer47 &middot; Open Source</p>
 
     <Teleport to="body">
+      <dialog
+        ref="licenseDialog"
+        class="settings-modal-panel m-auto w-[min(680px,92vw)] rounded-2xl p-0 overflow-hidden"
+        :aria-label="t('about.license')"
+        @click.self="licenseDialog?.close()"
+        @close="pickerOpen = false"
+        @keydown.esc="onPickerEscape"
+      >
+        <div class="relative flex flex-col h-[min(640px,85vh)] font-text" @click="pickerOpen = false">
+          <header class="flex items-center px-7 h-12 shrink-0">
+            <div class="relative" @click.stop>
+              <button
+                ref="licensePicker"
+                type="button"
+                class="license-picker block cursor-pointer"
+                :aria-expanded="pickerOpen"
+                @click="pickerOpen = !pickerOpen"
+              >
+                {{ selectedLicense === license ? license : t('about.legacyLicense') }}
+              </button>
+              <div v-if="pickerOpen" class="absolute -left-2 top-full mt-1.5 w-40 p-1 rounded-lg ui-popover z-10">
+                <button
+                  v-for="option in licenseOptions"
+                  :key="option.id"
+                  type="button"
+                  class="block w-full rounded-md text-left px-2.5 py-2 settings-text-value cursor-pointer"
+                  :class="selectedLicense === option.id ? 'settings-locale-item--active' : 'settings-locale-item'"
+                  :aria-pressed="selectedLicense === option.id"
+                  @click="selectLicense(option.id)"
+                >
+                  {{ option.label }}
+                </button>
+              </div>
+            </div>
+            <SettingsModalClose
+              :aria-label="t('settings.windowControls.close')"
+              @focus="pickerOpen = false"
+              @click="licenseDialog?.close()"
+            />
+          </header>
+          <div
+            ref="licenseBody"
+            class="about-card-scroll license-scroll min-h-0 flex-1 overflow-y-auto px-7 pb-6 select-text"
+            tabindex="0"
+            @focus="pickerOpen = false"
+            autofocus
+          >
+            <article class="license-document" lang="en">
+              <div class="ui-divider-b pb-3.5">
+                <h2>{{ documentParts.title }}</h2>
+                <p v-if="documentParts.version" class="mt-1">{{ documentParts.version }}</p>
+              </div>
+              <template v-for="(block, index) in documentParts.paragraphs" :key="index">
+                <h3 v-if="block.heading">{{ block.text }}</h3>
+                <p v-else class="mt-2.5">{{ block.text }}</p>
+              </template>
+            </article>
+          </div>
+        </div>
+      </dialog>
       <div
         v-if="payModalOpen"
         class="settings-modal-backdrop fixed inset-0 z-100000 flex items-center justify-center p-6"
@@ -258,26 +377,7 @@ async function copyContactEmail() {
         @click.self="payModalOpen = false"
       >
         <div class="settings-modal-panel relative max-w-[min(520px,92vw)] w-full rounded-2xl overflow-hidden">
-          <button
-            type="button"
-            class="settings-modal-close absolute top-2.5 right-2.5 z-10 w-7 h-7 rounded-full flex items-center justify-center cursor-pointer border-none"
-            :aria-label="t('about.sponsorPayClose')"
-            @click="payModalOpen = false"
-          >
-            <svg
-              class="w-3.5 h-3.5"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2.5"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <line x1="18" y1="6" x2="6" y2="18" />
-              <line x1="6" y1="6" x2="18" y2="18" />
-            </svg>
-          </button>
+          <SettingsModalClose :aria-label="t('about.sponsorPayClose')" @click="payModalOpen = false" />
           <img :src="sponsorPayUrl" :alt="t('about.sponsorPayTitle')" class="block w-full h-auto" draggable="false" />
           <div class="px-4 py-3 flex justify-center ui-divider-h">
             <p class="m-0 settings-text-faint flex items-center gap-1.5 flex-wrap justify-center text-center">

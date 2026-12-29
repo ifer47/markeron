@@ -11,6 +11,13 @@ describe('useI18n', () => {
     expect(t('toolDesc.pen')).toMatch(/G.*Q \/ E/)
   })
 
+  it.each(['en', 'zh-CN'] as const)('identifies the current and historical licenses in %s', (language) => {
+    const { locale, t } = useI18n()
+    locale.locale = language
+    expect(t('about.licenseShort')).toBe('GPLv3')
+    expect(t('about.legacyLicense')).toBe(language === 'en' ? 'MIT (legacy)' : 'MIT（历史）')
+  })
+
   describe('locale detection', () => {
     it('exposes current locale', () => {
       const { locale } = useI18n()

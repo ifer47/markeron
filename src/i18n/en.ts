@@ -501,6 +501,8 @@ export default {
     tagline: 'Lightweight screen annotation tool',
     author: 'Author',
     license: 'License',
+    licenseShort: 'GPLv3',
+    legacyLicense: 'MIT (legacy)',
     feedback: 'Feedback',
     feedbackForm: 'Form',
     feedbackGithub: 'GitHub',

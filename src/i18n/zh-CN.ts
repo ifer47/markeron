@@ -488,6 +488,8 @@ export default {
     tagline: '轻量级屏幕标注工具',
     author: '作者',
     license: '开源协议',
+    licenseShort: 'GPLv3',
+    legacyLicense: 'MIT（历史）',
     feedback: '反馈问题',
     feedbackForm: '在线表单',
     feedbackGithub: 'GitHub',

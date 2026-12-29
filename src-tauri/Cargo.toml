@@ -4,7 +4,7 @@ version = "2.62.0"
 description = "轻量级屏幕标注工具"
 authors = ["ifer47"]
 repository = "https://github.com/ifer47/markeron"
-license = "MIT"
+license = "GPL-3.0-only"
 edition = "2021"
 
 [lib]

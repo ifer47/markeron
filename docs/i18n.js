@@ -433,7 +433,7 @@
       'faq.a6':
         'No. There is no sign-up and no telemetry, and your drawings and screenshots never leave your computer.',
       'footer.license':
-        '<a href="https://github.com/ifer47/markeron" translate="no">MarkerOn</a> is open source under the MIT License.',
+        '<a href="https://github.com/ifer47/markeron" translate="no">MarkerOn</a> is open source under GPLv3 only.',
       'footer.sponsor': 'Support development',
       'footer.feedback': 'Feedback and issues',
       'footer.tagline': 'A lightweight screen annotation tool for Windows and macOS. Free and open source.',
@@ -823,7 +823,7 @@
         '本页写 <kbd>Ctrl</kbd> 的地方换成 <kbd>⌘</kbd>，<kbd>Alt</kbd> 换成 <kbd>⌥</kbd>。所有快捷键都可以在设置里修改。',
       'faq.q6': '需要账号或联网吗？',
       'faq.a6': '不需要。无需注册，没有遥测，笔迹和截图都不会离开你的电脑。',
-      'footer.license': '<a href="https://github.com/ifer47/markeron" translate="no">MarkerOn</a> 基于 MIT 协议开源。',
+      'footer.license': '<a href="https://github.com/ifer47/markeron" translate="no">MarkerOn</a> 基于 GPLv3 协议开源。',
       'footer.sponsor': '赞助开发',
       'footer.feedback': '反馈与 Issue',
       'footer.tagline': '适用于 Windows 和 macOS 的轻量屏幕标注工具，免费开源。',

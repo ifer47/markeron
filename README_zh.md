@@ -8,7 +8,7 @@
     <a href="https://github.com/ifer47/markeron/actions/workflows/ci.yml"><img src="https://github.com/ifer47/markeron/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
     <a href="https://github.com/ifer47/markeron/releases/latest"><img src="https://img.shields.io/github/v/tag/ifer47/markeron?label=latest&color=blue" alt="Release" /></a>
     <a href="https://github.com/ifer47/markeron/releases"><img src="https://img.shields.io/endpoint?url=https://markeron.cn/downloads.json" alt="Downloads" /></a>
-    <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License" /></a>
+    <a href="./LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--only-blue" alt="License" /></a>
     <a href="https://github.com/ifer47/markeron/stargazers"><img src="https://img.shields.io/endpoint?url=https://markeron.cn/stars.json&style=social&logo=github" alt="Stars" /></a>
   </p>
   <p><strong>轻量级屏幕标注工具</strong>（~3 MB）— 按下快捷键（<strong>快捷键优先</strong>），随时在桌面上自由绘画、标注。适用于课堂演示 / 会议讲解 / 录屏批注。<strong>免费开源。</strong></p>
@@ -246,3 +246,11 @@ winget install --id 9N6623X973JV --source msstore
 ## 开发构建
 
 详见 [CONTRIBUTING.md](./CONTRIBUTING.md)（环境依赖、搭建与完整流程）。**技术栈：** Tauri v2 · Vue 3 · Vite · TypeScript · Canvas API
+
+## 许可与品牌
+
+版权所有 © 2026 MarkerOn 贡献者。MarkerOn 整体采用 [GNU 通用公共许可证第 3 版](./LICENSE)（仅限该版本，`GPL-3.0-only`），不提供任何担保。允许商业使用和收费销售。分发二进制文件时，请按 GPLv3 第 6 条的要求提供对应源码。
+
+[v2.62.0](https://github.com/ifer47/markeron/tree/v2.62.0) 是最后一个采用 MIT 协议的版本。此前以 MIT 协议发布的代码仍可按[原 MIT 条款](./LICENSE-MIT)使用，重新分发时请保留原声明。第三方组件沿用各自的许可。
+
+衍生项目的命名和非官方版本的标注方式见[品牌使用规范](./TRADEMARK.md)。

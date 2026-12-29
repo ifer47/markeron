@@ -526,7 +526,7 @@ onUnmounted(() => {
         <span class="settings-sidebar-footer__sep" aria-hidden="true">·</span>
         <span class="settings-sidebar-footer__open">{{ t('settings.sidebarOpenSource') }}</span>
         <span class="settings-sidebar-footer__sep" aria-hidden="true">·</span>
-        <span class="settings-sidebar-footer__license">MIT</span>
+        <span class="settings-sidebar-footer__license">{{ t('about.licenseShort') }}</span>
       </p>
     </div>
 

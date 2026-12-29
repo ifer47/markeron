@@ -77,7 +77,7 @@ Use this metadata:
 
 - Name: `MarkerOn`
 - Platforms: Windows, macOS
-- License: Open Source / MIT
+- License: Open Source / GPLv3
 - Tags: screen annotation, desktop annotation, whiteboard, drawing, productivity, presentation
 - Website: GitHub repo or GitHub Pages website
 - Description: use the short description from `promo/launch-kit.md`
@@ -190,7 +190,7 @@ Only post again in an existing community for a substantial feature story, tutori
 | Live | 知乎 | disclosed comparison answer | workflow + honest comparison | Published 2026-07-22; self-recommendation distributing |
 | Live | Scoop Extras | Windows package install | upstream manifest | Published; automatic update checks enabled |
 | P1 | Homebrew Cask | macOS package install | tested cask | Draft exists; macOS test pending |
-| P1 | r/opensource | local-first MIT project | tailored post | Not posted |
+| P1 | r/opensource | local-first GPLv3 project | tailored post | Not posted |
 | P1 | 掘金 / dev.to | Tauri overlay implementation | technical article | 掘金 submitted (review pending); dev.to draft ready |
 | P1 | 少数派 | real teaching/demo workflow | polished screenshots + video | Pitch pending |
 | P2 | SourceForge | open-source directory presence | project page assets | Optional |

@@ -9,7 +9,7 @@ Use this as the source of truth for public posts, replies, bios, and listing for
 - Product: `MarkerOn`
 - Category: lightweight desktop screen annotation
 - Platforms: Windows and macOS
-- License: MIT; free and open source
+- License: GPLv3; free and open source
 - Privacy: local-first, account-free, no telemetry or cloud dependency
 - Installer: approximately 1.5 MB
 - Core workflow: hotkey to draw, `X` for click-through, `W` for whiteboard, `Esc` to exit
@@ -334,7 +334,7 @@ Title: I built an open-source, local-first screen annotation app for Windows and
 
 Body:
 
-MarkerOn is a small MIT-licensed app for drawing over any desktop application during demos, teaching, meetings, and recordings.
+MarkerOn is a small GPLv3-licensed app for drawing over any desktop application during demos, teaching, meetings, and recordings.
 
 The interaction I cared about most was click-through: annotations stay visible while the mouse, scrolling, and typing go to the app underneath. You can switch back to drawing without ending the session.
 
@@ -392,7 +392,7 @@ I am the developer of MarkerOn, a lightweight open-source screen annotation app 
 Why it may fit {{publication}}:
 
 - around 1.5 MB and local-first
-- MIT licensed, no account or cloud dependency
+- GPLv3 licensed, no account or cloud dependency
 - useful for teachers, trainers, tutorial makers, and demo presenters
 - Windows and macOS builds, plus Microsoft Store availability
 
@@ -408,7 +408,7 @@ ifer47
 
 ### Is it safe / does it upload my screen?
 
-MarkerOn runs locally and does not require an account, telemetry, or cloud upload. The source is available under MIT, and official downloads are linked from https://markeron.cn/.
+MarkerOn runs locally and does not require an account, telemetry, or cloud upload. The source is available under GPLv3, and official downloads are linked from https://markeron.cn/.
 
 ### Why not ZoomIt?
 

@@ -109,3 +109,9 @@ This bumps all version files, commits, tags, pushes, and triggers the GitHub Act
 Requirements: clean `master` branch, `gh` CLI logged in, Rust + Node installed.
 
 See `.agents/skills/release/SKILL.md` for the full workflow.
+
+## Contribution license
+
+By submitting a contribution for inclusion in MarkerOn, you agree to license your original contribution under [GPL-3.0-only](./LICENSE). You keep your copyright. Please identify any third-party material in your pull request, include its license and attribution, and confirm that you have permission to contribute it under compatible terms.
+
+When distributing a release, make the corresponding source for that exact build, including build scripts, available alongside the binaries. Include a direct source link in each download channel and preserve the [MIT notice](./LICENSE-MIT) for earlier code.

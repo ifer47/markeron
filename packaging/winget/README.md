@@ -22,7 +22,7 @@ If a direct WinGet community manifest is submitted later, use (replace `X.Y.Z` /
 - Package name: `MarkerOn`
 - Publisher: `ifer47`
 - Homepage: `https://markeron.cn/`
-- License: `MIT`
+- License: `GPL-3.0-only`
 - Release URL: `https://github.com/ifer47/markeron/releases/tag/vX.Y.Z`
 - Installer URL: `https://github.com/ifer47/markeron/releases/download/vX.Y.Z/MarkerOn_X.Y.Z_x64_zh-CN.msi`
 - Installer SHA256: _(compute from the published MSI)_

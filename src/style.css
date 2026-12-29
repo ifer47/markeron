@@ -1018,7 +1018,7 @@ html.settings .ui-select {
   display: flex;
   align-items: center;
   flex-wrap: nowrap;
-  gap: 4px;
+  gap: 2px;
   margin: 0;
   font-size: var(--settings-fs-footer, 12.5px);
   line-height: 1.2;
@@ -1072,7 +1072,6 @@ html.settings .ui-select {
 
 .settings-sidebar-footer__license {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  letter-spacing: 0.06em;
   color: var(--ui-accent-link);
   white-space: nowrap;
 }
@@ -1790,7 +1789,8 @@ html.settings .ui-select {
   background: var(--ui-nav-bg-hover);
 }
 
-.settings-modal-backdrop {
+.settings-modal-backdrop,
+dialog.settings-modal-panel::backdrop {
   background: rgba(0, 0, 0, 0.58);
 }
 
@@ -1800,8 +1800,86 @@ html.settings .ui-select {
   box-shadow: var(--ui-shadow-popover);
 }
 
+.license-scroll {
+  mask-image: linear-gradient(to bottom, black calc(100% - 24px), transparent);
+}
+
+.license-picker {
+  --license-underline: #6591bb;
+  --license-underline-active: #89c6ff;
+  height: 28px;
+  margin-inline: -7px;
+  padding-inline: 7px;
+  border-radius: 6px;
+  color: #72baff;
+  text-decoration: underline dotted var(--license-underline) 1px;
+  text-underline-offset: 4px;
+  font:
+    500 13.5px 'Segoe UI',
+    system-ui,
+    sans-serif;
+}
+
+.license-picker:hover,
+.license-picker[aria-expanded='true'] {
+  background: var(--ui-bg-subtle-hover);
+  text-decoration-style: solid;
+  text-decoration-color: var(--license-underline-active);
+}
+
+.license-picker:focus-visible {
+  outline: 1px solid var(--ui-focus-ring);
+  outline-offset: 3px;
+}
+
+html[data-theme='light'] .license-picker {
+  --license-underline: #5284b5;
+  --license-underline-active: currentColor;
+  color: #0669c9;
+}
+
+.license-document {
+  padding-top: 6px;
+  font:
+    16px/1.52 Georgia,
+    serif;
+  color: var(--ui-text-title);
+  overflow-wrap: anywhere;
+}
+
+.license-document h2,
+.license-document h3 {
+  color: var(--ui-text-heading);
+  font-weight: 600;
+}
+
+.license-document h2 {
+  font-size: 19px;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
+}
+
+.license-document h3 {
+  margin-top: 16px;
+  font-size: 18px;
+  line-height: 1.4;
+}
+
+.license-document div > p,
+.license-document div + p {
+  color: var(--ui-text-value);
+  font:
+    13px/1.5 'Segoe UI',
+    system-ui,
+    sans-serif;
+}
+
+.license-document div + p {
+  margin-top: 15px;
+}
+
 .settings-modal-close {
-  color: var(--ui-text-btn-strong);
+  color: #fff;
   background: rgba(0, 0, 0, 0.45);
   transition:
     background 0.15s,

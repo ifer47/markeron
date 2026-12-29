@@ -6,7 +6,7 @@ During a live demo, class, meeting, or recording, I often need to circle a contr
 
 The interaction I wanted was simpler: press a hotkey, turn the desktop into a canvas, explain the point, and press Escape when done.
 
-That became [MarkerOn](https://markeron.cn/), an MIT-licensed screen annotation app built with Tauri v2, Rust, Vue 3, TypeScript, and Canvas. It supports Windows and macOS, uses an installer of roughly 1.5 MB, requires no account, and has no cloud dependency.
+That became [MarkerOn](https://markeron.cn/), a GPLv3-licensed screen annotation app built with Tauri v2, Rust, Vue 3, TypeScript, and Canvas. It supports Windows and macOS, uses an installer of roughly 1.5 MB, requires no account, and has no cloud dependency.
 
 Source: https://github.com/ifer47/markeron
 

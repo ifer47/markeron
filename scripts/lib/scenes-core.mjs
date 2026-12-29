@@ -988,7 +988,7 @@ export function buildScene5(locale) {
           ['#007AFF', '快捷键', '自定义标注、穿透、截图、贴图与屏幕放大全局热键，冲突即时提示'],
           ['#34C759', '使用帮助', '一行一个操作，覆盖绘图、截图贴图与屏幕放大全键位速查'],
           ['#5856D6', '应用诊断', '导出本地诊断包，支持在线反馈表单与 GitHub Issue 一键提交'],
-          ['#FF6B35', '关于与致谢', '自动检查更新、MIT 开源协议与社区赞助者致谢名单'],
+          ['#FF6B35', '关于与致谢', '自动检查更新、GPLv3 开源协议与社区赞助者致谢名单'],
         ],
       }
     : {
@@ -1001,7 +1001,7 @@ export function buildScene5(locale) {
           ['#007AFF', 'Shortcuts', 'Record global hotkeys for annotation, capture, pin & zoom with conflict checks'],
           ['#34C759', 'Help', 'Concise one-line shortcut reference across drawing, capture, pin & zoom'],
           ['#5856D6', 'Diagnostics', 'Export diagnostic reports and submit feedback online or via GitHub Issues'],
-          ['#FF6B35', 'About & Credits', 'Update checks, MIT license, and community supporter credits'],
+          ['#FF6B35', 'About & Credits', 'Update checks, GPLv3 license, and community supporter credits'],
         ],
       }
 

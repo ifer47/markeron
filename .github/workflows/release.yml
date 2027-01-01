@@ -139,7 +139,9 @@ jobs:
     permissions:
       contents: write
     runs-on: windows-latest
-    steps:
+    env:
+      ARCH: x64
+    steps: &windows-steps
       - uses: actions/checkout@v5
 
       - uses: actions/setup-node@v5
@@ -249,7 +251,7 @@ jobs:
         shell: bash
         run: |
           if [ -f latest.json ]; then
-            cp latest.json updater-windows.json
+            cp latest.json "updater-windows-$ARCH.json"
           else
             echo "Updater fragment not found after build (expected ./latest.json)"
             find . -name 'latest.json' 2>/dev/null || true
@@ -258,8 +260,8 @@ jobs:
 
       - uses: actions/upload-artifact@v6
         with:
-          name: updater-windows
-          path: updater-windows.json
+          name: updater-windows-${{ env.ARCH }}
+          path: updater-windows-${{ env.ARCH }}.json
           if-no-files-found: error
 
       - name: Build MSIX
@@ -372,8 +374,21 @@ jobs:
           path: updater-macos-x64.json
           if-no-files-found: error
 
+  # Runs last, so it can't collide with the other jobs on the draft or latest.json.
+  # If it fails, publish-release still publishes the release, without Windows ARM64.
+  build-windows-arm64:
+    needs: [release-notes, build-windows, build-macos]
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    runs-on: windows-11-arm
+    env:
+      ARCH: arm64
+    steps: *windows-steps
+
   publish-release:
-    needs: [build-windows, build-macos]
+    needs: [build-windows, build-macos, build-windows-arm64]
+    if: ${{ !cancelled() && needs.build-windows.result == 'success' && needs.build-macos.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -389,6 +404,15 @@ jobs:
           pattern: updater-*
           path: updater-fragments
           merge-multiple: true
+
+      - name: Drop Windows ARM64 files of a failed build
+        if: needs.build-windows-arm64.result != 'success'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          rm -f updater-fragments/updater-windows-arm64.json
+          gh release view "${{ github.ref_name }}" --json assets --jq '.assets[].name | select(contains("_arm64"))' |
+            xargs -r -n1 gh release delete-asset "${{ github.ref_name }}" --yes
 
       - name: Merge updater JSON
         run: node scripts/merge-updater-json.mjs updater-fragments merged-latest.json

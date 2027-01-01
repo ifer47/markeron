@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Build an MSIX package from the Tauri release output.
-# Usage: bash scripts/build-msix.sh
+# Usage: [ARCH=arm64] bash scripts/build-msix.sh
 #
 # Requires: Windows SDK (makeappx.exe) on PATH or in standard install location.
 
@@ -10,6 +10,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 RELEASE_DIR="$ROOT/src-tauri/target/release"
 EXE="$RELEASE_DIR/markeron.exe"
+ARCH="${ARCH:-x64}"
 
 VERSION=$(cd "$ROOT" && node -p "require('./package.json').version")
 MSIX_VERSION="${VERSION}.0"
@@ -45,6 +46,7 @@ cp "$ROOT/appxmanifest.xml" "$STAGING/AppxManifest.xml"
 
 # Inject version into AppxManifest.xml (MSIX requires 4-part: Major.Minor.Patch.0)
 sed -i "s/ Version=\"[0-9.]*\"/ Version=\"${MSIX_VERSION}\"/" "$STAGING/AppxManifest.xml"
+sed -i "s/ProcessorArchitecture=\"x64\"/ProcessorArchitecture=\"${ARCH}\"/" "$STAGING/AppxManifest.xml"
 
 cp "$ROOT"/assets/StoreLogo.png \
    "$ROOT"/assets/Square150x150Logo.png \
@@ -53,7 +55,7 @@ cp "$ROOT"/assets/StoreLogo.png \
 
 OUTDIR="$RELEASE_DIR/bundle/msix"
 mkdir -p "$OUTDIR"
-OUTPUT="$OUTDIR/MarkerOn_${VERSION}_x64.msix"
+OUTPUT="$OUTDIR/MarkerOn_${VERSION}_${ARCH}.msix"
 rm -f "$OUTPUT"
 
 WIN_STAGING=$(cygpath -w "$STAGING")

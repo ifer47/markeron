@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Build a Windows portable (green) zip from the Tauri release output.
-# Usage: bash scripts/build-portable.sh
+# Usage: [ARCH=arm64] bash scripts/build-portable.sh
 #
 # Layout inside the zip:
 #   MarkerOn.exe
@@ -13,6 +13,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 RELEASE_DIR="$ROOT/src-tauri/target/release"
+ARCH="${ARCH:-x64}"
 
 VERSION=$(cd "$ROOT" && node -p "require('./package.json').version")
 echo "==> Building portable zip for MarkerOn v${VERSION}"
@@ -34,7 +35,7 @@ fi
 WEBVIEW2_LOADER=""
 for candidate in \
   "$RELEASE_DIR/WebView2Loader.dll" \
-  "$RELEASE_DIR/build"/webview2-com-sys-*/out/x64/WebView2Loader.dll
+  "$RELEASE_DIR/build"/webview2-com-sys-*/out/"$ARCH"/WebView2Loader.dll
 do
   if [[ -f "$candidate" ]]; then
     WEBVIEW2_LOADER="$candidate"
@@ -85,7 +86,7 @@ EOF
 
 OUTDIR="$RELEASE_DIR/bundle/portable"
 mkdir -p "$OUTDIR"
-OUTPUT="$OUTDIR/MarkerOn_${VERSION}_x64_portable.zip"
+OUTPUT="$OUTDIR/MarkerOn_${VERSION}_${ARCH}_portable.zip"
 rm -f "$OUTPUT"
 
 if command -v zip >/dev/null 2>&1; then
